@@ -383,10 +383,13 @@ def _official_bloc(el, level):
     unknown = set(wb.dropna()) - set(rank)
     if unknown:
         raise ValueError(f"bcexport: {el.key}: winner blocs {sorted(unknown)} not in the hexagon code table")
-    missing = [int(n) for n, w in u.winner_party.items() if pd.isna(w)]
+    # a unit without votes (a countermanded poll, e.g. TN 2016 Aravakurichi and Thanjavur) has no lead and no
+    # shares; a unit with votes but no winner is an error
+    novote = {int(n) for n in u.index[u.total_valid.isna()]}
+    missing = [int(n) for n, w in u.winner_party.items() if pd.isna(w) and int(n) not in novote]
     if missing:
         raise ValueError(f"bcexport: {el.key}: no winner for {level} {missing[:10]}")
-    lead = {int(n): stem.get(w, "oth") if w is not None else "oth" for n, w in wb.items()}
+    lead = {int(n): None if int(n) in novote else stem.get(w, "oth") if w is not None else "oth" for n, w in wb.items()}
     out = pd.DataFrame(index=u.index)
     if level == "ac":
         sm = pd.read_csv(el.seatmap_csv)
@@ -410,7 +413,7 @@ def _bloc_categories(el, ac, pc):
     y = el.year
     order = [s for s, _, _ in el.kept_blocs()] + ["oth"]
     lm = el.bloc_lead_map()
-    present = set(ac[f"bloc_lead_{y}"]) | (set(pc[f"bloc_lead_{y}"]) if pc is not None else set())
+    present = set(ac[f"bloc_lead_{y}"].dropna()) | (set(pc[f"bloc_lead_{y}"].dropna()) if pc is not None else set())
     for f in el.hex_files.values():
         codes = pq.read_table(f, columns=["lead_bloc"]).column("lead_bloc").drop_null()
         present |= {lm[int(c)] for c in pa.compute.unique(codes).to_pylist()}

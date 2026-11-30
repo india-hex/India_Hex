@@ -180,12 +180,12 @@ class Official:
             col = lead["column"].format(year=year)
             codes = {c["id"]: i for i, c in enumerate(series.categories)}
             cats = [c["id"] for c in series.categories if year in c["years"]]
-            bad = set(df[col]) - set(cats)
+            bad = set(df[col].dropna()) - set(cats)   # no lead (a unit without votes) is no value
             if bad:
                 raise ValueError(f"{series.id} {year}: official {col} has categories {bad} not in the series")
             w = df[self._weight_col(series, year, lead_weight=True)].to_numpy(float)
             if pdf is not None:
-                bad = set(pdf[col]) - set(cats)
+                bad = set(pdf[col].dropna()) - set(cats)
                 if bad:
                     raise ValueError(f"{series.id} {year}: official PC {col} has categories {bad} not in the series")
                 pw = pdf[self._weight_col(series, year, lead_weight=True)].to_numpy(float)

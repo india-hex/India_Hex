@@ -242,18 +242,23 @@ def unit_checks(dsets):
                 if stem == "lead":
                     cats = [c["id"] for c in VARS[sid]["categories"]]
                     own = {lab: s for s, lab, _ in e.parties()}
-                    w = lambda units: np.array([cats.index(own.get(x, "oth")) for x in units.winner_party], float)
-                    check(np.array_equal(vals["ac"][ac_ids], w(uac)), f"{sid} {y}: AC leads differ from the winners")
+                    # a unit without votes (a countermanded poll) has no winner and no lead: no value
+                    w = lambda units: np.array([np.nan if pd.isna(t) else cats.index(own.get(x, "oth"))
+                                                for x, t in zip(units.winner_party, units.total_valid)], float)
+                    check(np.array_equal(vals["ac"][ac_ids], w(uac), equal_nan=True), f"{sid} {y}: AC leads differ from the winners")
                     if d.house == "LS":
-                        check(np.array_equal(vals["pc"][[pcs[p]["id"] for p in upc.index]], w(upc)), f"{sid} {y}: PC leads differ from the PC winners")
+                        check(np.array_equal(vals["pc"][[pcs[p]["id"] for p in upc.index]], w(upc), equal_nan=True), f"{sid} {y}: PC leads differ from the PC winners")
                     n_ok += 1
                     continue
                 exp_ac = ac[stem].to_numpy()
                 check(close(vals["ac"][ac_ids], exp_ac).all(), f"{sid} {y}: AC values differ from the results store "
                       f"(max {np.nanmax(np.abs(vals['ac'][ac_ids] - exp_ac)):.3g})")
                 wt = (uac.electors if stem == "turnout_share" else tva).astype(float).to_numpy()
-                agg = lambda g, nn: (np.bincount(g, exp_ac * wt, nn) / np.bincount(g, wt, nn)) if stem not in ("votes", "electors") \
-                    else np.bincount(g, exp_ac, nn)
+                # an AC without a value (a countermanded poll: no votes in the store) is left out of the PC and state
+                # values, as the site's official tables do (official.py _combine)
+                okv = np.isfinite(exp_ac) & np.isfinite(wt)
+                agg = lambda g, nn: (np.bincount(g[okv], (exp_ac * wt)[okv], nn) / np.bincount(g[okv], wt[okv], nn)) if stem not in ("votes", "electors") \
+                    else np.bincount(g[okv], exp_ac[okv], nn)
                 with np.errstate(invalid="ignore", divide="ignore"):
                     if d.house == "LS":
                         exp_pc = pc[stem].to_numpy()
@@ -267,7 +272,7 @@ def unit_checks(dsets):
                         check(close(got, exp_pc).all(), f"{sid} {y}: PC values differ from the AC sums by the seat map")
                         if stem not in ("turnout_share",):   # the store's aggregated PC rows (turnout: polled basis)
                             check(close(got, pc[stem].to_numpy()).all(), f"{sid} {y}: PC values differ from the store's aggregated PC rows")
-                        st_exp = exp_ac.sum() if stem in ("votes", "electors") else (exp_ac * wt).sum() / wt.sum()
+                        st_exp = exp_ac[okv].sum() if stem in ("votes", "electors") else (exp_ac * wt)[okv].sum() / wt[okv].sum()
                 check(close(vals["state"][st["id"]], st_exp), f"{sid} {y}: state value {vals['state'][st['id']]} != {st_exp}")
                 n_ok += 1
             # PB: AC 107 Dhuri and 108 Sangrur count in Sangrur PC (12), whatever India Hex's PC layer says
@@ -386,9 +391,11 @@ def bloc_checks(dsets):
             win = lambda lvl: {int(n): (w if isinstance(w, str) and w in kept else "Others")
                                for n, w in u[u.level == lvl].set_index("unit_no").winner_bloc.items()}
             ac = win("ac")   # owner, 25 Nov: an AC (and a Lok Sabha PC) shows the winner's alliance
+            # an AC without votes in the store (a countermanded poll) has no alliance: no value
+            novote = {int(n) for n in u[(u.level == "ac") & u.total_valid.isna()].unit_no}
             most = top_bloc(ca, labels, kept)
             check(set(ac) == set(acs), f"{sid} {y}: ACs differ")
-            bad = [n for n in ac if name(vals["ac"][acs[n]]) != ids(ac[n])]
+            bad = [n for n in ac if name(vals["ac"][acs[n]]) != (None if n in novote else ids(ac[n]))]
             check(not bad, f"{sid} {y}: AC alliances differ from the results store: {bad[:10]}")
             pooled = lambda g: g.assign(k=[b if isinstance(b, str) and b in kept else "Others" for b in g.bloc]).groupby("k").votes.sum().reindex(kept + ["Others"]).fillna(0).idxmax()
             if d.house == "LS":
