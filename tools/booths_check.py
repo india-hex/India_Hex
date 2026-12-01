@@ -39,6 +39,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import duckdb
 import numpy as np
 import pandas as pd
@@ -852,7 +853,7 @@ if __name__ == "__main__":
     els = elections(cfg)
     ids = {el for el, *_ in els}
     for el, src, meta, shard in els:
-        if not want or el in want:
+        if (not want or el in want) and focus.want(el):
             bc = _BCEXPORT.get(el)
             ran.append((el, "bcexport" if bc else "legacy"))
             CTX[0] = ("tiles", el)
@@ -867,7 +868,7 @@ if __name__ == "__main__":
     if counts_ran:
         count_checks()
     # bcexport counts: per election (an election id given runs its counts too)
-    bc_counts = [el for el, *_ in els if el in _BCEXPORT and el not in SKIPPED
+    bc_counts = [el for el, *_ in els if el in _BCEXPORT and el not in SKIPPED and focus.want(el)
                  and (not want or el in want or ("counts" in want and not (want & ids)))]
     if bc_counts:
         bc_count_checks(bc_counts)

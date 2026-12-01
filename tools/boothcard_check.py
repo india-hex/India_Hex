@@ -12,6 +12,7 @@ import json
 import sys
 from pathlib import Path
 
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import duckdb
 import numpy as np
 from playwright.sync_api import sync_playwright
@@ -62,7 +63,7 @@ with sync_playwright() as p:
     pg.goto(f"http://127.0.0.1:{PORT}/css/app.css", wait_until="commit", timeout=120000)   # same origin, no map
     pg.goto(f"http://127.0.0.1:{PORT}/config.json", wait_until="commit", timeout=120000)
     pg.set_default_timeout(600000)
-    for el, src, meta, _ in elections(load_config()):
+    for el, src, meta, _ in [x for x in elections(load_config()) if focus.want(x[0])]:
         e = next(x for x in CC["booths"]["elections"] if x["id"] == el)
         acs = sorted(int(f.stem[3:]) for f in find_data(f"booths/{el}").glob("ac_*.json"))
         pg.evaluate("(v) => { window.__v = v; }", acs)

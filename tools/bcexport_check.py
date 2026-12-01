@@ -24,6 +24,7 @@ import json
 import sys
 from pathlib import Path
 
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -95,7 +96,7 @@ def hex_checks(dsets):
             chunks = CC["chunks"][d.id][str(res)]
             shard = SHARDS / f"data-{d.st.lower()}" / "data" / "hex" / f"h{res}" / "v"
             pre = f"{d.id}_"
-            for e in d.els:
+            for e in focus.pick(d.els):
                 y = e.year
                 t = pq.read_table(e.hex_files[res])
                 ids = np.array([int(h, 16) for h in t.column("h3_index").to_pylist()], dtype=np.uint64)
@@ -217,7 +218,7 @@ def unit_checks(dsets):
         st = next(s for s in UNITS["state"] if s["key"] == d.state_key)
         acs = {a["no"]: a for a in UNITS["ac"] if a["st"] == st["id"]}
         pcs = {p["no"]: p for p in UNITS["pc"] if p["st"] == st["id"]}
-        for e in d.els:
+        for e in focus.pick(d.els):
             y = e.year
             ac, uac, tva = results_values(e, "ac")
             pc, upc, tvp = results_values(e, "pc")
@@ -345,7 +346,7 @@ def bloc_checks(dsets):
     print("blocs: leading alliance vs lead_bloc and the results store")
     for d in dsets:
         sid = f"{d.id}_bloc_lead"
-        for e in d.els:
+        for e in focus.pick(d.els):
             y = e.year
             schema = pq.read_schema(e.hex_files[8])
             has = "lead_bloc" in schema.names
@@ -425,7 +426,7 @@ def count_checks(dsets):
     gated = {b["key"] for b in bcexport.booth_sources(cfg)}
     for d in dsets:
         sid = f"{d.id}_booths"
-        for e in d.els:
+        for e in focus.pick(d.els):
             y = e.year
             pub = sid in VARS and y in VARS[sid]["years"]
             if not check((e.key in gated) == pub, f"{e.key}: passes the booth gate: {e.key in gated}, {sid} published: {pub}") or not pub:

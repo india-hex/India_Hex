@@ -13,6 +13,8 @@ import sys
 from pathlib import Path
 
 import duckdb
+sys.path.insert(0, str(Path(__file__).parent)) if str(Path(__file__).parent) not in sys.path else None
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +73,8 @@ def hex_checks():
         for dsid, ds in DS.items():
             if not (ds.get("sparse") and ds.get("states")):   # election datasets (incl. booth counts)
                 continue
+            if not any(focus.want_year(ds["prefix"], y) for v in CC["variables"] if v.get("sparse") == dsid for y in v.get("years") or []):
+                continue   # no election of this map changed or is sampled today
             chunks = CC["chunks"][dsid][str(res)]
             path = f"{ds['root']}/h{res}/{ds['file'].format(res=res)}"
             src = duckdb.sql(f"SELECT * FROM '{path}'").df()
@@ -86,6 +90,8 @@ def hex_checks():
                 q = s["q"][str(res)]
                 bare = s["id"][len(ds["prefix"]):]
                 for y in s["res_years"][str(res)]:
+                    if not focus.want_year(ds["prefix"], y):
+                        continue
                     name = f"{s['id']}_{y}.bin"
                     dec = full_values(res, name, q, chunks, start, n)
                     check(np.isnan(dec[~in_ds]).all(), f"h{res}/{name}: values on cells outside the dataset")
@@ -176,6 +182,8 @@ def unit_checks():
         for s in [v for v in CC["variables"] if v.get("sparse") == dsid]:
             bare = s["id"][len(ds["prefix"]):]
             for y in s["years"]:
+                if not focus.want_year(ds["prefix"], y):
+                    continue
                 df = duckdb.sql(f"SELECT * FROM '{spec['path'].format(year=y)}'").df()
                 ac_ids = np.array([acs[k]["id"] for k in df.ac_no])
                 ok_pc = all(UNITS["pc"][acs[k]["pc"]]["no"] == pc for k, pc in zip(df.ac_no, df.pc_no)) if "pc_no" in df else True

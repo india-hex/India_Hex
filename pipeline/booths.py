@@ -189,6 +189,14 @@ def client_config(cfg, st, series):
             # tile alliance codes -> the hexagon series' category ids (bloc_udf -> udf); pins follow its colours
             out[-1]["bloc_lead"] = [{"code": c["code"], "id": c["value"][5:] if c["value"].startswith("bloc_") else c["value"],
                                      "label": c["label"], "color": c["colour"]} for c in meta["bloc_lead"]["categories"]]
+        if "src" in fields["booths"]:
+            # new-layout layers: each party in its colour on this election's hexagon map (owner, 30 Nov: the same
+            # source as the hexagons; the layer files carry the builder's own palette, e.g. AITC pink, not green).
+            # The older KA/BR layers keep theirs (owner, 30 Nov).
+            hexcol = {c["id"]: c["color"] for s in series if s.id == f"{prefix}lead" for c in (s.categories or [])}
+            for item in out[-1]["lead"] + out[-1]["parties"]:
+                if item["id"] != "tie" and item["id"] in hexcol:
+                    item["color"] = hexcol[item["id"]]
         if shard:
             out[-1]["shard"] = shard   # files under the data repository's data/booths/<id>/
         if split:   # split files: their own signature joins the version, and the browser knows they exist

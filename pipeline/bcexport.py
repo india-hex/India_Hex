@@ -701,13 +701,15 @@ class Dataset:
                 label[x["series"][2:]] = x["label"]
         codes = list(dict.fromkeys(codes))
         out = {c: ANCHORS[c] for c in codes if c in ANCHORS}
-        out.update({c: over[c] for c in codes if c in over and c not in ANCHORS})
         used = set(out.values()) - {"#999999", "#666666"}
+        # in statewide order, each party takes its first free colour: yaml `colours`, parties.json, the known
+        # colours, the palette. A yaml colour is a preference, not a reservation: in Tamil Nadu the bigger ADMK keeps
+        # its parties.json green although IUML (yaml: green, for Kerala) also stands there.
         for c in codes:
             if c in out:
                 continue
             pjc = (pj["parties"].get(label.get(c, c)) or {}).get("colour") if kind == "p" else                 next((b.get("colour") for e in self.els for k, b in (pj["blocs"].get(e.key) or {}).items() if k == label.get(c, c)), None)
-            for cand in [pjc, KNOWN.get(c)] + PALETTE:
+            for cand in [over.get(c), pjc, KNOWN.get(c)] + PALETTE:
                 if cand and cand not in used and cand != "#888888":
                     out[c] = cand
                     used.add(cand)

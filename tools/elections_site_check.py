@@ -19,6 +19,7 @@ import random
 import sys
 from pathlib import Path
 
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 sys.dont_write_bytecode = True   # the reference module lives in a read-only folder
 import duckdb  # noqa: E402
 import numpy as np  # noqa: E402
@@ -113,7 +114,7 @@ def metres(a, b):
 
 def main():
     cfg = json.loads((SITE / "config.json").read_text(encoding="utf-8"))
-    els = [e["id"] for e in cfg["booths"]["elections"] if e.get("split")]
+    els = [e["id"] for e in cfg["booths"]["elections"] if e.get("split") and focus.want(e["id"])]
     timings = []
     geo_cells = []
     with sync_playwright() as p:

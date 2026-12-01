@@ -15,6 +15,7 @@ import random
 import sys
 from pathlib import Path
 
+import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import duckdb
 import pandas as pd
 import yaml
@@ -93,6 +94,8 @@ def unit_vals(sid, level):
 print("check 1: coverage")
 for e in elections:
     k = e["key"]
+    if not focus.want(k):
+        continue
     if not joinable(e):
         check(k not in by_key and not (DATA / "results" / k).exists(), f"{k}: on excluded map {e['seat_map']} but published")
         check(not any(s.startswith(f"r_{k}_") for s in (p.name for p in (DATA / "units" / "v").iterdir())), f"{k}: map series published")
@@ -126,6 +129,8 @@ con = duckdb.connect()
 sampled = {"ac": 0, "pc": 0}
 for e in elections:
     k = e["key"]
+    if not focus.want(k):
+        continue
     if k not in by_key:   # every joined election, every state
         continue
     el = by_key[k]
