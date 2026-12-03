@@ -130,7 +130,10 @@ export function acData(el, ac) {
     const out = { cells: decodeCells(ca), split: decodeSplit(sa) };
     out.ms = { fetch: t1 - t0, decode: performance.now() - t1 };
     return out;
-  }).catch(() => null);
+  }).catch(() => null).then((out) => {
+    if (!out) acCache.delete(key);   // a failed fetch is not remembered: the next click tries again
+    return out;
+  });
   acCache.set(key, p);
   while (acCache.size > KEEP) acCache.delete(acCache.keys().next().value);
   return p;

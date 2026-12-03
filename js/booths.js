@@ -109,8 +109,9 @@ export function boothColour(el, lens, sc) {
   };
 }
 
-/** The two sides of an election's tile margin ("UDF - LDF": first minus second), as labels. */
-const marginSides = (el) => (/^([^()]+) - ([^()]+)$/.exec(el.margin || '') || []).slice(1).map((s) => s.trim());
+/** The two sides of an election's tile margin ("UDF - LDF": first minus second), as labels. Party names may hold
+ * brackets ("AITC - CPI(M)"); the sides are split at the first " - ". */
+const marginSides = (el) => (/^(.+?) - (.+)$/.exec(el.margin || '') || []).slice(1).map((s) => s.trim());
 
 /** −1 when the hexagon margin on the map runs the other way than the tiles' ("Margin, LDF − UDF" vs "UDF - LDF"). */
 export function marginSign(el, lens) {
