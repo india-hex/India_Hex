@@ -37,11 +37,14 @@ def table_path(spec, year):
     return spec["path"].format(year=year)
 
 
+FORMAT = 2   # 2: whole numbers exact (was 5 significant digits)
+
+
 def signature(series):
     spec = series.units_table
     if not spec:
         return None
-    sig = [file_sig(table_path(spec, y)) for y in series.years]
+    sig = [FORMAT, [file_sig(table_path(spec, y)) for y in series.years]]
     if spec.get("pc_map"):
         sig.append([file_sig(spec["pc_map"].format(year=y)) for y in series.years])
     if spec.get("pc_table"):
@@ -262,7 +265,9 @@ class Official:
                 o = off[lvl]
                 for i, x in enumerate(o):
                     if np.isfinite(x):
-                        cur[i] = _sig4(x)
+                        # whole numbers (votes, electors, booth counts) stay exact: 5 significant digits turned
+                        # West Bengal 2021's 101,266 booths into 101,270; shares keep 5 digits
+                        cur[i] = int(x) if float(x).is_integer() else _sig4(x)
                     elif cur[i] is not None:
                         if fallback:
                             n_fallback[lvl] += 1

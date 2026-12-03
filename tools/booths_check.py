@@ -367,7 +367,8 @@ def _expected_lead(df, cats):
     top = np.sort(v, axis=1)
     tie = top[:, -1] == top[:, -2] if len(names) > 1 else np.zeros(len(df), bool)
     out = np.where(tie, 9.0, code[v.argmax(axis=1)])
-    return np.where(df.votes.to_numpy(float) == 0, np.nan, out)
+    # no lead without positive votes (a negative booth total is a source error, reported below, not a tie)
+    return np.where(df.votes.to_numpy(float) <= 0, np.nan, out)
 
 
 def bc_tile_checks(el, meta, bp, cp, pins, occ):
@@ -422,6 +423,10 @@ def bc_tile_checks(el, meta, bp, cp, pins, occ):
                 check(key not in df.columns or df[key].isna().all(), f"{el} {kind}: {key} values without categories")
                 continue
             want = _expected_lead(df, cats)
+            neg = df.index[df.votes.to_numpy(float) < 0] if "votes" in df.columns else []
+            if lead == "lead" and len(neg):
+                print(f"   NOTE {el} {kind}: {len(neg)} booth(s) with negative votes in the source (no lead shown): "
+                      f"{[(int(df.loc[i, 'ac_no']), int(df.loc[i, 'votes'])) for i in list(neg)[:5]]}")
             n = int(_differ(df[key].astype(float), want).sum())
             check(n == 0, f"{el} {kind}: {n} {key} differ from the vote columns (largest series, 9 = tie)")
             if lead in df.columns:   # the string column names the same category

@@ -533,6 +533,13 @@ def write_client_config(cfg, series, st):
     bc = booths.client_config(cfg, st, series)
     if bc:
         client["booths"] = bc   # sparse datasets: the index chunks in their files, in file order
+        # booth-location credits (owner, 2 Dec): every source a published booth layer lists in its attribution[] is
+        # named after "booth locations:" in the credit line (About and the PNG footer), e.g. UDISE+ (ODC-BY)
+        extra = bc.pop("credits", [])
+        dc = client["site"].get("data_credit") or ""
+        miss = [c for c in extra if c not in dc]
+        if miss:
+            client["site"] = {**client["site"], "data_credit": dc + ("; " if "booth locations:" in dc else " · booth locations: ") + "; ".join(miss)}
     out = SITE / "config.json"
     text = json.dumps(client, ensure_ascii=False, separators=(",", ":"))
     try:  # nothing changed: keep the version stamp, so a rebuild reproduces the published file

@@ -132,7 +132,8 @@ def hex_checks():
 
 # ---- 4: unit files ----------------------------------------------------------------------------------
 def sig5(x):
-    return None if x is None or not np.isfinite(x) else float(f"{x:.5g}")
+    """The site's unit value of x: whole numbers exact (official.py), other values to 5 significant digits."""
+    return None if x is None or not np.isfinite(x) else float(x) if float(x).is_integer() else float(f"{x:.5g}")
 
 
 def ka_sides(y):

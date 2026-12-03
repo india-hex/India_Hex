@@ -161,6 +161,7 @@ def client_config(cfg, st, series):
     split = bool(bcfg.get("split"))
     datasets = cfg["variables"]["datasets"]
     out = []
+    credits = []
     for el, src, meta, shard in elections(cfg):
         state = meta["state_name"].upper()
         house = HOUSE[meta["type"]]
@@ -202,4 +203,9 @@ def client_config(cfg, st, series):
         if split:   # split files: their own signature joins the version, and the browser knows they exist
             out[-1]["v"] = obj_sig(out[-1]["v"], (st.get("booth_split") or {}).get(el, ""))
             out[-1]["split"] = True
-    return {"minzoom": bcfg.get("minzoom", 10), "elections": out} if out else None
+        for a in meta.get("attribution") or []:   # the credits the map must show when this layer's pins are on
+            a = a if isinstance(a, str) else (a.get("text") or a.get("credit") or a.get("label") or "")
+            a = a.split("; ")[0].strip()   # the credit, not the method note after it (UDISE+: "...; placed at its school")
+            if a and a not in credits:
+                credits.append(a)
+    return {"minzoom": bcfg.get("minzoom", 10), "elections": out, "credits": credits} if out else None

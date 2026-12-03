@@ -179,8 +179,9 @@ def unit_file(sid, lvl, y):
 
 
 def sig5(x):
-    """Unit files keep 5 significant digits (pipeline hexes._sig4)."""
-    return np.array([float(f"{v:.5g}") if np.isfinite(v) else np.nan for v in np.atleast_1d(np.asarray(x, float))])
+    """Unit files keep whole numbers exact and other values to 5 significant digits (pipeline official.py)."""
+    return np.array([(v if float(v).is_integer() else float(f"{v:.5g}")) if np.isfinite(v) else np.nan
+                     for v in np.atleast_1d(np.asarray(x, float))])
 
 
 def close(a, b):

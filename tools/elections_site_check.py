@@ -96,6 +96,7 @@ JS_SUMS = """async ([elId, ac]) => {
 JS_FP = """async ([elId, ac, locs]) => {
   const el = window.indiaHex.cfg.booths.elections.find((e) => e.id === elId);
   const d = await window.indiaHexElections.acData(el, ac);
+  if (!d) return locs.map((l) => [l, null, null, null]);   // the fetch failed: the caller retries
   return locs.map((l) => { const f = window.indiaHexElections.footprintOf(d, l); return f ? [l, f.cells, f.drawn, f.exact] : [l, null, null, null]; });
 }"""
 
@@ -132,7 +133,10 @@ def main():
             fp_locs = []
             for ac in pick:
                 py = py_ac(el, ac)
-                js = pg.evaluate(JS_SUMS, [el, ac])
+                for _try in range(3):   # the local preview server now and then drops a request: try again
+                    js = pg.evaluate(JS_SUMS, [el, ac])
+                    if js is not None:
+                        break
                 if not check(js is not None, f"{el} AC {ac}: the browser found no split files"):
                     continue
                 timings.append((el, ac, js["ms"]["fetch"], js["ms"]["decode"], py["split"]["N"]))
@@ -154,7 +158,10 @@ def main():
             for ac, l, drawn, exact, n in fp_locs:
                 by_ac.setdefault(ac, []).append((l, drawn, exact, n))
             for ac, items in by_ac.items():
-                got = pg.evaluate(JS_FP, [el, ac, [x[0] for x in items]])
+                for _try in range(3):
+                    got = pg.evaluate(JS_FP, [el, ac, [x[0] for x in items]])
+                    if all(g[1] is not None for g in got):
+                        break
                 for (l, drawn, exact, n), (_, cells, jd, je) in zip(items, got):
                     e1 = abs(jd - drawn) / max(drawn, 1e-9); e2 = abs(je - exact) / max(exact, 1e-9)
                     worst = max(worst, e1, e2)

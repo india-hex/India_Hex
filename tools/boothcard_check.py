@@ -67,7 +67,14 @@ with sync_playwright() as p:
         e = next(x for x in CC["booths"]["elections"] if x["id"] == el)
         acs = sorted(int(f.stem[3:]) for f in find_data(f"booths/{el}").glob("ac_*.json"))
         pg.evaluate("(v) => { window.__v = v; }", acs)
-        r = pg.evaluate(JS, el)
+        for attempt in range(3):   # the local preview server now and then drops a request ("Failed to fetch")
+            try:
+                r = pg.evaluate(JS, el)
+                break
+            except Exception as err:
+                if "Failed to fetch" not in str(err) or attempt == 2:
+                    raise
+                print(f"   {el}: a fetch failed on the local server; retrying")
         t = duckdb.sql(f"SELECT * EXCLUDE (geometry) FROM '{pq_path(Path(src), el)}'").df().set_index("uid")
         got = {int(u): (c, m, lab) for u, c, m, lab in r["out"]}
         check(set(got) == set(t.index.astype(int)), f"{el}: {len(got)} card booths, {len(t)} in the parquet")
