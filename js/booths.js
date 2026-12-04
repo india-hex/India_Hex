@@ -113,11 +113,25 @@ export function boothColour(el, lens, sc) {
  * brackets ("AITC - CPI(M)"); the sides are split at the first " - ". */
 const marginSides = (el) => (/^(.+?) - (.+)$/.exec(el.margin || '') || []).slice(1).map((s) => s.trim());
 
-/** −1 when the hexagon margin on the map runs the other way than the tiles' ("Margin, LDF − UDF" vs "UDF - LDF"). */
+/** A margin side's label as a series stem ("CPI(M)" → cpi_m, "BJP+" → bjp_plus), as in the tiles' columns. */
+const stemOf = (label) => label.toLowerCase().replace(/\+$/, '_plus').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+
+/** −1 when the hexagon margin on the map runs the other way than the tiles' ("Margin, LDF − UDF" vs "UDF - LDF").
+ * Matched on the series id (<prefix><a>_<b>_margin_pp), which display names (e.g. "Democratic Front" for UPA) never
+ * change; the label is the fallback for series without that id form. */
 export function marginSign(el, lens) {
   const [a, b] = marginSides(el);
+  if (!a) return 1;
+  const id = lens?.series?.id || lens?.id || '';
+  const pre = el.prefix || '';
+  if (pre && id.startsWith(pre) && id.endsWith('_margin_pp')) {
+    const pair = id.slice(pre.length, -'_margin_pp'.length);
+    const [sa, sb] = [stemOf(a), stemOf(b)];
+    if (pair === `${sb}_${sa}`) return -1;
+    if (pair === `${sa}_${sb}`) return 1;
+  }
   const m = /^Margin, (.+) − (.+)$/.exec(lens?.series?.label || '');
-  return m && a && m[1] === b && m[2] === a ? -1 : 1;
+  return m && m[1] === b && m[2] === a ? -1 : 1;
 }
 
 // ---- detail files (per AC, loaded on click) ------------------------------------------------------
