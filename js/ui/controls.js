@@ -5,7 +5,7 @@
 //   tools      (right)      zoom, home, find me, compass, 3D, compare, export, full screen
 //   bases      (bottom-left) Map / Satellite / Terrain tabs + a Labels popover
 //   compare bar              what the right side of a swipe compare shows
-import { esc, legendNum, legendNums, periodLabel } from '../scales.js';
+import { esc, legendNum, legendTicks, periodLabel } from '../scales.js';
 import { lensOf, allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
 import { boothElections, boothColour } from '../booths.js';
@@ -312,16 +312,7 @@ export function legendHTML() {
   let ticks;
   if (sc.one) ticks = `<div class="ticks"><span style="flex:1">${cov ? 'every cell' : 'every unit'}: ${esc(n(sc.lo))}</span></div>`;
   else {
-    // ends: the true extremes (counts and shares from 0); a symmetric scale shows one only beyond its outer break
-    const sym = (kind === 'diverging' || sc.fixed) && sc.breaks.length;
-    const lo = sc.lo == null || (sym && sc.lo > sc.breaks[0]) ? null : anchored ? Math.min(0, sc.lo) : sc.lo;
-    const hi = sc.hi == null || (sym && sc.hi < sc.breaks[sc.breaks.length - 1]) ? null : sc.hi;
-    const vs = [lo, ...sc.breaks, hi];
-    const lab = legendNums(vs.filter((x) => x != null), lens);
-    let j = 0;
-    const t = vs.map((x) => (x == null ? '' : lab[j++]));
-    if (sc.zero) t[1] = `>${n(0)}`;   // the zero class ends just above 0
-    if (sc.hiMore && t[t.length - 1]) t[t.length - 1] += '+';   // capped at the 99.5th percentile
+    const t = legendTicks(sc, lens);
     ticks = `<div class="ticks"><span style="text-align:left;overflow:visible">${esc(t[0])}</span>${t.slice(1, -1).map((l) => `<span>${esc(l)}</span>`).join('')}<span style="display:flex;justify-content:flex-end;overflow:visible">${esc(t[t.length - 1])}</span></div>`;
   }
   return `<div class="ramp">${sc.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</div>

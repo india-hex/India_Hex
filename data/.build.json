@@ -103090,7 +103090,7 @@
    ]
   },
   "ap_ae2009": {
-   "sig": "7833264dfe887b0a",
+   "sig": "eab375550a3888e4",
    "series": [
     {
      "id": "r_ap_ae2009_win",
@@ -103562,7 +103562,7 @@
    ]
   },
   "ap_ae2014": {
-   "sig": "94f7e618ee910a01",
+   "sig": "002f7cf1f6cfd8c4",
    "series": [
     {
      "id": "r_ap_ae2014_win",
@@ -104138,7 +104138,7 @@
    ]
   },
   "ap_ae2019": {
-   "sig": "3cc936281dba4736",
+   "sig": "1c67cd49497a4b2f",
    "series": [
     {
      "id": "r_ap_ae2019_win",
@@ -104562,7 +104562,7 @@
    ]
   },
   "ap_ae2024": {
-   "sig": "03a503b10ad4a584",
+   "sig": "05d8e4e0521c2414",
    "series": [
     {
      "id": "r_ap_ae2024_win",
@@ -104994,7 +104994,7 @@
    ]
   },
   "ap_ge2009": {
-   "sig": "14cb9ee2f4f38fcf",
+   "sig": "68f9939b4c9e880c",
    "series": [
     {
      "id": "r_ap_ge2009_win",
@@ -105506,7 +105506,7 @@
    ]
   },
   "ap_ge2014": {
-   "sig": "bb5c3cdf42c59916",
+   "sig": "3942c42f6b847d58",
    "series": [
     {
      "id": "r_ap_ge2014_win",
@@ -106130,7 +106130,7 @@
    ]
   },
   "ap_ge2019": {
-   "sig": "5265b89fd6e85c07",
+   "sig": "48c1e6e71a2c80ca",
    "series": [
     {
      "id": "r_ap_ge2019_win",
@@ -106554,7 +106554,7 @@
    ]
   },
   "ap_ge2024": {
-   "sig": "0caaa73eba8a5456",
+   "sig": "07c50b6eef51f761",
    "series": [
     {
      "id": "r_ap_ge2024_win",
@@ -106986,7 +106986,7 @@
    ]
   },
   "ts_ae2018": {
-   "sig": "cdbf13ae15d18a88",
+   "sig": "fd8770d804109854",
    "series": [
     {
      "id": "r_ts_ae2018_win",
@@ -107426,7 +107426,7 @@
    ]
   },
   "ts_ae2023": {
-   "sig": "4e02ce0f02ceaa95",
+   "sig": "fbf0cbbaf26ffe12",
    "series": [
     {
      "id": "r_ts_ae2023_win",
@@ -107482,7 +107482,7 @@
       {
        "id": "BHRS",
        "label": "BHRS",
-       "color": "#CC6677",
+       "color": "#44AA99",
        "years": [
         2023
        ]
@@ -107651,7 +107651,7 @@
      "label": "BHRS vote share",
      "unit": "",
      "note": "Share of valid votes incl. NOTA. ECI results. PCs: sums of their ACs; districts: sums of their ACs (approximate)",
-     "ramp": "rdpu",
+     "ramp": "bugn",
      "format": "pct",
      "agg": "wmean",
      "density": false,
@@ -107930,7 +107930,7 @@
    ]
   },
   "ts_ge2019": {
-   "sig": "dfc420614479a9e2",
+   "sig": "2d6bd633dd712920",
    "series": [
     {
      "id": "r_ts_ge2019_win",
@@ -108313,7 +108313,7 @@
    "blocs": []
   },
   "ts_ge2024": {
-   "sig": "7ee897838f42aa3c",
+   "sig": "a0022dced5eada24",
    "series": [
     {
      "id": "r_ts_ge2024_win",
@@ -108385,7 +108385,7 @@
       {
        "id": "BHRS",
        "label": "BHRS",
-       "color": "#CC6677",
+       "color": "#44AA99",
        "years": [
         2024
        ]
@@ -108585,7 +108585,7 @@
      "label": "BHRS vote share",
      "unit": "",
      "note": "Share of valid votes incl. NOTA. ECI results. ACs: lead in the assembly segment (EVM votes); PCs: the official result; districts: sums of their ACs (approximate)",
-     "ramp": "rdpu",
+     "ramp": "bugn",
      "format": "pct",
      "agg": "wmean",
      "density": false,
@@ -152403,7 +152403,6 @@
    "YSRCP": "#882255",
    "TRS": "#44AA99",
    "PRAP": "#999933",
-   "BHRS": "#CC6677",
    "AIMIM": "#117733",
    "LSP": "#AA4499",
    "PPOI": "#DDCC77",
@@ -152678,13 +152677,13 @@
    "DaPP": "#CC6677",
    "ICF": "#117733",
    "DJMK": "#AA4499",
-   "RSPS": "#DDCC77"
+   "RSPS": "#DDCC77",
+   "BHRS": "#44AA99"
   },
   "TELANGANA": {
    "YSRCP": "#882255",
    "TRS": "#44AA99",
    "PRAP": "#999933",
-   "BHRS": "#CC6677",
    "AIMIM": "#117733",
    "LSP": "#AA4499",
    "PPOI": "#DDCC77",
@@ -152959,7 +152958,8 @@
    "DaPP": "#CC6677",
    "ICF": "#117733",
    "DJMK": "#AA4499",
-   "RSPS": "#DDCC77"
+   "RSPS": "#DDCC77",
+   "BHRS": "#44AA99"
   },
   "HARYANA": {
    "LTSP": "#882255",

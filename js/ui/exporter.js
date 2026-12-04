@@ -1,5 +1,5 @@
 // Exports: PNG of the map (with title, legend and credits), CSV of lists/tables, GeoJSON of hexes.
-import { legendNum } from '../scales.js';
+import { legendNum, legendTicks } from '../scales.js';
 
 function download(name, blob) {
   const a = document.createElement('a');
@@ -32,7 +32,37 @@ export async function png(ctx, { title, subtitle }) {
   const dpr = W / c1.clientWidth;
   const pad = 28 * dpr;
   const head = 86 * dpr;
-  const foot = 70 * dpr;
+  const small = `${10.5 * dpr}px Inter, sans-serif`;
+  const catFont = `${11 * dpr}px Inter, sans-serif`;
+  const lh = 15 * dpr;
+  // the footer is measured first, so the image is tall enough for it: the legend (category rows wrap at the map's
+  // width), then the credits wrapped to the map's width, then the link
+  const m = document.createElement('canvas').getContext('2d');
+  const lg = ctx.rt.legend;
+  const show = !!(lg && lg.sc && !lg.lens.none);
+  const cats = [];   // {i, x, row}
+  let legendH = 0;
+  if (show && lg.sc.cat) {
+    m.font = catFont;
+    let x = 0; let row = 0;
+    for (const i of [...lg.sc.shown, ...(lg.sc.na ? ['na'] : [])]) {   // 'na': the no-data swatch, as on screen
+      const w = 17 * dpr + m.measureText(i === 'na' ? lg.sc.na : lg.sc.labels[i]).width + 14 * dpr;
+      if (x && x + w > W) { x = 0; row += 1; }
+      cats.push({ i, x, row });
+      x += w;
+    }
+    legendH = (row + 1) * 18 * dpr + 10 * dpr;
+  } else if (show) legendH = 38 * dpr;
+  m.font = small;
+  const lines = [];
+  for (const w of `${ctx.cfg.site.title} · ${ctx.cfg.site.data_credit || ''} · basemap © its providers`.split(' ')) {
+    const t = lines.length ? `${lines[lines.length - 1]} ${w}` : w;
+    if (lines.length && m.measureText(t).width <= W) lines[lines.length - 1] = t;
+    else lines.push(w);
+  }
+  lines.push(location.href.length < 140 ? location.href : location.origin + location.pathname);
+  const top = head + H + 20 * dpr;   // the footer's first row
+  const foot = 20 * dpr + legendH + lines.length * lh + 14 * dpr;
   const out = document.createElement('canvas');
   out.width = W + 2 * pad;
   out.height = H + head + foot;
@@ -56,35 +86,47 @@ export async function png(ctx, { title, subtitle }) {
   g.fillStyle = ink3;
   g.font = `${13 * dpr}px Inter, sans-serif`;
   g.fillText(subtitle, pad, 72 * dpr);
-  const lg = ctx.rt.legend;
-  if (lg && lg.sc && lg.sc.cat && !lg.lens.none) { // categories: swatch + label
-    const y = head + H + 20 * dpr;
-    let x = pad;
-    g.font = `${11 * dpr}px Inter, sans-serif`;
-    for (const i of lg.sc.shown) {
-      g.fillStyle = lg.sc.colors[i];
-      g.fillRect(x, y, 12 * dpr, 12 * dpr);
+  if (show && lg.sc.cat) { // categories: swatch + label, in rows
+    g.font = catFont;
+    for (const { i, x, row } of cats) {
+      const y = top + row * 18 * dpr;
+      g.fillStyle = i === 'na' ? 'rgba(128, 128, 128, .75)' : lg.sc.colors[i];
+      g.fillRect(pad + x, y, 12 * dpr, 12 * dpr);
       g.fillStyle = ink3;
-      g.fillText(lg.sc.labels[i], x + 17 * dpr, y + 10 * dpr);
-      x += (26 + lg.sc.labels[i].length * 6.5) * dpr;
+      g.fillText(i === 'na' ? lg.sc.na : lg.sc.labels[i], pad + x + 17 * dpr, y + 10 * dpr);
     }
-  } else if (lg && lg.sc && !lg.lens.none) {
-    const n = lg.sc.colors.length;
+  } else if (show) { // ramp: the on-screen legend's ticks, ends at the ramp's edges
+    const { sc, lens } = lg;
+    const n = sc.colors.length;
     const lw = Math.min(360 * dpr, W * 0.5);
     const sw = lw / n;
-    const y = head + H + 20 * dpr;
-    lg.sc.colors.forEach((c, i) => { g.fillStyle = c; g.fillRect(pad + i * sw, y, sw, 10 * dpr); });
+    const y = top;
+    sc.colors.forEach((c, i) => { g.fillStyle = c; g.fillRect(pad + i * sw, y, sw, 10 * dpr); });
     g.fillStyle = ink3;
     g.font = `${10.5 * dpr}px Inter, sans-serif`;
-    g.textAlign = 'center';
-    lg.sc.breaks.forEach((b, i) => g.fillText(legendNum(b, lg.lens), pad + (i + 1) * sw, y + 24 * dpr));
+    const t = sc.one ? null : legendTicks(sc, lens);
+    if (sc.one) g.fillText(`every value: ${legendNum(sc.lo, lens)}`, pad, y + 24 * dpr);
+    else if (t.length === n + 1) {
+      t.forEach((l, i) => {
+        if (!l) return;
+        g.textAlign = i === 0 ? 'left' : i === n ? 'right' : 'center';
+        g.fillText(l, pad + i * sw, y + 24 * dpr);
+      });
+    } else { // breaks only, should a scale ever carry more colours than edges
+      g.textAlign = 'center';
+      sc.breaks.forEach((b, i) => g.fillText(legendNum(b, lens), pad + (i + 1) * sw, y + 24 * dpr));
+    }
     g.textAlign = 'left';
+    if (sc.na) { // the no-data swatch, as on screen
+      const x = pad + lw + 18 * dpr;
+      g.fillStyle = 'rgba(128, 128, 128, .75)';
+      g.fillRect(x, y, 12 * dpr, 10 * dpr);
+      g.fillStyle = ink3;
+      g.fillText(sc.na, x + 17 * dpr, y + 9 * dpr);
+    }
   }
   g.fillStyle = ink3;
-  g.font = `${10.5 * dpr}px Inter, sans-serif`;
-  g.textAlign = 'right';
-  g.fillText(`${ctx.cfg.site.title} · ${ctx.cfg.site.data_credit || ''} · basemap © its providers`, out.width - pad, head + H + 30 * dpr);
-  g.fillText(location.href.length < 140 ? location.href : location.origin + location.pathname, out.width - pad, head + H + 48 * dpr);
-  g.textAlign = 'left';
+  g.font = small;
+  lines.forEach((l, k) => g.fillText(l, pad, top + legendH + 10 * dpr + k * lh));
   await new Promise((r) => out.toBlob((b) => { download(`${slug(title)}.png`, b); r(); }, 'image/png'));
 }
