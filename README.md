@@ -17,9 +17,9 @@ or phone.
 | H6 hexagons (≈36 km² each) | 89,284 |
 | H7 hexagons (≈5.2 km² each) | 624,978 |
 | H8 hexagons (≈0.74 km² each) | 4,374,944 |
-| Polling booths (pins, zoom 10+) | 50,697–58,023 per Karnataka election; 90,712 Bihar 2025; 20,631–21,555 Punjab; 24,799 Assam 2016; 21,264 Kerala 2014 |
-| Polling-location catchments (zoom 10+) | 32,746–55,541 per Karnataka election; 46,410 for Bihar 2025 |
-| AC and PC election results | 178 Assembly and Lok Sabha elections in 24 states and UTs, 2004–2026 |
+| Election hexagon maps | 40 elections in 8 states (Assam, Bihar, Karnataka, Kerala, Maharashtra, Punjab, Tamil Nadu, West Bengal) |
+| Polling booths and catchments (zoom 10+) | 40 elections in the same 8 states, every booth with coordinates as a pin |
+| AC and PC election results | 208 Assembly and Lok Sabha elections in 26 states and UTs, 1977–2026 |
 
 Each hexagon belongs to the constituency, district and state that contains its centre. Values for a
 constituency, district or state are aggregated from its H8 hexagons, except for elections, where they
@@ -27,7 +27,7 @@ are the official results.
 
 ## Data
 
-173 variables, many of them yearly, plus AC/PC results maps for 54 elections:
+343 hexagon variables, many of them yearly, plus AC/PC results maps for 208 elections:
 
 - **People:** population, 2010–2030 (2025 and 2030 are projections).
 - **Economy:** night-time lights, 2012–2025.
@@ -46,7 +46,7 @@ are the official results.
   booth results (Form 20) spread over where voters live; constituency, district and state values are
   the official results. Hexagons are grey where most of their voters are in constituencies with
   incomplete booth data.
-- **AC and PC results:** 178 Assembly and Lok Sabha elections in 24 states and union territories, wherever
+- **AC and PC results:** 208 Assembly and Lok Sabha elections in 26 states and union territories, wherever
   the election was held on the constituency map India Hex shows (2008 seats; 1976 in Assam; 1995 in Jammu &
   Kashmir): the winner, the top candidates, turnout, NOTA, party and alliance shares and
   the change since the previous election, on each constituency's card and as maps (winner, winning margin, vote
@@ -59,8 +59,10 @@ are the official results.
 Sources: GHSL (population, built-up), NASA Black Marble (night lights), Esri 10 m Land Cover,
 Hansen Global Forest Change, OpenStreetMap (POIs, industrial land), property listing portals, and for
 elections the Election Commission of India (results, Form 20), CEO Bihar (Form 20), TCPD Lokdhaba,
-OpenCity and WorldPop. Booth locations: ECI polling-station locator (2017 scrape), Susewind 2014 (ECI
-psleci, CC BY-NC-SA), the Maharashtra 2026 polling-station list, and np-supplied points.
+OpenCity and WorldPop. Boundaries: DataMeet (AC and PC maps), India Electoral Boundaries by Marma Fintech (CC BY-SA 4.0) and LGD
+districts. Booth locations: ECI polling-station locator (2017 scrape), Susewind 2014 (ECI psleci, CC BY-NC-SA),
+KSRSAC (Karnataka booth lists), SAGE v1.4 polling-station points (Dasanaike 2026, CC0), the Maharashtra 2026
+polling-station list, UDISE+ school locations (India Data Portal, ODC-BY) and np-supplied points.
 Basemaps: Esri World Imagery and OpenFreeMap / OpenStreetMap.
 
 ## What you can do

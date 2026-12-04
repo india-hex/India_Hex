@@ -18,7 +18,7 @@ site:
   github: https://github.com/india-hex/India_Hex   # shown in the About panel
   links:                     # sibling sites, in the menu and the About panel
     - {label: Elections map, url: "https://india-hex.github.io/Elections/"}
-  data_credit: "GHSL · NASA Black Marble · Esri Land Cover · Hansen GFC · OpenStreetMap · property portals · Election Commission of India (results, Form 20) · CEO Bihar (Form 20) · TCPD Lokdhaba · OpenCity · WorldPop R2025A · booth locations: ECI polling-station locator (2017 scrape), Susewind 2014 (ECI psleci), CC BY-NC-SA"
+  data_credit: "GHSL · NASA Black Marble · Esri Land Cover · Hansen GFC · OpenStreetMap · property portals · Election Commission of India (results, Form 20) · CEO Bihar (Form 20) · TCPD Lokdhaba · OpenCity · WorldPop R2025A · boundaries: DataMeet (AC and PC maps), India Electoral Boundaries by Marma Fintech (CC BY-SA 4.0), LGD districts · booth locations: ECI polling-station locator (2017 scrape), Susewind 2014 (ECI psleci), CC BY-NC-SA; KSRSAC (Karnataka booth lists)"
 
 # Where the source data lives.
 source:
@@ -459,7 +459,7 @@ variables:
     landcover_open_natural_share:  {label: Open & natural land, ramp: ylgn, format: pct, note: "Esri 10 m land cover: rangeland, bare ground, snow"}
     landcover_water_wetland_share: {label: Water & wetland, ramp: blues, format: pct, note: "Esri 10 m land cover"}
     forest_cover_share_canopy10:   {label: Forest cover (canopy ≥10%), ramp: greens, format: pct, note: "Hansen Global Forest Change"}
-    forest_lost_share:             {label: Forest lost (cumulative), ramp: ylorrd, format: pct, note: "Hansen GFC loss since 2001"}
+    forest_lost_share:             {label: Forest lost (that year), ramp: ylorrd, format: pct, note: "Hansen GFC: share of the cell lost in that year"}
     tree_canopy_avg_pct:           {label: Tree canopy 2000, unit: "%", ramp: greens, format: dec1, agg: mean, scale: share}
     permanent_water_share:         {label: Permanent water, ramp: blues, format: pct}
     industrial_landuse_share_osm2026: {label: Industrial land use, ramp: purples, format: pct, note: "OpenStreetMap industrial landuse, 2026"}

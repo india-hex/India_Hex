@@ -34,3 +34,7 @@ HANDOFF_*.md
 # bcexport adapter cache (pipeline/bcexport.py): wide hexagon and official unit tables, rebuilt from D:/booth_catchment
 .cache/
 NOTE_*.md
+
+# docs: the public PDF is committed; the system document (machine paths) and the archive of old notes stay local
+docs/INDIA_HEX_SYSTEM.md
+docs/archive/

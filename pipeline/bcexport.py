@@ -785,7 +785,9 @@ class Dataset:
             mp = e.margin_pair()
             if mp:
                 a, b, la, lb, kind, _, _ = mp
-                la, lb = (x.replace("_PLUS", "+") for x in (la, lb))
+                # an alliance by its name in the store (LEFT_INC -> Left+INC), as its vote-share series is labelled
+                nice = lambda x: ((pj_blocs.get(e.key) or {}).get(x) or {}).get("label", "").split(" (")[0] or x
+                la, lb = ((nice(x) if kind == "bloc" else x).replace("_PLUS", "+") for x in (la, lb))
                 ov.setdefault(f"{pre}{a}_{b}_margin_pp", {
                     "label": f"Margin, {la} − {lb}", "unit": "pp", "format": "pp", "agg": "wmean", "weight": "votes_{year}",
                     "density": False, "ramp": "buor", "diverging": True, "breaks": MARGIN_BREAKS, "featured": True,
