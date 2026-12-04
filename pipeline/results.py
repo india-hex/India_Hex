@@ -43,6 +43,7 @@ GREY = "#999999"
 AUTO = ["#882255", "#44AA99", "#332288", "#D55E00", "#56B4E9", "#999933", "#CC6677", "#117733", "#AA4499",
         "#DDCC77", "#88CCEE"]   # pale sand and cyan last: they are close to the light shades of orange and blue
 NO_COLOUR = {"IND", "NOTA", "OTH", "OTHERS"}   # stay grey
+RENAMED = {"BHRS": "TRS"}   # one party under a later code: it keeps the colour of its earlier one (owner, 5 Dec)
 DULL = {"#888888", "#999999"}
 RAMP = {"#E69F00": "oranges", "#0072B2": "blues", "#56B4E9": "blues", "#009E73": "bugn", "#117733": "greens",
         "#44AA99": "bugn", "#CC79A7": "rdpu", "#AA4499": "rdpu", "#D55E00": "ylorrd", "#332288": "purples",
@@ -163,14 +164,17 @@ class Store:
                 for s in sorted(members[root]):
                     for p, c in (self.keep.get(s) or {}).items():
                         kept.setdefault(p, c)
-                cols = {p: kept[p] for p in plain if kept.get(p) in AUTO}
+                same = {p: RENAMED[p] for p in plain if RENAMED.get(p) in plain}
+                cols = {p: kept[p] for p in plain if kept.get(p) in AUTO and p not in same}
                 for p in plain:
-                    if p not in cols:
+                    if p not in cols and p not in same:
                         use = {c: 0 for c in free}
                         for c in cols.values():
                             if c in use:
                                 use[c] += 1
                         cols[p] = min(free, key=lambda c: (use[c], free.index(c)))
+                for p, q in same.items():
+                    cols[p] = cols[q]
                 for s in members[root]:
                     self.assigned[s] = cols
                 for k in keys:

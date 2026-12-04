@@ -667,7 +667,7 @@ ctx.act = {
       toast('Preparing image…', { spin: true });
       const lens = lensOf(st);
       const place = st.sel ? unit(st.sel).name : 'India';
-      await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: `${lens.none ? 'Boundaries' : lens.unitLabel || ''}${ctx.cs ? ` · H${ctx.cs.res} hexagons` : ''} · ${new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' })}` });
+      await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel, ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' })].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
     else if (id === 'measure') S.set({ measuring: !st.measuring });

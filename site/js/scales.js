@@ -240,6 +240,26 @@ export function legendNums(vs, lens) {
   return out;
 }
 
+/**
+ * A ramp's tick labels, one per class edge (colours + 1): the true extremes at the ends (counts and shares from 0;
+ * a symmetric or fixed scale shows an end only beyond its outer break, else ''), the breaks between. Shared by the
+ * on-screen legend and the PNG export.
+ */
+export function legendTicks(sc, lens) {
+  const kind = sc.kind || lens.kind;
+  const anchored = kind === 'count' || kind === 'share';
+  const sym = (kind === 'diverging' || sc.fixed) && sc.breaks.length;
+  const lo = sc.lo == null || (sym && sc.lo > sc.breaks[0]) ? null : anchored ? Math.min(0, sc.lo) : sc.lo;
+  const hi = sc.hi == null || (sym && sc.hi < sc.breaks[sc.breaks.length - 1]) ? null : sc.hi;
+  const vs = [lo, ...sc.breaks, hi];
+  const lab = legendNums(vs.filter((x) => x != null), lens);
+  let j = 0;
+  const t = vs.map((x) => (x == null ? '' : lab[j++]));
+  if (sc.zero) t[1] = `>${legendNum(0, lens)}`;   // the zero class ends just above 0
+  if (sc.hiMore && t[t.length - 1]) t[t.length - 1] += '+';   // capped at the 99.5th percentile
+  return t;
+}
+
 function rawLegendNum(v, lens, more = 0) {
   const fx = (x, d) => x.toFixed(d + more);
   if (lens.format === 'pp') return `${v > 0 ? '+' : v < 0 ? '−' : ''}${(Math.abs(v) >= 10 || Number.isInteger(v)) && !more ? Math.round(Math.abs(v)) : fx(Math.abs(v), Math.abs(v) >= 10 ? 0 : 1)}`;
