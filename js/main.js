@@ -418,7 +418,7 @@ function boothTip(kind, f) {
   const col = boothColour(el, lens, rt.legend?.sc);
   let val = '';
   if (col.kind === 'field' && p[col.field] != null) {
-    const x = p[col.field] / col.factor;
+    const x = (p[col.field] + (col.plus ? p[col.plus] ?? 0 : 0)) / col.factor;
     val = `${esc(lens.label)}: <b>${col.field === 'margin_pm' ? `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} pp` : `${(x * 100).toFixed(1)}%`}</b>`;
   } else if (col.kind === 'bloc') {
     const l = col.label(p.bloc_lead_code);
