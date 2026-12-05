@@ -195,9 +195,11 @@ def client_config(cfg, st, series):
             # source as the hexagons; the layer files carry the builder's own palette, e.g. AITC pink, not green).
             # The older KA/BR layers keep theirs (owner, 30 Nov).
             hexcol = {c["id"]: c["color"] for s in series if s.id == f"{prefix}lead" for c in (s.categories or [])}
+            loose = {k.replace("_", ""): v for k, v in hexcol.items()}   # jd_s in a folded layer = jds on the map
             for item in out[-1]["lead"] + out[-1]["parties"]:
-                if item["id"] != "tie" and item["id"] in hexcol:
-                    item["color"] = hexcol[item["id"]]
+                c = hexcol.get(item["id"]) or loose.get(item["id"].replace("_", ""))
+                if item["id"] != "tie" and c:
+                    item["color"] = c
         if shard:
             out[-1]["shard"] = shard   # files under the data repository's data/booths/<id>/
         if split:   # split files: their own signature joins the version, and the browser knows they exist

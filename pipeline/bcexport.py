@@ -114,6 +114,7 @@ class Election:
         self.key = e["key"]
         self.withhold = sorted(e.get("withhold") or [])   # columns not published for this election (provisional at the producer)
         self.has_booths = e.get("has_booths") is True   # results/elections.json: true only once the build is complete
+        self.fold = e.get("fold")   # india_hex.yaml bcexport.fold: joins a wide-layout dataset instead of its own (`_fold`)
         self.root = Path(root)
         self.st = self.key[:2].upper()
         self.dir = self.root / (e.get("layers") or f"{self.st}/outputs/maps/elections/{self.key}/")
@@ -840,7 +841,7 @@ def discover(b):
     per-election settings (e.g. state_key). Returns ([entry], [(key, reason skipped)])."""
     root = Path(b["root"])
     listed = json.loads((root / "results" / "elections.json").read_text(encoding="utf-8"))
-    excl, over = set(b.get("exclude") or []), b.get("overrides") or {}
+    excl, over, fold = set(b.get("exclude") or []), b.get("overrides") or {}, b.get("fold") or {}
     out, skipped = [], []
     for e in listed:
         if e.get("layers_layout") != "bcexport":
@@ -851,26 +852,121 @@ def discover(b):
         if why:
             skipped.append((k, why))
             continue
-        out.append({"key": k, "layers": e.get("layers"), "has_booths": e.get("has_booths") is True, **(over.get(k) or {})})
+        out.append({"key": k, "layers": e.get("layers"), "has_booths": e.get("has_booths") is True, **(over.get(k) or {}),
+                    **({"fold": fold[k]} if k in fold else {})})
     return out, skipped
 
 
-def datasets(cfg):
-    """[Dataset] for india_hex.yaml `bcexport`, grouped by state and house (cached per process)."""
+def _discover_all(cfg):
+    """([Dataset], [folded Election]) for india_hex.yaml `bcexport` (cached per process)."""
     b = cfg.get("bcexport")
     if not b or not b.get("root"):
-        return []
+        return [], []
     key = json.dumps(b, sort_keys=True, default=str)
     if key not in _MEMO:
         entries, skipped = discover(b)
         for k, why in skipped:
             log(f"bcexport: {k} skipped ({why})")
-        groups = {}
+        groups, folded = {}, []
         for entry in entries:
             el = Election(b["root"], entry)
+            if el.fold:
+                folded.append(el)
+                continue
             groups.setdefault(f"{el.st.lower()}_{HOUSE[el.house][0]}", []).append(el)
-        _MEMO[key] = [Dataset(dsid, els, b) for dsid, els in sorted(groups.items())]
+        _MEMO[key] = ([Dataset(dsid, els, b) for dsid, els in sorted(groups.items())], folded)
     return _MEMO[key]
+
+
+def datasets(cfg):
+    """[Dataset] for india_hex.yaml `bcexport`, grouped by state and house (folded elections are not in them)."""
+    return _discover_all(cfg)[0]
+
+
+def folded(cfg):
+    """Elections folded into a wide-layout dataset (india_hex.yaml `bcexport.fold`): their hexagons and booth counts
+    join that dataset's years (`_fold`); their booth layers are published like any other (`booth_sources`)."""
+    return _discover_all(cfg)[1]
+
+
+FOLD_VERSION = 2   # 2: float32 columns, as the wide layout
+
+
+def wide_datasets(cfg):
+    """india_hex.yaml variables.datasets as the build reads them: a dataset a folded election joins points to its fold
+    cache (files and unit tables with the election's year added). For checks that read the datasets' files."""
+    out = dict(cfg["variables"].get("datasets") or {})
+    for el in folded(cfg):
+        out.update(_fold(cfg, el))
+    return out
+
+
+def _fold_hex(el, res):
+    """A folded election's hexagon columns in the wide layout's names: stems renamed (`rename`, e.g. jd_s_share ->
+    jds_share), NOTA inside Others (`nota_into_oth`: the wide layout's Others includes NOTA), and no NA column (the
+    wide layout greys missing cells by the AC flag of its unit tables)."""
+    spec, y = el.fold, el.year
+    df, _ = _hex_frame(el, res)
+    if spec.get("nota_into_oth") and f"nota_share_{y}" in df:
+        df[f"oth_share_{y}"] = df[f"oth_share_{y}"].add(df.pop(f"nota_share_{y}"), fill_value=0)
+    ren, sfx = spec.get("rename") or {}, f"_{y}"
+    df = df.rename(columns={c: ren[c[:-len(sfx)]] + sfx for c in df.columns if c.endswith(sfx) and c[:-len(sfx)] in ren})
+    # float32 like the wide layout's own columns (the build reads float32), so the file holds what is published;
+    # votes and electors stay float64 (exact counts)
+    f32 = [c for c in df.columns if not c.startswith(("votes_", "electors_", "na_"))]
+    df[f32] = df[f32].astype("float32")
+    return df.drop(columns=[f"na_{y}"])
+
+
+def _fold(cfg, el):
+    """{dataset id: entry} of the wide-layout datasets a folded election joins (`into`: hexagons, `booths_into`: booth
+    counts), each with its files plus the election's year in its own cache folder (.cache/bcexport/fold_<id>/); unit
+    tables: the dataset's own (hexagons: its official tables carry the year), for counts the per-year files side by
+    side with the election's counts/units. Nothing is written outside the cache."""
+    spec = el.fold
+    vds = cfg["variables"].get("datasets") or {}
+    jobs = [(spec["into"], lambda r: _fold_hex(el, r), None)]
+    if spec.get("booths_into") and booths_complete(el) and all(f.exists() for f in el.count_files().values()):
+        jobs.append((spec["booths_into"], lambda r: _count_frame(el, r).drop(columns=[f"na_{el.year}"]), _count_units))
+    out = {}
+    for dsid, frame, units in jobs:
+        if dsid not in vds:
+            raise ValueError(f"bcexport: fold {el.key} into {dsid}: no such dataset in variables.datasets")
+        src = dict(vds[dsid])
+        folder = CACHE / f"fold_{dsid}"
+        wide = {r: Path(cfg.hex_file(src["file"], r, src.get("root"))) for r in RESOLUTIONS}
+        ut = dict(src.get("units_table") or {})
+        tmpl = Path(ut["path"]) if units else None
+        years = sorted({int(c[-4:]) for c in pq.read_schema(wide[8]).names if c[-5:-4] == "_" and c[-4:].isdigit()})
+        if el.year in years:
+            raise ValueError(f"bcexport: fold {el.key} into {dsid}: {el.year} columns are already in {wide[8].name}")
+        ufiles = {y: Path(str(tmpl).format(year=y)) for y in years} if units else {}
+        stamp = {"version": FOLD_VERSION, "adapter": ADAPTER_VERSION, "fold": spec, "election": el.sources(),
+                 "wide": [_file_stamp(p) for p in wide.values()], "units": [_file_stamp(p) for p in ufiles.values()]}
+        outs = [folder / f"h{r}" / wide[r].name for r in RESOLUTIONS] + \
+               ([folder / "units" / tmpl.name.format(year=y) for y in years + [el.year]] if units else [])
+        try:
+            fresh = json.loads((folder / "stamp.json").read_text()) == stamp and all(p.exists() for p in outs)
+        except (OSError, ValueError):
+            fresh = False
+        if not fresh:
+            log(f"bcexport: {el.key}: folding into {dsid}")
+            for r in RESOLUTIONS:
+                w = pd.concat([pd.read_parquet(wide[r]).set_index("h3_index"), frame(r)], axis=1, join="outer").sort_index()
+                w.index.name = "h3_index"
+                (folder / f"h{r}").mkdir(parents=True, exist_ok=True)
+                _write(w.reset_index(), folder / f"h{r}" / wide[r].name)
+            if units:
+                (folder / "units").mkdir(parents=True, exist_ok=True)
+                for y, p in ufiles.items():
+                    _write(pd.read_parquet(p), folder / "units" / tmpl.name.format(year=y))
+                _write(units(el), folder / "units" / tmpl.name.format(year=el.year))
+            (folder / "stamp.json").write_text(json.dumps(stamp))
+        src["root"] = str(folder)
+        if units:
+            src["units_table"] = {**ut, "path": str(folder / "units" / tmpl.name)}
+        out[dsid] = src
+    return out
 
 
 _WARNED = set()
@@ -887,14 +983,13 @@ def booth_sources(cfg):
     manifest lists every part (hex, booths, details, counts, split) as present, and every file the site copies
     is on disk. booth_layers.json and the tiles alone are not enough: they are written before counts and split."""
     out = []
-    for d in datasets(cfg):
-        for e in d.els:
-            parts = e.manifest.get("parts") or {}
-            if booths_complete(e):
-                out.append({"path": str(e.dir), "layout": "bcexport", "key": e.key, "shard": f"data-{e.st.lower()}"})
-            elif (parts.get("booths") or {}).get("present") and e.key not in _WARNED:
-                _WARNED.add(e.key)
-                log(f"bcexport: {e.key}: booth layers not complete yet (elections.json has_booths / manifest parts); not published")
+    for e in [e for d in datasets(cfg) for e in d.els] + folded(cfg):
+        parts = e.manifest.get("parts") or {}
+        if booths_complete(e):
+            out.append({"path": str(e.dir), "layout": "bcexport", "key": e.key, "shard": f"data-{e.st.lower()}"})
+        elif (parts.get("booths") or {}).get("present") and e.key not in _WARNED:
+            _WARNED.add(e.key)
+            log(f"bcexport: {e.key}: booth layers not complete yet (elections.json has_booths / manifest parts); not published")
     return out
 
 
@@ -918,4 +1013,6 @@ def expand(cfg):
                     raise ValueError(f"bcexport: dataset id {cid} is also in variables.datasets")
                 ds_out[cid] = entry
                 ov_out.update(o)
+    for el in folded(cfg):   # replaces the yaml entries of the datasets it joins (catalog._datasets updates them)
+        ds_out.update(_fold(cfg, el))
     return ds_out, ov_out

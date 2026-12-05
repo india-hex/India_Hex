@@ -578,7 +578,13 @@ publish:
 # --------------------------------------------------------------------------------------------
 bcexport:
   root: D:/booth_catchment
-  exclude: [ka_ge2014]          # owner, 25 Nov: KA LS 2014 v2 waits for KA's other elections at 25 m, then all switch together
+  exclude: []
+  # owner 6 Dec: KA LS 2014 (25 m, this layout) switches with KA's other elections at 25 m. It joins the KA Lok Sabha
+  # datasets of the wide layout (2019, 2024) under their names: JD(S) as jds, NOTA inside Others, the BJP − INC margin
+  # as the bloc margin (no alliances in 2014). Its booth layers publish as usual.
+  fold:
+    ka_ge2014: {into: karnataka_ge, booths_into: karnataka_ge_booths, nota_into_oth: true,
+                rename: {jd_s_share: jds_share, is_lead_jd_s: is_lead_jds, bjp_inc_margin_pp: bloc_margin_pp}}
   overrides:                    # owner 26 Nov: WB 2026 hexagon electors (modelled from votes) shown; turnout stays off
     wb_ae2026: {withhold: [turnout_share]}
   colours: {IUML: "#117733"}    # party / bloc colours over parties.json and the election palette

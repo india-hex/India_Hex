@@ -97,15 +97,21 @@ export function boothColour(el, lens, sc) {
   if (bare === 'turnout_share') field = el.fields.booths.includes('turnout_pm') ? 'turnout_pm' : null;
   else if (bare.endsWith('_share')) field = `${bare.slice(0, -6)}_pm`;
   else if (lens.series.diverging && bare.endsWith('_margin_pp')) { field = 'margin_pm'; factor = 10; }
-  if (!field || !el.fields.booths.includes(field) || !el.fields.catchments.includes(field)) return lead;
-  const value = ['/', ['get', field], field === 'margin_pm' ? factor * marginSign(el, lens) : factor];
+  const has = (f) => el.fields.booths.includes(f) && el.fields.catchments.includes(f);
+  // a layer may spell a party's stem otherwise than the series (jd_s_pm for ka_ge_jds_share): match without underscores
+  if (field && !has(field)) field = el.fields.booths.find((f) => f.replace(/_/g, '') === field.replace(/_/g, '') && has(f)) || field;
+  if (!field || !has(field)) return lead;
+  // Others incl. NOTA on the hexagons (the wide layout), NOTA apart in the layer: the pins add it back
+  const plus = field === 'oth_pm' && /incl\. NOTA/.test(lens.series?.label || lens.label || '') && has('nota_pm') ? 'nota_pm' : null;
+  const raw = plus ? ['+', ['get', field], ['coalesce', ['get', plus], 0]] : ['get', field];
+  const value = ['/', raw, field === 'margin_pm' ? factor * marginSign(el, lens) : factor];
   // one class (every value in view the same, e.g. a party that did not stand here): one colour
   const step = sc.breaks.length ? ['step', value, sc.colors[0]] : sc.colors[0];
   sc.breaks.forEach((b, i) => step.push(b, sc.colors[i + 1]));
   return {
     expr: ['case', ['has', field], step, NONE],
     pinExpr: ['case', ['has', field], step, '#ffffff'],
-    kind: 'field', field, factor: field === 'margin_pm' ? factor * marginSign(el, lens) : factor,
+    kind: 'field', field, plus, factor: field === 'margin_pm' ? factor * marginSign(el, lens) : factor,
   };
 }
 

@@ -298,7 +298,8 @@ def tile_checks(el, src, meta, bc=None, shard=None):
     # every pin's location has a catchment, except booths at locations without votes and pins in ACs whose
     # catchments the producer withholds (bcexport: spread / unpublishable ACs, decision P4)
     wh = meta.get("catchments_withheld") or {}
-    withheld = set(wh.get("spread_acs") or []) | set(wh.get("excluded_acs") or [])
+    # bcexport: spread_acs / excluded_acs; the KA/BR layout: acs (e.g. Bengaluru ACs 150-177, boundary not publishable)
+    withheld = set(wh.get("spread_acs") or []) | set(wh.get("excluded_acs") or []) | set(wh.get("acs") or [])
     locs_with_catch = set(cp.loc_id)
     loc_votes = bp.groupby("loc_id").votes.sum()
     no_catch = bp[~bp.loc_id.isin(locs_with_catch)]
@@ -636,7 +637,7 @@ def bc_file_checks(el, src, meta, bc, shard, d, cp):
 
 def count_checks():
     print("== booth counts")
-    datasets = {k: v for k, v in cfg["variables"]["datasets"].items() if k.endswith("_booths")}
+    datasets = {k: v for k, v in bcexport.wide_datasets(cfg).items() if k in cfg["variables"]["datasets"] and k.endswith("_booths")}
     for dsid, ds in datasets.items():
         pre = ds["prefix"]
         sid = f"{pre}booths"
@@ -841,7 +842,7 @@ def summary(ran, counts_ran, bc_counts):
         parts = [("tiles/details", ("tiles", el))]
         if kind == "bcexport" and el in bc_counts:
             parts.append(("counts", ("counts", el)))
-        elif kind == "legacy" and counts_ran:
+        elif (kind == "legacy" or el in {e.key for e in bcexport.folded(cfg)}) and counts_ran:   # folded: wide-layout counts
             parts.append(("counts", ("counts", el)))
         txt = "; ".join(f"{name} {'PASS' if not FAILS_BY[k] else f'FAIL ({len(FAILS_BY[k])})'}" for name, k in parts)
         what = "tiles, leads, details, files" if kind == "bcexport" else "tiles, details"
@@ -873,7 +874,10 @@ if __name__ == "__main__":
     if counts_ran:
         count_checks()
     # bcexport counts: per election (an election id given runs its counts too)
-    bc_counts = [el for el, *_ in els if el in _BCEXPORT and el not in SKIPPED and focus.want(el)
+    # folded elections (bcexport.fold, e.g. ka_ge2014 into karnataka_ge_booths) publish their counts in the wide
+    # layout: count_checks above and bcexport_check's fold_checks verify them
+    fold_keys = {e.key for e in bcexport.folded(cfg)}
+    bc_counts = [el for el, *_ in els if el in _BCEXPORT and el not in fold_keys and el not in SKIPPED and focus.want(el)
                  and (not want or el in want or ("counts" in want and not (want & ids)))]
     if bc_counts:
         bc_count_checks(bc_counts)

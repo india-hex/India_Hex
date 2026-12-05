@@ -25,7 +25,8 @@ from pipeline.config import DATA, find_data, load_config  # noqa: E402
 cfg = load_config()
 CC = json.loads((ROOT / "site" / "config.json").read_text(encoding="utf-8"))
 UNITS = json.loads((DATA / "units.json").read_text(encoding="utf-8"))
-DS = cfg["variables"]["datasets"]
+from pipeline.bcexport import wide_datasets  # noqa: E402  (yaml datasets; folded years read from the fold cache)
+DS = wide_datasets(cfg)
 fails = []
 
 

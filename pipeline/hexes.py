@@ -226,6 +226,12 @@ def _quant_params(series, arrays, top):
         return {"dtype": "u16", "t": "linear", "scale": 1, "offset": 0}
     if vmin >= 0:
         return {"dtype": "u16", "t": "sqrt", "scale": (np.sqrt(vmax) / top) or 1, "offset": 0}
+    if vmax > 0:
+        # signed range across 0 (margins): 0 sits exactly on the grid (offset = a whole number of steps below 0, one
+        # spare step keeps vmax inside), so ties decode to exactly 0 (offset + k0 * scale == 0 in float arithmetic)
+        scale = ((vmax - vmin) / (top - 1)) or 1
+        k0 = float(np.ceil(-vmin / scale))
+        return {"dtype": "u16", "t": "linear", "scale": scale, "offset": -k0 * scale}
     return {"dtype": "u16", "t": "linear", "scale": ((vmax - vmin) / top) or 1, "offset": vmin}
 
 

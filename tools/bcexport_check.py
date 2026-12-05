@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pipeline import bcexport  # noqa: E402  (election discovery and file locations only)
 from pipeline.build import _decode_index  # noqa: E402  (index order only)
-from pipeline.config import DATA, SHARDS, load_config  # noqa: E402
+from pipeline.config import DATA, SHARDS, find_data, load_config  # noqa: E402
 
 cfg = load_config()
 CC = json.loads((ROOT / "site" / "config.json").read_text(encoding="utf-8"))
@@ -485,6 +485,105 @@ def count_checks(dsets):
                   f"{nas[8]:,}/{nas[7]:,}/{nas[6]:,}; state {int(np.nansum(x)):,} booths, {int((~good).sum())} ACs without a value")
 
 
+def fold_checks():
+    """Folded elections (india_hex.yaml bcexport.fold): the wide-layout series of their year decode to the DELIVERED
+    parquet (not the fold cache) under the fold's names: renamed stems, Others = OTH + NOTA when NOTA is folded in, NA
+    cells missing (the wide layout has no NA code), leads as delivered; booth counts cell by cell; the booth layer is
+    published and coupled to the series by prefix and year."""
+    els = bcexport.folded(cfg)
+    if not els:
+        return
+    print("fold: folded elections' year vs the delivered parquet")
+    yds = cfg["variables"]["datasets"]
+    gated = {b["key"] for b in bcexport.booth_sources(cfg)}
+    for e in els:
+        spec, y = e.fold, e.year
+        ds = yds[spec["into"]]
+        pre, ren = ds["prefix"], spec.get("rename") or {}
+        nm = lambda base: pre + ren.get(base, base)
+        worst = {}
+        for res in (8, 7, 6):
+            man = json.loads((DATA / "hex" / f"h{res}" / "manifest.json").read_text())
+            order, _ = _decode_index(res, man, cfg.chunk_levels)
+            start, n = np.array(man["start"]), man["n"]
+            sorter = np.argsort(order)
+            t = pq.read_table(e.hex_files[res])
+            ids = np.array([int(h, 16) for h in t.column("h3_index").to_pylist()], dtype=np.uint64)
+            j = np.minimum(np.searchsorted(order[sorter], ids), n - 1)
+            pos = np.where(order[sorter][j] == ids, sorter[j], -1)
+            ok = pos >= 0
+            p = pos[ok]
+            exp = {nm(f"{stem}_share"): src_num(t, col) / 1000 for stem, _, col in e.parties()}
+            oth = src_num(t, "share_p_OTH") / 1000
+            if spec.get("nota_into_oth") and e.nota:
+                nota = src_num(t, "share_p_NOTA") / 1000
+                oth = np.where(np.isnan(oth) & np.isnan(nota), np.nan, np.nan_to_num(oth) + np.nan_to_num(nota))
+            exp[nm("oth_share")] = oth
+            mp = e.margin_pair()
+            if mp:
+                exp[nm(f"{mp[0]}_{mp[1]}_margin_pp")] = (src_num(t, mp[5]) - src_num(t, mp[6])) / 10
+            exp[nm("turnout_share")] = src_num(t, "turnout") / 1000
+            exp[nm("votes")] = src_num(t, "votes")
+            exp[nm("electors")] = src_num(t, "electors")
+            for sid, sv in exp.items():
+                s = VARS.get(sid)
+                if not check(s is not None and y in s["res_years"].get(str(res), []), f"fold h{res} {sid} {y}: not published"):
+                    continue
+                chunks = CC["chunks"][s["sparse"]][str(res)]
+                q = s["q"][str(res)]
+                v, na = full(decode(find_data(f"hex/h{res}/v/{sid}_{y}.bin").read_bytes(), q), chunks, start, n)
+                got, want = v[p], sv[ok]
+                check(not na.any(), f"fold h{res} {sid} {y}: NA codes in a wide-layout series")
+                check(np.array_equal(np.isnan(got), np.isnan(want)), f"fold h{res} {sid} {y}: missing cells differ "
+                      f"({int(np.isnan(got).sum())} vs {int(np.isnan(want).sum())})")
+                both = ~np.isnan(want) & ~np.isnan(got)
+                if q["dtype"] == "u8":
+                    tol, err = 0.002, np.abs(got[both] - want[both])
+                elif q["t"] == "sqrt":
+                    tol, err = q["scale"] / 2, np.abs(np.sqrt(got[both]) - np.sqrt(want[both]))
+                else:
+                    tol, err = q["scale"] / 2, np.abs(got[both] - want[both])
+                mx = float(err.max()) if len(err) else 0.0
+                worst[sid.removeprefix(pre)] = max(worst.get(sid.removeprefix(pre), 0.0), mx)
+                f32 = float(np.abs(want[both]).max()) * 2 ** -24 if len(err) and q["dtype"] != "u8" else 0.0
+                check(mx <= tol + f32 + EPS, f"fold h{res} {sid} {y}: max error {mx:.6g} > half step {tol:.6g}")
+                other = np.ones(n, bool)
+                other[p] = False
+                check(not np.isfinite(v[other]).any(), f"fold h{res} {sid} {y}: values outside the election's cells")
+            # leads: the delivered lead_party under the fold's category names
+            s = VARS[f"{pre}lead"]
+            chunks = CC["chunks"][s["sparse"]][str(res)]
+            v, _ = full(decode(find_data(f"hex/h{res}/v/{pre}lead_{y}.bin").read_bytes(), s["q"][str(res)]), chunks, start, n)
+            cats = [c["id"] for c in s["categories"]]
+            lm = e.lead_map()
+            cat = lambda c: ren.get(f"is_lead_{c}", f"is_lead_{c}")[len("is_lead_"):]
+            lead = src_num(t, "lead_party")[ok]
+            want = np.array([cats.index(cat(lm[int(c)])) if np.isfinite(c) else np.nan for c in lead])
+            got = v[p]
+            same = (np.isnan(got) & np.isnan(want)) | (got == want)
+            check(same.all(), f"fold h{res} {pre}lead {y}: {int((~same).sum())} cells with another lead")
+            # booth counts, cell by cell (NULL = missing)
+            if spec.get("booths_into") and e.key in gated:
+                sid = f"{yds[spec['booths_into']]['prefix']}booths"
+                s = VARS.get(sid)
+                if check(s is not None and y in s["years"], f"fold {sid} {y}: not published"):
+                    c = pd.read_parquet(e.count_files()[res])
+                    cid = np.array([int(h, 16) for h in c.h3_index], dtype=np.uint64)
+                    jj = np.minimum(np.searchsorted(order[sorter], cid), n - 1)
+                    cp = np.where(order[sorter][jj] == cid, sorter[jj], -1)
+                    v, _ = full(decode(find_data(f"hex/h{res}/v/{sid}_{y}.bin").read_bytes(), s["q"][str(res)]),
+                                CC["chunks"][s["sparse"]][str(res)], start, n)
+                    w = c[f"booths_{y}"].to_numpy(float)[cp >= 0]
+                    g = v[cp[cp >= 0]]
+                    check(np.array_equal(np.isnan(g), np.isnan(w)) and np.array_equal(g[~np.isnan(g)], w[~np.isnan(w)]),
+                          f"fold h{res} {sid} {y}: published counts differ from counts/h{res}")
+        el = next((x for x in CC["booths"]["elections"] if x["id"] == e.key), None)
+        check(e.key not in gated or (el is not None and el["prefix"] == pre and el["year"] == y),
+              f"fold {e.key}: booth layer not published or not coupled to {pre}* {y}")
+        print(f"  {e.key} -> {spec['into']}: H8/H7/H6 cells, leads{' and booth counts' if spec.get('booths_into') else ''} as "
+              f"delivered; worst error per series: " + ", ".join(f"{k} {v:.3g}" for k, v in worst.items()))
+
+
 if __name__ == "__main__":
     dsets = bcexport.datasets(cfg)
     print("bcexport datasets: " + ", ".join(d.id + " (" + ", ".join(e.key for e in d.els) + ")" for d in dsets))
@@ -492,6 +591,7 @@ if __name__ == "__main__":
     unit_checks(dsets)
     bloc_checks(dsets)
     count_checks(dsets)
+    fold_checks()
     for n_ in dict.fromkeys(notes):
         print("  note:", n_)
     print("ALL PASS" if not fails else f"{len(fails)} FAILED")
