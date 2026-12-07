@@ -4,7 +4,7 @@
 // state: an election variable on the map couples them to its state and year; otherwise the election
 // chips (`bel`) decide, and the layers stay off until switched on (`pins`, `catch`).
 
-import { base } from './data/shards.js';
+import { base, xfetch } from './data/shards.js';
 
 let CFG = null;
 let BY_ID = new Map();
@@ -147,7 +147,7 @@ const pad3 = (n) => String(n).padStart(3, '0');
 export function detailFor(el, acNo) {
   const key = `${el.id}/${acNo}`;
   if (!details.has(key)) {
-    details.set(key, fetch(`${base(el.shard)}data/booths/${el.id}/ac_${pad3(acNo)}.json?v=${el.v}`).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    details.set(key, xfetch(`${base(el.shard)}data/booths/${el.id}/ac_${pad3(acNo)}.json?v=${el.v}`).then((r) => (r.ok ? r.json() : null)).then((j) => {
       if (!j) return null;
       const rows = (fields, data) => data.map((r) => Object.fromEntries(fields.map((f, i) => [f, r[i]])));
       const booths = rows(j.booth_fields, j.booths);

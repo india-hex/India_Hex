@@ -56,7 +56,7 @@ svg { display: block; }
 .side { display: flex; flex-direction: column; min-height: 0; background: var(--paper); border-right: 1px solid var(--hair); position: relative; z-index: 5; }
 .sheet-handle { display: none; }
 .mast { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px 6px; }
-.wordmark { font-family: var(--display); font-size: 29px; line-height: 1; text-decoration: none; letter-spacing: -0.01em; }
+.wordmark { font-family: var(--display); font-size: 29px; line-height: 1; text-decoration: none; letter-spacing: -0.01em; white-space: nowrap; }
 .wordmark em { color: var(--accent); font-style: italic; }
 .mast-actions { position: relative; }
 .icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }

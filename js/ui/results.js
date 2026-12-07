@@ -5,6 +5,7 @@
 //                            house and year), or one line per house for the state's latest election
 //   initResults(ctx)         event wiring (top-N control, switching the map to an election)
 import { esc } from '../scales.js';
+import { xfetch } from '../data/shards.js';
 import { units, unit } from '../data/units.js';
 import { seriesById, lensOf } from '../lens.js';
 
@@ -66,7 +67,7 @@ export function electionOnMap(lens) {
 
 function load(el, level) {
   const path = el.files[level];
-  if (!files.has(path)) files.set(path, fetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
   return files.get(path);
 }
 

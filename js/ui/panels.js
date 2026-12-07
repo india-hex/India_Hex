@@ -213,7 +213,7 @@ export function initPanels(ctx) {
   tab.id = 'sideTab';
   tab.hidden = true;
   tab.title = 'Show the side panel';
-  tab.innerHTML = `<span>India <em>Hex</em></span>${CHEV}`;
+  tab.innerHTML = `<span>India Under <em>Hexagon</em></span>${CHEV}`;
   tab.onclick = () => setSide(false);
   $('#stage').appendChild(tab);
 

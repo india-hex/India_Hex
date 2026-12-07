@@ -46,6 +46,8 @@ const HASH_KEYS = {
   // election, selected booth or location; boundary lines drawn besides the active level, and their
   // width multipliers; footprint of the selected booth on click
   pins: 'bp', catch: 'bc', bel: 'be', booth: 'bt', lines: 'ln', lw: 'lw', fp: 'fp',
+  // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
+  env: 'e',
 };
 
 const enc = {

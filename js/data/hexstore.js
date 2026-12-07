@@ -5,9 +5,10 @@
 // A sparse series (one or two states) stores only the chunks listed in config.json chunks[dataset][res],
 // back to back; any other chunk is missing for it and is never fetched.
 
-import { base } from './shards.js';
+import { base, xfetch } from './shards.js';
 
 let VER = '';
+let RES_BASE = {}; // res -> data site of the app's own files at that resolution (config hex.res_base), e.g. H8: ../data-in/
 let SPARSE = {}; // dataset -> res -> [chunk numbers in file order]
 const sparseSpans = new Map(); // `${dataset}/${res}` -> Map(k -> [first cell, end cell] in the file)
 const manifests = new Map(); // res -> Promise<manifest>
@@ -17,13 +18,13 @@ const wholeFile = new Map(); // url -> Promise<ArrayBuffer>  (only when a server
 const MAX_INDEX = 2500;
 const MAX_VALUES = 6000;
 
-export function initHexStore(version, chunks = {}) { VER = version; SPARSE = chunks || {}; }
+export function initHexStore(version, chunks = {}, resBase = {}) { VER = version; SPARSE = chunks || {}; RES_BASE = resBase || {}; }
 
-const url = (res, file, shard) => `${base(shard)}data/hex/h${res}/${file}?v=${VER}`;
+const url = (res, file, shard) => `${base(shard) || RES_BASE[res] || ''}data/hex/h${res}/${file}?v=${VER}`;
 
 export function manifest(res) {
   if (!manifests.has(res)) {
-    manifests.set(res, fetch(url(res, 'manifest.json')).then((r) => r.json()).then((m) => {
+    manifests.set(res, xfetch(url(res, 'manifest.json')).then((r) => r.json()).then((m) => {
       m.byParent = new Map(m.parents.map((p, k) => [p, k]));
       m.levels = res - m.chunk_res;
       m.area = h3.getHexagonAreaAvg(res, 'km2');
@@ -38,14 +39,31 @@ function lru(map, max) {
 }
 
 // ---- ranged fetching -------------------------------------------------------------------------
+/** Bytes [a, b) of u, or null when the reply is not exactly them (short body, a 206 for another range). */
+async function readRange(u, a, b, init) {
+  if (!wholeFile.has(u)) {
+    const r = await xfetch(u, { ...init, headers: { Range: `bytes=${a}-${b - 1}` } });
+    if (r.status === 206) {
+      const cr = r.headers.get('Content-Range'); // null when a cross-origin server does not expose it
+      const buf = await r.arrayBuffer();
+      return buf.byteLength === b - a && (!cr || cr.startsWith(`bytes ${a}-`)) ? buf : null;
+    }
+    if (!r.ok) throw new Error(`${r.status} ${u}`);
+    wholeFile.set(u, r.arrayBuffer());
+  }
+  const p = wholeFile.get(u);
+  const whole = await p;
+  if (whole.byteLength >= b) return whole.slice(a, b);
+  if (wholeFile.get(u) === p) wholeFile.delete(u); // not the whole file after all
+  return null;
+}
+
+// A browser's HTTP cache can answer a range with the wrong bytes (Chrome on Windows: issues.chromium.org/40542704):
+// ask once more past the cache, then fail like a network error rather than decode a short buffer.
 async function fetchRange(u, a, b) {
-  if (wholeFile.has(u)) return (await wholeFile.get(u)).slice(a, b);
-  const r = await fetch(u, { headers: { Range: `bytes=${a}-${b - 1}` } });
-  if (r.status === 206) return r.arrayBuffer();
-  if (!r.ok) throw new Error(`${r.status} ${u}`);
-  const whole = r.arrayBuffer();
-  wholeFile.set(u, whole);
-  return (await whole).slice(a, b);
+  const buf = (await readRange(u, a, b)) || (await readRange(u, a, b, { cache: 'reload' }));
+  if (!buf) throw new Error(`short read: ${u} bytes ${a}-${b - 1}`);
+  return buf;
 }
 
 const denseSpan = (m) => (k) => [m.start[k], m.start[k + 1]];

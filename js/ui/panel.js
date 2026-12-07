@@ -7,6 +7,7 @@ import { lensOf, seriesById, unitValues } from '../lens.js';
 import { fmtCoord } from './statusbar.js';
 import { initBoothCards, boothBand, electionFigs, hexBoothNote } from './boothcard.js';
 import { resultsBlock } from './results.js'; // [results] AC/PC election results card
+import { SCOPE, envName, envLinks } from '../data/env.js';
 
 let tok = 0;
 let CTX = null;
@@ -64,7 +65,7 @@ const h3IsHere = (st) => !!st.here && !!st.hex;
 const PLURAL = { state: 'states & UTs', district: 'districts', pc: 'Lok Sabha constituencies', ac: 'assembly constituencies' };
 
 function crumbs(st) {
-  const parts = [['India', 'india']];
+  const parts = [[SCOPE.name, 'india']];
   if (st.sel) {
     const u = unit(st.sel);
     if (st.sel.level !== 'state') parts.push([stateName(u.st), `state:${u.st}`]);
@@ -228,7 +229,7 @@ async function lensBlock(st, lens) {
     label = st.sel.level === 'state' ? (scope ? scope.name : PLURAL.state) : `${PLURAL[lvl]} in ${stateName(u.st)}${approx(lens, lvl)}`;
   } else {
     peers = U()[lvl].filter(inScope(scope, lvl));
-    label = scope ? `${PLURAL[lvl]} in ${scope.name}${approx(lens, lvl)}` : `${PLURAL[lvl]} across India`;
+    label = scope ? `${PLURAL[lvl]} in ${scope.name}${approx(lens, lvl)}` : `${PLURAL[lvl]} across ${SCOPE.name}`;
   }
   const pv = peers.map((p) => vals[p.id]);
   if (lens.categorical) {
@@ -242,7 +243,7 @@ async function lensBlock(st, lens) {
     const n = pv.filter(Number.isFinite).length;
     const allN = Array.from(vals).filter(Number.isFinite);
     const rAll = allN.filter((x) => x > v).length + 1;
-    rank = `<div class="rank">${r.toLocaleString('en-IN')} of ${n.toLocaleString('en-IN')} ${esc(label)}${st.sel.level !== 'state' && !scope ? ` · ${rAll.toLocaleString('en-IN')} of ${allN.length.toLocaleString('en-IN')} in India` : ''}</div>`;
+    rank = `<div class="rank">${r.toLocaleString('en-IN')} of ${n.toLocaleString('en-IN')} ${esc(label)}${st.sel.level !== 'state' && !scope ? ` · ${rAll.toLocaleString('en-IN')} of ${allN.length.toLocaleString('en-IN')} in ${SCOPE.name}` : ''}</div>`;
     if (scope && st.sel.level === 'state') rank = ''; // one state: nothing to rank against
   }
   const big = st.sel
@@ -329,8 +330,8 @@ function googleLinks(lng, lat, z) {
 function hero(st) {
   if (!st.sel) {
     const pop = CTX.rt.indiaPop;
-    return `<h1 class="title">India</h1>
-      <p class="lede">${U().state.length} states and UTs · ${U().district.length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Assembly${pop ? ` · ${compact(pop)} people` : ''}</p>`;
+    return `<h1 class="title">${SCOPE.env ? envName(SCOPE.env) : 'India'}</h1>
+      <p class="lede">${SCOPE.env ? '' : `${U().state.length} states and UTs · `}${U().district.length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Assembly${pop ? ` · ${compact(pop)} people` : ''}</p>${envLinks(CTX.cfg.environments)}`;
   }
   const u = unit(st.sel);
   const L = LEVEL(st.sel.level);

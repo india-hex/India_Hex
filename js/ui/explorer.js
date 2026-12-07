@@ -9,6 +9,7 @@
 import { esc, periodLabel } from '../scales.js';
 import { allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
+import { SCOPE, auditBadge } from '../data/env.js';
 
 let CTX = null;
 let root = null;
@@ -232,11 +233,11 @@ function coverage(s) {
         const ci = bySparse.get(x.sparse);
         c = ci ? { kind: 'part', label: `${ci.n} cities`, title: ci.names ? `Covers ${ci.names.join(', ')}` : `Covers ${ci.n} cities only` }
           : { kind: 'part', label: 'Selected areas', title: 'Covers selected areas only' };
-      } else c = { kind: 'all', label: 'All India', title: 'Covers all of India' };
+      } else c = { kind: 'all', label: `All ${SCOPE.name}`, title: `Covers all of ${SCOPE.name}` };
       COV.set(x.id, c);
     }
   }
-  return COV.get(s.id) || { kind: 'all', label: 'All India', title: '' };
+  return COV.get(s.id) || { kind: 'all', label: `All ${SCOPE.name}`, title: '' };
 }
 
 function haystack(s) {
@@ -361,7 +362,7 @@ function rowHTML(s, st) {
   const yr = years(s);
   return `<button class="ex-row${on ? ' on' : ''}" data-v="${esc(s.id)}"${on ? ' aria-current="true"' : ''}>
     <span class="ex-l"><span class="ex-lt">${hl(s.label)}</span>${yr ? `<span class="ex-y">${esc(yr)}</span>` : ''}</span>
-    <span class="ex-meta">${covBadge(s)}${resChips(s)}</span>
+    <span class="ex-meta">${covBadge(s)}${auditBadge(s)}${resChips(s)}</span>
   </button>`;
 }
 
