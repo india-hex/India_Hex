@@ -122,7 +122,7 @@ export function envLinks(envs) {
 /** In a team environment: its name under the masthead, always in view, with the way back to India. */
 export function decorateEnv() {
   document.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-env]');
+    const b = e.target.closest('.env-link[data-env]');   // only the switch buttons: <html data-env> marks the environment
     if (b) { e.preventDefault(); switchEnv(b.dataset.env); }
   });
   if (!SCOPE.env) return;
