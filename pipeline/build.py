@@ -15,7 +15,7 @@ import numpy as np
 
 from . import catalog as cat
 from . import booths, geo, hexes, official, results
-from .config import DATA, ROOT, SHARDS, SITE, data_dir
+from .config import DATA, ROOT, SHARDS, SITE, data_dir, own_shards
 from .util import dir_size, file_sig, log, obj_sig
 
 STATE_PATH = DATA / ".build.json"
@@ -54,7 +54,7 @@ REDIRECT_HTML = """<!DOCTYPE html>
   <script src="{base}go.js"></script>
 </head>
 <body style="font: 15px/1.5 system-ui, sans-serif; margin: 3rem auto; max-width: 34rem; padding: 0 1rem; color: #222">
-  <p>India Hex · Elections is now part of <a href="{to}">India Hex</a>: booth pins, catchments and footprints are in Layers → Booths.</p>
+  <p>India Hex · Elections is now part of <a href="{to}">India Under Hexagon</a>: booth pins, catchments and footprints are in Layers → Booths.</p>
 </body>
 </html>
 """
@@ -247,7 +247,7 @@ def build(cfg, force=False, only_config=False):
 
     # ---- remove files no longer in the catalog ---------------------------------------------------
     removed = 0
-    roots = [(None, DATA)] + [(d.name, d / "data") for d in (sorted(SHARDS.iterdir()) if SHARDS.exists() else []) if d.is_dir()]
+    roots = [(None, DATA)] + [(d.name, d / "data") for d in own_shards()]
     for shard, droot in roots:
         for res in cfg.resolutions:
             vdir = droot / "hex" / f"h{res}" / "v"
@@ -523,6 +523,8 @@ def write_client_config(cfg, series, st):
     }
     if chunks:
         client["chunks"] = chunks
+    if cfg.get("environments"):   # India and the team environments (site/js/data/env.js), each with its data site
+        client["environments"] = cfg["environments"]
     names = shard_names(cfg, series)
     if names:   # where each data repository is served, relative to the app (same origin on GitHub Pages)
         tmpl = (cfg.get("shards") or {}).get("url", "../{name}/")

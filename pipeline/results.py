@@ -76,6 +76,8 @@ class Store:
         self.root = Path(spec["root"])
         self.exclude = set(spec.get("exclude_seat_maps") or [])
         self.elections = json.loads((self.root / "elections.json").read_text(encoding="utf-8"))
+        if spec.get("states"):   # only these states' elections (a one-state environment, pipeline/poc.py); unset: all
+            self.elections = [e for e in self.elections if e["state"] in spec["states"]]
         self.parties = json.loads((self.root / "parties.json").read_text(encoding="utf-8"))
         self._keys = {}
         self._ok = {}

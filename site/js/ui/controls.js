@@ -8,6 +8,7 @@
 import { esc, legendNum, legendTicks, periodLabel } from '../scales.js';
 import { lensOf, allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
+import { SCOPE } from '../data/env.js';
 import { boothElections, boothColour } from '../booths.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
 
@@ -101,7 +102,7 @@ export function initControls(ctx) {
   const f = cfg.features;
   const groups = [
     [['layers', I.layers, 'Layers'], ['zin', I.plus, 'Zoom in'], ['zout', I.minus, 'Zoom out'], ['north', I.compass, 'Reset north and tilt']],
-    [['home', I.home, 'All of India'], ...(f.locate_me ? [['locate', I.locate, 'Find me']] : []),
+    [['home', I.home, `All of ${SCOPE.name}`], ...(f.locate_me ? [['locate', I.locate, 'Find me']] : []),
       ...(f.measure ? [['measure', I.ruler, 'Measure distance and area']] : [])],
     [...(f.three_d ? [['3d', I.three, '3D hexagons']] : []), ...(f.compare ? [['compare', I.compare, 'Swipe compare']] : []),
       ...(f.export_png ? [['png', I.camera, 'Save map as PNG']] : []), ['full', I.full, 'Full screen']],
@@ -254,7 +255,7 @@ function renderBar() {
     chips.push(`<button class="chip${lens.mode === 'change' ? ' on' : ''}" data-k="mode" data-v="change" title="Difference between two years">Change</button>`);
   }
   if (s && s.density && f.density_toggle) chips.push(`<button class="chip${lens.density ? ' on' : ''}" data-k="density" title="Divide by area">Per km²</button>`);
-  if (s && !lens.categorical && !lens.fixedBreaks) chips.push(`<button class="chip${st.scale === 'india' ? ' on' : ''}" data-k="scale" data-v="${st.scale === 'india' ? 'relative' : 'india'}" title="${st.scale === 'india' ? 'Same colour breaks everywhere in India (click for breaks relative to the view)' : 'Colour breaks relative to the view (click for All-India breaks)'}">${st.scale === 'india' ? 'All-India scale' : 'Relative scale'}</button>`);
+  if (s && !lens.categorical && !lens.fixedBreaks) chips.push(`<button class="chip${st.scale === 'india' ? ' on' : ''}" data-k="scale" data-v="${st.scale === 'india' ? 'relative' : 'india'}" title="${st.scale === 'india' ? `Same colour breaks everywhere in ${SCOPE.name} (click for breaks relative to the view)` : `Colour breaks relative to the view (click for All-${SCOPE.name} breaks)`}">${st.scale === 'india' ? `All-${SCOPE.name} scale` : 'Relative scale'}</button>`);
   document.getElementById('lbRow').innerHTML = `
     <button class="var-btn" id="varBtn" aria-haspopup="dialog" aria-controls="explorer" aria-expanded="${isExplorerOpen()}" title="Choose what the map shows (/)"><span class="vk">Map shows</span><span class="vv">${esc(s ? s.label : 'Choose a variable')}</span>${I.chev}</button>
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}`;
@@ -299,15 +300,15 @@ export function legendHTML() {
   }
   // D6: scope and method on the note line, the true extremes (0 for counts and shares) at the ends
   const n = (x) => (x == null || !Number.isFinite(x) ? '' : legendNum(x, lens));
-  const scope = sc.rel ? `relative to ${scopeLabel}` : lg.scopeName ? `in ${lg.scopeName}` : 'All-India';
+  const scope = sc.rel ? `relative to ${scopeLabel}` : lg.scopeName ? `in ${lg.scopeName}` : `All-${SCOPE.name}`;
   const kind = sc.kind || lens.kind;
   const anchored = kind === 'count' || kind === 'share';
   const method = sc.fixed ? 'fixed breaks' : kind === 'diverging' ? 'symmetric breaks' : 'quantile breaks';
   const range = sc.lo != null ? `${n(anchored ? Math.min(0, sc.lo) : sc.lo)} to ${n(sc.hi)}` : '';
   const how = sc.fixed ? 'Fixed breaks, the same everywhere.'
     : sc.one ? 'Every value is the same.'
-    : kind === 'diverging' ? `Breaks symmetric around 0, relative to ${scope === 'All-India' ? 'all of India' : scope.replace(/^relative to /, '')}: the middle class is about no change (between ${n(sc.breaks[(sc.breaks.length >> 1) - 1])} and ${n(sc.breaks[sc.breaks.length >> 1])}); the outer classes hold ${n(-sc.cap)} or less and ${n(sc.cap)} or more.`
-    : `Quantile breaks ${sc.rel ? scope : `over ${lg.scopeName ? `all of ${lg.scopeName}` : 'India'}`}, ${kind === 'level' ? 'from the minimum' : kind === 'share' ? 'within 0–100%, anchored at 0%' : 'anchored at 0'}${sc.zero ? ': cells at 0 have their own faint class' : ''}.`;
+    : kind === 'diverging' ? `Breaks symmetric around 0, relative to ${scope === `All-${SCOPE.name}` ? `all of ${SCOPE.name}` : scope.replace(/^relative to /, '')}: the middle class is about no change (between ${n(sc.breaks[(sc.breaks.length >> 1) - 1])} and ${n(sc.breaks[sc.breaks.length >> 1])}); the outer classes hold ${n(-sc.cap)} or less and ${n(sc.cap)} or more.`
+    : `Quantile breaks ${sc.rel ? scope : `over ${lg.scopeName ? `all of ${lg.scopeName}` : SCOPE.name}`}, ${kind === 'level' ? 'from the minimum' : kind === 'share' ? 'within 0–100%, anchored at 0%' : 'anchored at 0'}${sc.zero ? ': cells at 0 have their own faint class' : ''}.`;
   const full = `${lens.title}${lens.unitLabel ? ` (${lens.unitLabel})` : ''}. ${how}${range ? ` Values from ${range}.` : ''}${lens.note ? ` ${lens.note}.` : ''}`;
   let ticks;
   if (sc.one) ticks = `<div class="ticks"><span style="flex:1">${cov ? 'every cell' : 'every unit'}: ${esc(n(sc.lo))}</span></div>`;

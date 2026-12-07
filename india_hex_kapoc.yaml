@@ -1,0 +1,87 @@
+# Karnataka POC: a team-only environment of India Under Hexagon (BUILD_SPEC sections 1 and 3).
+#
+#   python -I pipeline/poc.py --config india_hex_kapoc.yaml [--res 6,7,8] [--only <var>[,<var>]]
+#
+# pipeline/poc.py reads the team's files (the Karnataka political and economic hexagon template) and writes a
+# plaintext tree that mirrors site/ into `output` (gitignored); pipeline/crypt.py then encrypts it into
+# shards/data-kapoc/. Display settings (palettes, basemaps, overlays, features, ui) are India's: the app fills them
+# in from India's config at run time, so this file holds only what is particular to the environment.
+# Another state in the same template: copy this file, change `env`, `scope_name`, `state`, the paths and `borrow`.
+
+output: poc_build/kapoc        # the environment's root, relative to the repository (mirrors site/)
+india_config: india_hex.yaml   # India's settings: display sections (read only)
+india_site: site               # India's built site: units, boundaries, hexstore, results colours (read only)
+
+env: kapoc
+scope_name: Karnataka
+state:
+  key: KARNATAKA               # India Hex units.json state key (district / PC / AC keys start with it)
+  code: KA                     # state code in the results store
+
+site:
+  tagline: Constituencies, districts and H3 hexagons of Karnataka
+  # data_credit: built from the guides' Sources sheets plus `credit_extra` (set one here to replace it)
+credit_extra: "India Hex layers: Esri Land Cover, Hansen GFC, GHSL building heights · boundaries: KSRSAC (ACs), India Hex (districts: LGD; PCs: DataMeet) · results: Election Commission of India"
+
+# The team's files (read only; the checksummed copy in the master store)
+sources:
+  root: D:/india_hex_master/sources/kapoc/2026-12-07
+  politics:
+    hex: "Karnataka Political Data/1 Hexagon data/karnataka_politics_h{res}.parquet"        # one row per hexagon
+    by_ac: "Karnataka Political Data/2 Hexagon data by AC/karnataka_politics_by_ac_h{res}.parquet"   # one row per hexagon-AC overlap
+    guide: "Karnataka Political Data/Karnataka Political Data Guide.xlsx"
+    audit: "Karnataka Political Data/Karnataka Political Variables Audit.xlsx"
+  economy:                     # optional
+    hex: "Karnataka Economic Data/1 Hexagon data/karnataka_economy_h{res}.parquet"
+    by_ac: "Karnataka Economic Data/2 Hexagon data by AC/karnataka_economy_by_ac_h{res}.parquet"
+    guide: "Karnataka Economic Data/Karnataka Economic Data Guide.xlsx"
+    audit: "Karnataka Economic Data/Karnataka Economic Variables Audit.xlsx"
+
+# AC outlines: KSRSAC's (as the team's hexagon-AC overlaps), from the reference dashboard's layer file (copied into the master store with its sha256)
+# (Z85 + gzip JSON). Without it the state's India Hex AC outlines are used. Districts and PCs are India Hex's.
+outlines:
+  ac:
+    layer: "D:/india_hex_master/sources/kapoc/reference/L_ac.js"
+    no: ASBLY_CSTNY_NUM
+    name: ASBLY_CSTNY_NAME
+    pc_no: PARLY_CSTNY_NUM
+
+# Elections: column prefix -> house (menu label and results-store house)
+houses:
+  ae: {label: Assembly, results: VS}
+  ge: {label: Lok Sabha, results: LS}
+na_label: No booth data        # ACs with no booth rows in an election: grey hexagons
+menu_subs:                     # Elections > state > house > ...: voter-area series sit on the house itself
+  booth: Votes by booth location
+  electors: Electors by group
+
+# Economy layers the POC lacks, copied per H3 cell from India Hex's built hexstore (audit and source "India Hex").
+# `into`: the POC series whose years these join (the POC's own years win); otherwise a series of its own.
+borrow:
+  - {id: landcover_forest_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_forest_share}
+  - {id: landcover_water_wetland_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_water_wetland_share}
+  - {id: landcover_open_natural_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_open_natural_share}
+  - {id: forest_cover_share_canopy10, years: [2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024], into: forest_cover_share}
+  - {id: forest_lost_share, group: Forest}
+  - {id: tree_canopy_avg_pct, group: Forest}
+  - {id: permanent_water_share, group: Land cover}
+  - {id: is_industrial, group: Industrial land}
+  - {id: avg_height_total_m, group: Built up area (GHSL)}
+
+# Official AC/PC results, joined to this environment's units by key (pipeline/results.py)
+results:
+  root: D:/booth_catchment/results
+  exclude_seat_maps: [AS_2023]
+  states: [KA]                 # only this state's elections
+
+variables:
+  featured: [ae_winner_by_votes_area_est, ge_winner_by_votes_area_est, ae_turnout_pct_est_area_est, population, nightlight,
+             built_share_total, landcover_agriculture_share, forest_cover_share]
+  overrides:                   # any Series field, per variable id
+    ae_winner_by_votes_area_est: {default_year: 2023}
+    population: {default_year: 2025}   # 2030 is a projection
+
+defaults:
+  level: ac
+  variable: ae_winner_by_votes_area_est
+  year: 2023

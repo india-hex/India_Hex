@@ -35,9 +35,21 @@ def data_dir(shard=None):
     return SHARDS / shard / "data" if shard else DATA
 
 
+# A shards/<name>/ folder that holds another environment's site (the encrypted POC data, marked by its
+# key.json, or any folder with a .foreign file) is never built, cleaned or searched by this build.
+FOREIGN_MARKERS = ("key.json", ".foreign")
+
+
+def own_shards():
+    """The shards/<name>/ folders this build may write and clean: all but other environments' folders."""
+    if not SHARDS.exists():
+        return []
+    return [p for p in sorted(SHARDS.iterdir()) if p.is_dir() and not any((p / m).exists() for m in FOREIGN_MARKERS)]
+
+
 def find_data(rel):
     """A published data file or folder (path under data/), wherever it is built: site/data or a shard."""
-    for root in [DATA] + (sorted(p / "data" for p in SHARDS.iterdir() if p.is_dir()) if SHARDS.exists() else []):
+    for root in [DATA] + [p / "data" for p in own_shards()]:
         if (root / rel).exists():
             return root / rel
     return DATA / rel

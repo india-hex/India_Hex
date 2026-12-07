@@ -2,6 +2,8 @@
 // from data/units/v/<series>/<level>.json  ({"y": [years], "v": [[value per unit id] per year]}; official-
 // table series may add "x": ACs left out per unit and year, and in the AC file "e": extra columns).
 
+import { xfetch } from './shards.js';
+
 let VER = '';
 let U = null;
 const valueFiles = new Map();
@@ -10,7 +12,7 @@ export const LEVEL_FIELD = { state: 's', district: 'd', pc: 'p', ac: 'a' };
 
 export async function loadUnits(version) {
   VER = version;
-  U = await fetch(`data/units.json?v=${VER}`).then((r) => r.json());
+  U = await xfetch(`data/units.json?v=${VER}`).then((r) => r.json());
   return U;
 }
 
@@ -33,7 +35,7 @@ function expand(f) {
 function unitFile(seriesId, level) {
   const key = `${seriesId}/${level}`;
   if (!valueFiles.has(key)) {
-    valueFiles.set(key, fetch(`data/units/v/${key}.json?v=${VER}`).then((r) => (r.ok ? r.json() : null)).then(expand).catch(() => null));
+    valueFiles.set(key, xfetch(`data/units/v/${key}.json?v=${VER}`).then((r) => (r.ok ? r.json() : null)).then(expand).catch(() => null));
   }
   return valueFiles.get(key);
 }

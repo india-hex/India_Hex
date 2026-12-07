@@ -25,7 +25,7 @@ from pathlib import Path
 
 import duckdb
 
-from .config import SHARDS, data_dir
+from .config import data_dir, own_shards
 from .util import file_sig, log, obj_sig
 HOUSE = {"AE": "Assembly", "GE": "Lok Sabha"}
 # share columns of the detail rows, in display order: label and colour (election palette, D4)
@@ -132,7 +132,7 @@ def sync(cfg, st):
             (d / p.name).write_text(json.dumps(j, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         st["booths"][el] = sig
     removed = 0
-    roots = [(None, data_dir())] + [(p.name, p / "data") for p in (sorted(SHARDS.iterdir()) if SHARDS.exists() else []) if p.is_dir()]
+    roots = [(None, data_dir())] + [(p.name, p / "data") for p in own_shards()]
     for shard, droot in roots:
         out = droot / "booths"
         if not out.exists():

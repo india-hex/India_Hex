@@ -5,7 +5,8 @@
 //   chrome  (sidebar, controls) re-render from state.
 // Adding a feature = add state + a subscriber; nothing else needs to know.
 import { createStore, readHash, writeHash } from './store.js';
-import { initShards } from './data/shards.js';
+import { initShards, xfetch } from './data/shards.js';
+import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv } from './data/env.js';
 import { initHexStore, cellSet, findCell, chunksFor, manifest, values as hexRaw } from './data/hexstore.js';
 import { loadUnits, units, unit, LEVEL_FIELD } from './data/units.js';
 import { initLens, lensOf, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
@@ -24,16 +25,17 @@ import { expandSeries, initResults } from './ui/results.js';
 const EX = () => import('./ui/exporter.js'); // loaded on first export only
 
 const $ = (s) => document.querySelector(s);
-const INDIA = [68.0, 6.5, 97.5, 35.8];
 
 // ---- boot ---------------------------------------------------------------------------------------
-const cfg = await fetch('config.json', { cache: 'no-cache' }).then((r) => r.json());
-document.title = cfg.site.title;
+// India's config; in a team environment (hash e=, data/env.js) that environment's own, once unlocked
+const cfg = await openEnv(await fetch('config.json', { cache: 'no-cache' }).then((r) => r.json()));
+document.title = SCOPE.env ? `${SCOPE.env.label}${SCOPE.env.badge ? ` ${SCOPE.env.badge}` : ''} · ${cfg.site.title}` : cfg.site.title;
+decorateEnv();
 document.documentElement.style.setProperty('--side-w', `${cfg.ui.sidebar_width || 392}px`);
 if (cfg.ui.accent) document.documentElement.style.setProperty('--accent', cfg.ui.accent);
 initShards(cfg);
 expandSeries(cfg); // AC/PC results map series (unit-only) from config.json "results"
-initHexStore(cfg.version, cfg.chunks);
+initHexStore(cfg.version, cfg.chunks, cfg.hex.res_base);
 initLens(cfg);
 initBooths(cfg);
 const [U, vs] = await Promise.all([loadUnits(cfg.version), loadVectorStyle(cfg.overlays.vector_style)]);
@@ -43,7 +45,7 @@ const DEFAULTS = {
   level: D.level, res: D.hex === 'off' || D.hex === 'auto' ? D.hex : +D.hex, scope: D.scope || 'sel', sel: null, hex: null,
   basemap: D.basemap, overlays: D.overlays || [], var: D.variable || 'none', year: null, mode: 'value', from: null,
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
-  pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false,
+  pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, env: '',
 };
 const hash = sanitize(readHash());
 
@@ -74,8 +76,9 @@ function sanitize(h) {
   if (out.overlays) out.overlays = out.overlays.filter((o) => cfg.overlays.groups?.[o] || cfg.overlays.raster?.[o]);
   return out;
 }
+const PINS_KEY = SCOPE.id ? `indiahex.pins.${SCOPE.id}` : 'indiahex.pins'; // pinned places are per environment
 let pins = [];
-try { pins = JSON.parse(localStorage.getItem('indiahex.pins') || '[]'); } catch { /* private mode */ }
+try { pins = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); } catch { /* private mode */ }
 let theme = D.theme || 'light';
 try { theme = localStorage.getItem('indiahex.theme') || theme; } catch { /* ignore */ }
 let lw0 = DEFAULTS.lw; // boundary widths: the link's, else this browser's last choice
@@ -87,13 +90,14 @@ if (hash.sel) {
   if (u) sel0 = { level: hash.sel.level, id: u.id };
 }
 const S = createStore({
-  ...DEFAULTS, lw: lw0, ...hash, ...(hash.lw ? { lw: { ...DEFAULTS.lw, ...hash.lw } } : {}), sel: sel0,
+  ...DEFAULTS, lw: lw0, ...hash, ...(hash.lw ? { lw: { ...DEFAULTS.lw, ...hash.lw } } : {}), sel: sel0, env: cfg.env,
   here: null, measuring: false,
   opacity: D.opacity ?? 0.72, theme, mask: !!D.dim_outside_selection, labels: true, stateLines: true, hexLines: true, lineScale: 1,
   pinned: pins, panel: 'place', tab: 'ac', filter: '', limit: 50, comparePos: 0.5,
 });
 
-let initView = { bounds: [[INDIA[0], INDIA[1]], [INDIA[2], INDIA[3]]], fitBoundsOptions: { padding: 30 } };
+const HOME = SCOPE.bbox; // all of India, or the environment's area
+let initView = { bounds: [[HOME[0], HOME[1]], [HOME[2], HOME[3]]], fitBoundsOptions: { padding: 30 } };
 if (hash.view && hash.view.length === 3 && hash.view.every(Number.isFinite)) initView = { zoom: hash.view[0], center: [hash.view[2], hash.view[1]] };
 const view = new MapView('map', { cfg, vs, view: initView });
 window.indiaHex = { S, view, cfg, ensureGeo: (l) => ensureGeo(l) }; // debug / test hook (tools/)
@@ -135,7 +139,7 @@ function afterMove(fn) {
 const geoLoading = {};
 function ensureGeo(level) {
   if (!geoLoading[level]) {
-    geoLoading[level] = fetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => r.json()).then((fc) => {
+    geoLoading[level] = xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => r.json()).then((fc) => {
       ctx.geo[level] = fc;
       ctx.feat[level] = new Map(fc.features.map((f) => [f.id, f]));
       views().forEach((v) => v.setBoundaryData(level, fc));
@@ -307,7 +311,7 @@ async function paint(v, lens, st, { scaleFrom } = {}) {
         const pool = U[st.level].filter((u) => st.scale === 'india' || stId < 0 || u.st === stId || st.level === 'state').map((u) => uvals[u.id]);
         sc = shared || scaleFrom || scaleFromValues(pool, lens, ramp);
         if (st.scale === 'india' && sc) sc.rel = false;
-        scopeLabel = `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ' across India'}`;
+        scopeLabel = `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ` across ${SCOPE.name}`}`;
         const colours = new Map();
         if (sc) U[st.level].forEach((u) => { const c = colourOf(uvals[u.id], sc); if (c) colours.set(u.id, c); });
         v.setUnitColours(st.level, colours);
@@ -400,7 +404,7 @@ async function updateAcDetail() {
   const ids = U.ac.filter((a) => a.st === st?.id && a.bbox[0] <= b.getEast() && a.bbox[2] >= b.getWest() && a.bbox[1] <= b.getNorth() && a.bbox[3] >= b.getSouth()).slice(0, 80).map((a) => a.id);
   const feats = (await Promise.all(ids.map((id) => {
     if (!acdCache.has(id)) {
-      acdCache.set(id, fetch(`data/detail/ac/${id}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null))
+      acdCache.set(id, xfetch(`data/detail/ac/${id}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null))
         .then((g) => (g ? { type: 'Feature', id, properties: {}, geometry: g } : null)).catch(() => null));
     }
     return acdCache.get(id);
@@ -471,7 +475,7 @@ async function showSelection() {
   const f = ctx.feat[level].get(id);
   rt.selFeat = f;
   views().forEach((v) => v.setSelection(f, st.mask));
-  fetch(`data/detail/${level}/${id}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null)).then((geom) => {
+  xfetch(`data/detail/${level}/${id}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null)).then((geom) => {
     const cur = S.get().sel;
     if (geom && cur && cur.level === level && cur.id === id) {
       rt.selFeat = { type: 'Feature', id, properties: {}, geometry: geom };
@@ -493,7 +497,7 @@ function select(level, id, { fly = true } = {}) {
 
 function clearSelection() {
   S.set({ sel: null, hex: null, panel: 'place', filter: '' });
-  fit(INDIA, { maxZoom: 5 });
+  fit(HOME, { maxZoom: SCOPE.id ? 7 : 5 });
 }
 
 // ---- hex info (sidebar band) -------------------------------------------------------------------------
@@ -542,7 +546,7 @@ async function hexInfo(h3id) {
 
 async function goToHex(h3id) {
   const c = await findCell(h3id);
-  if (!c) { toast('That hexagon is not in this dataset (H6–H8 cells inside India only)', { ttl: 4000 }); return; }
+  if (!c) { toast(`That hexagon is not in this dataset (H6–H8 cells inside ${SCOPE.name} only)`, { ttl: 4000 }); return; }
   const lvl = c.a >= 0 ? 'ac' : c.d >= 0 ? 'district' : 'state';
   const id = lvl === 'ac' ? c.a : lvl === 'district' ? c.d : c.s;
   S.set({ res: c.res });
@@ -666,7 +670,7 @@ ctx.act = {
     else if (id === 'png') {
       toast('Preparing image…', { spin: true });
       const lens = lensOf(st);
-      const place = st.sel ? unit(st.sel).name : 'India';
+      const place = st.sel ? unit(st.sel).name : SCOPE.name;
       await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel, ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' })].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
@@ -695,7 +699,7 @@ ctx.act = {
     else if (action === 'about') S.set({ panel: 'about' });
     else if (action === 'csv' && rt.list) {
       const { level, rows, lens } = rt.list;
-      EX().then((m) => m.csv(`${st.sel ? unit(st.sel).name : 'India'}_${level}_${lens.id}`, ['rank', 'name', 'number', 'state', 'key', `${lens.title} (${lens.unitLabel})`],
+      EX().then((m) => m.csv(`${st.sel ? unit(st.sel).name : SCOPE.name}_${level}_${lens.id}`, ['rank', 'name', 'number', 'state', 'key', `${lens.title} (${lens.unitLabel})`],
         rows.map((r, i) => [i + 1, r.u.name, r.u.no ?? '', U.state[r.u.st]?.name ?? r.u.name, r.u.key, Number.isFinite(r.v) ? (lens.categorical ? lens.series.categories[r.v].label : r.v) : ''])));
     } else if (action === 'csvcompare' && rt.compareRows) {
       const { pins: ps, rows } = rt.compareRows;
@@ -744,7 +748,7 @@ function locate() {
     const h8 = h3.latLngToCell(lat, lng, 8);
     const c = await findCell(h8).catch(() => null);
     done();
-    if (!c) { toast('You seem to be outside India', { ttl: 3500 }); return; }
+    if (!c) { toast(`You seem to be outside ${SCOPE.name}`, { ttl: 3500 }); return; }
     const h7 = h3.cellToParent(h8, 7);
     S.set({ sel: null, hex: h8, here: { lat, lng, acc: accuracy, h7 }, panel: 'place' });
     const name = c.a >= 0 ? U.ac[c.a].name : c.d >= 0 ? U.district[c.d].name : U.state[c.s]?.name;
@@ -874,6 +878,9 @@ function wireMenu() {
   const menu = $('#menu');
   const items = [
     ['about', 'About'],
+    // environments: India <-> team ones (data/env.js); a team one can also be locked on this browser
+    ...cfg.environments.filter((e) => e.id !== (cfg.env || 'india')).map((e) => [`env:${e.id === 'india' ? '' : e.id}`, e.id === 'india' ? `Back to ${e.label}` : envName(e)]),
+    ...(SCOPE.env?.lock ? [['lock', 'Lock team data']] : []),
     ...(cfg.site.links || []).map((l, i) => [`link${i}`, l.label]), // sibling sites (india_hex.yaml site.links)
     ...(cfg.site.github ? [['github', 'Source on GitHub']] : []),
     ['theme', 'Switch light / dark'],
@@ -891,7 +898,9 @@ function wireMenu() {
     if (id === 'about') S.set({ panel: 'about' });
     if (id === 'theme') S.set({ theme: S.get().theme === 'dark' ? 'light' : 'dark' });
     if (id === 'copy') ctx.act.run('copy');
-    if (id === 'reset') { location.hash = ''; location.reload(); }
+    if (id.startsWith('env:')) switchEnv(id.slice(4));
+    if (id === 'lock') lockEnv(cfg.env);
+    if (id === 'reset') { location.hash = SCOPE.id ? `e=${SCOPE.id}` : ''; location.reload(); }
   });
   $('#home').onclick = (e) => { e.preventDefault(); clearSelection(); };
   // mobile sheet: tap the handle to cycle peek -> half -> full
@@ -959,7 +968,7 @@ S.on(['compare'], async (st, prev) => {
   else { mirror(); recolour(); }
 });
 S.on(['comparePos'], positionSwipe);
-S.on(['pinned'], (st) => { try { localStorage.setItem('indiahex.pins', JSON.stringify(st.pinned)); } catch { /* ignore */ } });
+S.on(['pinned'], (st) => { try { localStorage.setItem(PINS_KEY, JSON.stringify(st.pinned)); } catch { /* ignore */ } });
 S.on(['sel', 'hex', 'booth', 'panel', 'tab', 'filter', 'limit', 'pinned', 'level', 'bel'], () => renderPanel());
 S.on(['measuring'], (st) => {
   if (!st.measuring) return;

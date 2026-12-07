@@ -12,13 +12,20 @@
 # ============================================================================================
 
 site:
-  title: India Hex
+  title: India Under Hexagon
   tagline: Constituencies, districts and H3 hexagons of India
   author: ""                 # shown in the About panel when set
   github: https://github.com/india-hex/India_Hex   # shown in the About panel
   links:                     # sibling sites, in the menu and the About panel
     - {label: Elections map, url: "https://india-hex.github.io/Elections/"}
   data_credit: "GHSL · NASA Black Marble · Esri Land Cover · Hansen GFC · OpenStreetMap · property portals · Election Commission of India (results, Form 20) · CEO Bihar (Form 20) · TCPD Lokdhaba · OpenCity · WorldPop R2025A · boundaries: DataMeet (AC and PC maps), India Electoral Boundaries by Marma Fintech (CC BY-SA 4.0), LGD districts · booth locations: ECI polling-station locator (2017 scrape), Susewind 2014 (ECI psleci), CC BY-NC-SA; KSRSAC (Karnataka booth lists)"
+
+# Environments (site/js/data/env.js): this public India site and team-only ones, each read from its own data
+# site (hash e=<id>). A `lock: true` environment's files are encrypted (pipeline/crypt.py) and the app asks
+# for the team passphrase. A build never writes or cleans another environment's folder (config.own_shards).
+environments:
+  - {id: india, label: India}
+  - {id: kapoc, label: Karnataka, badge: POC, base: "../data-kapoc/", lock: true}
 
 # Where the source data lives.
 source:
@@ -65,6 +72,10 @@ hex:
   max_cells_view: 260000               # 'everything in view' is skipped above this
   extrude_scale: 8000                  # metres at the top of the scale in 3D mode
   pitch_3d: 52                         # tilt (degrees) when 3D is switched on
+  # Resolutions read from a data site of their own (GitHub Pages: 1 GB per site). The files are built into site/data
+  # as before; the deploy publishes them as that repository too, and the app reads them from there. Each published
+  # repository stays under the limit. Once the move is live, publish.drop_moved: true leaves them out of the app.
+  res_base: {8: "../data-in/"}
 
 # --------------------------------------------------------------------------------------------
 # Boundaries and their styling. `palette` picks one of the palettes below.

@@ -71,6 +71,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """/<shard>/… (a data repository, served on GitHub Pages beside the app) → shards/<shard>/…"""
         p = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0]).lstrip("/")
         head, _, rest = p.partition("/")
+        if head.startswith("data-") and not (SHARDS / head).is_dir() and head in moved_names():
+            return super().translate_path("/" + rest)   # a data site published from the app's own build (hex.res_base)
         if head.startswith("data-") and (SHARDS / head).is_dir():
             base = (SHARDS / head).resolve()
             out = (base / rest).resolve()
@@ -188,9 +190,11 @@ def push_source(message):
     print("Code pushed to GitHub.")
 
 
-def size_gate(cfg, tree=SITE):
-    """Refuse to publish a tree over GitHub's 1 GB; warn above the budget (variables.budget_mb)."""
-    mb = dir_size(tree) / 1e6
+def size_gate(cfg, tree=SITE, include=None, exclude=None):
+    """Refuse to publish a tree over GitHub's 1 GB; warn above the budget (variables.budget_mb). include/exclude:
+    the paths under the tree that the repository publishes (None = all)."""
+    mb = (sum(dir_size(tree / p) for p in include if (tree / p).exists()) if include else dir_size(tree)) / 1e6
+    mb -= sum(dir_size(tree / p) for p in exclude or [] if (tree / p).exists()) / 1e6
     budget = cfg["variables"].get("budget_mb", 950)
     name = tree.relative_to(ROOT).as_posix() if ROOT in tree.parents else str(tree)
     if mb > PAGES_LIMIT_MB:
@@ -200,28 +204,58 @@ def size_gate(cfg, tree=SITE):
     return mb
 
 
+def moved_trees(cfg):
+    """{data site name: [paths under site/]} for resolutions read from a data site of their own (india_hex.yaml
+    hex.res_base, e.g. {8: ../data-in/}): built into site/data like the rest, published as their own repository."""
+    out = {}
+    for res, url in ((cfg.get("hex") or {}).get("res_base") or {}).items():
+        out.setdefault(url.rstrip("/").split("/")[-1], []).append(f"data/hex/h{res}")
+    return out
+
+
+_MOVED = []
+
+
+def moved_names():
+    """Names of the data sites in moved_trees (the preview server serves them from site/)."""
+    if not _MOVED:
+        _MOVED.append(set(moved_trees(load_config())))
+    return _MOVED[0]
+
+
 def targets(cfg):
-    """(tree, repo, gitdir) for every repository a deploy publishes: the data repositories first, so
-    the data is live before the app that reads it, then the app."""
+    """(tree, repo, gitdir, include, exclude) for every repository a deploy publishes: the data repositories first,
+    so the data is live before the app that reads it, then the app. include/exclude: paths under the tree (None =
+    all). A moved resolution stays in the app too until publish.drop_moved, so pages open during a deploy keep
+    working."""
     pub = cfg.get("publish") or {}
     out = []
     tmpl = (cfg.get("shards") or {}).get("repo")
     for name in shard_names(cfg, discover(cfg)) if tmpl and not cfg.get("redirect") else []:
-        out.append((SHARDS / name, tmpl.format(name=name), ROOT / f".publish_{name}.git"))
-    out.append((SITE, pub.get("repo"), ROOT / (pub.get("gitdir") or ".publish.git")))
+        out.append((SHARDS / name, tmpl.format(name=name), ROOT / f".publish_{name}.git", None, None))
+    moved = moved_trees(cfg) if tmpl and not cfg.get("redirect") else {}
+    for name, paths in moved.items():
+        out.append((SITE, tmpl.format(name=name), ROOT / f".publish_{name}.git", paths, None))
+    # team environments' data sites (pipeline/envsite.py wrote them encrypted, key.json first): published as built
+    for env in (cfg.get("environments") or []) if tmpl and not cfg.get("redirect") else []:
+        name = (env.get("base") or "").rstrip("/").split("/")[-1]
+        if name and (SHARDS / name / "key.json").is_file():
+            out.append((SHARDS / name, tmpl.format(name=name), ROOT / f".publish_{name}.git", None, None))
+    drop = [p for ps in moved.values() for p in ps] if pub.get("drop_moved") else None
+    out.append((SITE, pub.get("repo"), ROOT / (pub.get("gitdir") or ".publish.git"), None, drop))
     return out
 
 
 def publish(cfg):
     """Publish the data repositories, then the app (see targets)."""
     ts = targets(cfg)
-    for tree, _, _ in ts:
-        size_gate(cfg, tree)
-    for tree, repo, gitdir in ts:
-        publish_tree(cfg, tree, repo, gitdir)
+    for tree, _, _, include, exclude in ts:
+        size_gate(cfg, tree, include, exclude)
+    for tree, repo, gitdir, include, exclude in ts:
+        publish_tree(cfg, tree, repo, gitdir, include, exclude)
 
 
-def publish_tree(cfg, tree, repo, gitdir):
+def publish_tree(cfg, tree, repo, gitdir, include=None, exclude=None):
     """Push one tree as a single orphan commit to the gh-pages branch (no data history piles up)."""
     branch = (cfg.get("publish") or {}).get("branch", "gh-pages")
     if not repo:
@@ -244,8 +278,10 @@ def publish_tree(cfg, tree, repo, gitdir):
     if email:
         run("config", "user.email", email)
     (tree / ".nojekyll").write_text("")
-    print(f"Staging {tree.name}/ …")
-    run("add", "-A", "--", ".")
+    print(f"Staging {tree.name}/{' (' + ', '.join(include) + ')' if include else ''} for {repo} …")
+    if exclude:   # paths published by another data site now: out of this repository
+        run("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *exclude)
+    run("add", "-A", "--", *([*include, ".nojekyll"] if include else ["."]), *[f":(exclude){p}" for p in exclude or []])
     tree = run("write-tree")
     # child of the live commit when there is one: git then uploads only what changed (an orphan commit makes
     # git resend the whole tree, ~260 MB for the app, which an unstable connection drops)
@@ -282,8 +318,8 @@ def main():
     if not a.no_build:
         build(cfg, force=a.force)
     if a.deploy:
-        for tree, _, _ in targets(cfg):
-            size_gate(cfg, tree)   # before anything is pushed
+        for tree, _, _, include, exclude in targets(cfg):
+            size_gate(cfg, tree, include, exclude)   # before anything is pushed
         push_source(a.message)
         return publish(cfg)
     if a.publish:

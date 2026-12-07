@@ -1,8 +1,8 @@
-# India Hex
+# India Under Hexagon
 
 **Live map: https://india-hex.github.io/India_Hex/**
 
-India Hex is an interactive map of India's states, districts, Lok Sabha and Assembly constituencies,
+India Under Hexagon is an interactive map of India's states, districts, Lok Sabha and Assembly constituencies,
 with economic, land and election data at three sizes of H3 hexagon. It runs in any modern browser, on desktop
 or phone.
 
@@ -47,7 +47,7 @@ are the official results.
   the official results. Hexagons are grey where most of their voters are in constituencies with
   incomplete booth data.
 - **AC and PC results:** 208 Assembly and Lok Sabha elections in 26 states and union territories, wherever
-  the election was held on the constituency map India Hex shows (2008 seats; 1976 in Assam; 1995 in Jammu &
+  the election was held on the constituency map India Under Hexagon shows (2008 seats; 1976 in Assam; 1995 in Jammu &
   Kashmir): the winner, the top candidates, turnout, NOTA, party and alliance shares and
   the change since the previous election, on each constituency's card and as maps (winner, winning margin, vote
   shares). Lok Sabha results at Assembly level are segment leads (EVM votes); undivided Andhra Pradesh (2009,

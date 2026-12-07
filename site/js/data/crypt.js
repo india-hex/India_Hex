@@ -1,0 +1,245 @@
+// Team-only data environments: every data file sits encrypted in the environment's data site (format
+// ihx-enc-1, written by pipeline/crypt.py, where the format is documented) and is decrypted here with
+// WebCrypto. key.json is the only plaintext file.
+//
+//   const s = await unlock('../data-kapoc/', 'kapoc', passphrase, { remember });  // or throws Error('bad-passphrase')
+//   const s = await restore('../data-kapoc/', 'kapoc');                            // from stored keys, or null
+//   await s.response('data/hex/h8/v/x.bin?v=7', { headers: { Range: 'bytes=40-99' } });  // a real Response: 206 / 200
+//   await s.json('config.json');
+//   forget('kapoc');
+//
+// Logical paths are relative to the environment root, laid out like site/ (config.json, data/...). A ?v= query is
+// dropped for the crypto and kept on the physical URL for cache-busting; a path without one is revalidated
+// (cache: 'no-cache'), since a stale copy would decrypt to garbage against the current keys and nonces.
+// The derived key bytes (never the passphrase) are kept in sessionStorage['ihx.k.<env>'], or with `remember`
+// in localStorage, so a reload does not ask again.
+
+const FORMAT = 'ihx-enc-1';
+const KDF = 'PBKDF2-SHA256+HKDF-SHA256';
+const subtle = globalThis.crypto?.subtle;
+const utf8 = new TextEncoder();
+const text = new TextDecoder();
+const slot = (env) => `ihx.k.${env}`;
+
+const toB64 = (u8) => { let s = ''; for (const c of u8) s += String.fromCharCode(c); return btoa(s); };
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+const bytes = (p) => (typeof p === 'string' ? utf8.encode(p) : p);
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const typeOf = (p) => (p.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+const extOf = (p) => (/\.[^./]*$/.exec(p) || [''])[0];
+const normalise = (p) => String(p ?? '').normalize('NFC').replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+
+function concat(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+/** 'data/x.bin?v=3' -> { logical: 'data/x.bin', query: '?v=3' } (percent-escapes decoded, as a server would). */
+function split(path) {
+  const s = String(path);
+  const i = s.search(/[?#]/);
+  let logical = (i < 0 ? s : s.slice(0, i)).replace(/^(?:\.\/|\/)+/, '');
+  try { logical = decodeURIComponent(logical); } catch { /* keep as given */ }
+  return { logical, query: i < 0 ? '' : s.slice(i).split('#')[0] };
+}
+
+/** One byte range (bytes=s-e, s-, -n), or null for none / a form a server would ignore. */
+function parseRange(v) {
+  const m = v && /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(v);
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  if (m[1] === '') return +m[2] > 0 ? { suffix: +m[2] } : null;
+  const start = +m[1];
+  const end = m[2] === '' ? null : +m[2];
+  return end !== null && end < start ? null : { start, end };
+}
+
+function stores() {
+  const out = [];
+  try { out.push(sessionStorage); } catch { /* storage blocked */ }
+  try { out.push(localStorage); } catch { /* storage blocked */ }
+  return out;
+}
+
+/** Drop this browser's stored keys for an environment (both stores). */
+export function forget(env) {
+  for (const s of stores()) { try { s.removeItem(slot(env)); } catch { /* storage blocked */ } }
+}
+
+async function keyFile(base) {
+  const r = await fetch(`${base}key.json`, { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`key.json: ${r.status}`);
+  const k = await r.json();
+  if (k.format !== FORMAT || k.kdf !== KDF) throw new Error(`key.json: unsupported format ${k.format} / ${k.kdf}`);
+  return k;
+}
+
+/** PBKDF2-HMAC-SHA256 to a 32-byte master key, HKDF-SHA256 to 96 bytes (pipeline/crypt.py derive). */
+async function deriveBytes(passphrase, salt, iterations) {
+  const pw = await subtle.importKey('raw', utf8.encode(passphrase), 'PBKDF2', false, ['deriveBits']);
+  const master = await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, pw, 256);
+  const hk = await subtle.importKey('raw', master, 'HKDF', false, ['deriveBits']);
+  const info = utf8.encode('ihx-enc-1 keys');
+  return new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info }, hk, 768));
+}
+
+async function importKeys(raw) {
+  const [gcm, ctr, mac] = await Promise.all([
+    subtle.importKey('raw', raw.slice(0, 32), 'AES-GCM', false, ['decrypt']),
+    subtle.importKey('raw', raw.slice(32, 64), 'AES-CTR', false, ['decrypt']),
+    subtle.importKey('raw', raw.slice(64, 96), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+  ]);
+  return { gcm, ctr, mac };
+}
+
+/** Do these keys open key.json's check value? */
+async function opens(keys, kj) {
+  try {
+    const c = fromB64(kj.check);
+    const pt = await subtle.decrypt({ name: 'AES-GCM', iv: c.subarray(0, 12), additionalData: utf8.encode('key.json') }, keys.gcm, c.subarray(12));
+    return text.decode(pt) === 'ihx-check';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Open an environment with the team passphrase. Resolves to a session; rejects with Error('bad-passphrase')
+ * when the passphrase does not open it (other errors: the data could not be loaded).
+ */
+export async function unlock(baseUrl, env, passphrase, { remember = false } = {}) {
+  if (!subtle) throw new Error('no-webcrypto');
+  const pass = normalise(passphrase);
+  if (!pass) throw new Error('bad-passphrase');
+  const kj = await keyFile(baseUrl);
+  const raw = await deriveBytes(pass, fromB64(kj.salt), kj.iter);
+  const keys = await importKeys(raw);
+  if (!(await opens(keys, kj))) throw new Error('bad-passphrase');
+  forget(env);
+  try { (remember ? localStorage : sessionStorage).setItem(slot(env), toB64(raw)); } catch { /* this page only */ }
+  raw.fill(0);
+  return open(baseUrl, env, keys);
+}
+
+/**
+ * A session from the keys this browser stored at the last unlock (sessionStorage, then localStorage), or null
+ * when there are none or they no longer open the data (they are then forgotten).
+ */
+export async function restore(baseUrl, env) {
+  if (!subtle) return null;
+  let b = null;
+  for (const s of stores()) {
+    try { b = s.getItem(slot(env)); } catch { /* storage blocked */ }
+    if (b) break;
+  }
+  if (!b) return null;
+  let raw = null;
+  try { raw = fromB64(b); } catch { /* not base64 */ }
+  if (!raw || raw.length !== 96) { forget(env); return null; }
+  const kj = await keyFile(baseUrl);
+  const keys = await importKeys(raw);
+  raw.fill(0);
+  if (!(await opens(keys, kj))) { forget(env); return null; }
+  return open(baseUrl, env, keys);
+}
+
+async function open(base, env, keys) {
+  const mac = async (...parts) => new Uint8Array(await subtle.sign('HMAC', keys.mac, concat(parts.map(bytes))));
+  const names = new Map();
+  const name = (logical) => {
+    if (!names.has(logical)) names.set(logical, mac('name\0', logical).then((h) => hex(h.subarray(0, 12)) + extOf(logical)));
+    return names.get(logical);
+  };
+  const urlOf = async (logical, query = '') => `${base}x/${await name(logical)}${query}`;
+
+  const gcmOpen = async (logical, buf) => {
+    try {
+      return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: buf.subarray(0, 12), additionalData: utf8.encode(logical) }, keys.gcm, buf.subarray(12)));
+    } catch {
+      throw new Error(`decrypt-failed: ${logical}`);
+    }
+  };
+  const ctr = async (nonce, block, data) => {
+    const counter = new Uint8Array(16);
+    counter.set(nonce);
+    new DataView(counter.buffer).setBigUint64(8, BigInt(block));
+    return new Uint8Array(await subtle.decrypt({ name: 'AES-CTR', counter, length: 64 }, keys.ctr, data));
+  };
+  /** A whole .bin: decrypt, then check the content against its nonce (which commits to it). */
+  const wholeBin = async (logical, nonce, buf) => {
+    const pt = await ctr(nonce, 0, buf);
+    const digest = new Uint8Array(await subtle.digest('SHA-256', pt));
+    if (!same((await mac('ctr\0', logical, '\0', digest)).subarray(0, 8), nonce)) throw new Error(`decrypt-failed: ${logical}`);
+    return pt;
+  };
+
+  const r = await fetch(await urlOf('ivs.json'), { cache: 'no-cache' });
+  if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
+  const ivs = JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
+
+  const part = (pt, s, e, total, logical) => new Response(pt, {
+    status: 206,
+    headers: { 'Content-Type': typeOf(logical), 'Content-Length': String(pt.length), 'Content-Range': `bytes ${s}-${e}/${total}` },
+  });
+  const unsatisfiable = (total) => new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+
+  /**
+   * fetch() for one logical file, decrypted: a real Response. With a Range header (bytes=s-e, s-, -n) it is a 206
+   * with Content-Range (a .bin asks the server only for the 16-byte blocks it needs); without one, or when the
+   * server ignores Range, a 200 with the whole file. Missing files give the server's status (404); a file
+   * that does not decrypt to what was written rejects with Error('decrypt-failed: <path>').
+   */
+  async function response(path, init = {}) {
+    const { logical, query } = split(path);
+    const headers = new Headers(init.headers);
+    const range = parseRange(headers.get('Range'));
+    headers.delete('Range');
+    const isBin = logical.endsWith('.bin');
+    let nonce = null;
+    if (isBin) {
+      if (!ivs[logical]) return new Response(null, { status: 404, statusText: 'Not Found' });
+      nonce = fromB64(ivs[logical]);
+      if (range) headers.set('Range', range.suffix ? `bytes=-${range.suffix + 15}` : `bytes=${range.start - (range.start % 16)}-${range.end ?? ''}`);
+    }
+    const r = await fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) });
+    if (r.status === 416) return new Response(null, { status: 416, headers: { 'Content-Range': r.headers.get('Content-Range') || '' } });
+    if (!r.ok) return new Response(null, { status: r.status, statusText: r.statusText });
+    const body = new Uint8Array(await r.arrayBuffer());
+
+    if (r.status === 206) {
+      const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(r.headers.get('Content-Range') || '');
+      if (!isBin || !range || !m) throw new Error(`bad range reply: ${logical}`);
+      const [got, last, total] = [+m[1], +m[2], +m[3]];
+      const want = range.suffix ? Math.max(0, total - range.suffix) : range.start;
+      if (want > last) return unsatisfiable(total);
+      const from = want - (want % 16);
+      if (from < got) throw new Error(`bad range reply: ${logical}`);
+      const pt = await ctr(nonce, from / 16, body.subarray(from - got));
+      return part(pt.subarray(want - from), want, last, total, logical);
+    }
+
+    const pt = isBin ? await wholeBin(logical, nonce, body) : await gcmOpen(logical, body);
+    if (range && !isBin) {
+      const total = pt.length;
+      const s = range.suffix ? Math.max(0, total - range.suffix) : range.start;
+      if (s >= total) return unsatisfiable(total);
+      const e = Math.min(range.end ?? total - 1, total - 1);
+      return part(pt.subarray(s, e + 1), s, e, total, logical);
+    }
+    return new Response(pt, { status: 200, headers: { 'Content-Type': typeOf(logical), 'Content-Length': String(pt.length) } });
+  }
+
+  /** A logical JSON file, parsed; rejects on a missing file. */
+  async function json(path, init) {
+    const r = await response(path, init);
+    if (!r.ok) throw new Error(`${r.status} ${path}`);
+    return r.json();
+  }
+
+  /** The physical URL a logical path is read from (query kept), e.g. '../data-kapoc/x/3f…a1.bin?v=7'. */
+  const physical = (path) => { const { logical, query } = split(path); return urlOf(logical, query); };
+
+  return Object.freeze({ env, base, response, json, physical });
+}

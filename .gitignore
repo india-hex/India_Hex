@@ -38,3 +38,6 @@ NOTE_*.md
 # docs: the public PDF is committed; the system document (machine paths) and the archive of old notes stay local
 docs/INDIA_HEX_SYSTEM.md
 docs/archive/
+
+# Team-only environments (pipeline/poc.py): plaintext build output and build state, never committed
+poc_build/
