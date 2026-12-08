@@ -134,7 +134,6 @@ function gate(env, tryUnlock) {
     const d = document.createElement('div');
     d.className = 'env-gate';
     d.innerHTML = `<form class="env-card" autocomplete="off">
-        <div class="kicker">Team data</div>
         <h1 class="title small">${envName(env)}</h1>
         <label class="env-field"><span>Passphrase</span><input type="password" name="p" autocomplete="current-password" required></label>
         <label class="env-rem"><input type="checkbox" name="r"> Remember on this device</label>

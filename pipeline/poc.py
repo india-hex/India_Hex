@@ -22,7 +22,9 @@ Generic over the template (any state): elections and parties are read from the p
 ({ge|ae}{year}_{measure} (unit); a party p has {p}_votes and {p}_vote_share columns), economy series from
 <measure>_<year> (unit) (also financial years _2014_15 and mid-name periods _2019q2_), and labels, units, methods,
 themes, kinds of value and AC coverage from the Data Guide (Variables, Consistency, Coverage by AC, Sources) and the
-Variables Audit. The economy files and the audit are optional. India Hex's own machinery does the work: hexes (index,
+Variables Audit. The names the site shows (label, group, election sub-list) come from the label table, yaml
+variables.labels (kapoc_labels.csv: one row per series id; Poc.apply_labels); the guide's wording stays in aka and
+definition. The economy files and the audit are optional. India Hex's own machinery does the work: hexes (index,
 quantising, value files), geo (units, boundaries), build (class breaks, client config, index decoding), results
 (official AC/PC results) and catalog (Series, name inference).
 
@@ -53,6 +55,7 @@ not hold as such (Others incl. NOTA, alliance shares, the BJP side - INC side ma
 are worked out from the team's own votes (yaml `derived`, Poc.derived).
 """
 import argparse
+import csv
 import gzip
 import hashlib
 import json
@@ -182,6 +185,7 @@ def label_from(defn, tokens, fallback):
 
 
 LABEL_MAX = 100
+LABEL_SHOW_MAX = 55   # a name from the label table (yaml variables.labels) longer than this is reported
 
 # where the hexagon is named, the label would be wrong for a constituency, district or state total; the definition
 # keeps the guide's own wording. Applied in order.
@@ -700,6 +704,74 @@ class Poc:
         dup = [i for i, n in ids.items() if n > 1]
         if dup:
             raise ValueError(f"duplicate variable ids: {dup}")
+        self.apply_labels()
+
+    def apply_labels(self):
+        """The names the site shows (yaml variables.labels): a UTF-8 CSV id,label,group,menu_sub with one row per
+        series, so a variable is renamed by editing one cell. A row's label, group and, for an election series, the
+        sub-list of its house (menu_sub: '' = the house's own list) replace the generated ones; an empty cell keeps
+        the generated value. Ids and data never change. The generated label stays findable: it goes into aka (with
+        India Hex's label and id) and, as the long text, into definition (India Hex layers keep India's note). Row
+        order is menu order: groups in order of first appearance (config.groups), series in row order; series
+        without a row follow, with their generated names. Rows naming no series are reported, never matched to
+        another id (build_report checks.labels)."""
+        spec = (self.cfg.get("variables") or {}).get("labels")
+        self.label_rep = None
+        if not spec:
+            return
+        path = Path(spec) if Path(spec).is_absolute() else self.root / spec
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        need = {"id", "label", "group", "menu_sub"}
+        if rows and not need <= set(rows[0]):
+            raise ValueError(f"{path.name}: columns {sorted(need)} needed, found {sorted(rows[0])}")
+        clean = lambda x: " ".join(str(x or "").split())
+        by_id = {v.id: v for v in self.vars}
+        pos, unknown, twice, ignored, renamed = {}, [], [], [], 0
+        for i, r in enumerate(rows):
+            vid = clean(r.get("id"))
+            if not vid:
+                continue
+            if vid in pos:
+                twice.append(vid)
+                continue
+            if vid not in by_id:
+                unknown.append(vid)
+                continue
+            pos[vid] = i
+            v = by_id[vid]
+            lab, grp, sub = clean(r.get("label")), clean(r.get("group")), clean(r.get("menu_sub"))
+            old = v.s.label
+            if lab and lab != old:
+                if v.ds != "india" and not v.extra.get("definition"):
+                    v.extra["definition"] = old
+                aka = [old] + list(v.extra.get("aka") or [])
+                aka = [a for a in dict.fromkeys(aka) if str(a).casefold() != lab.casefold()]
+                if aka:
+                    v.extra["aka"] = aka
+                v.s.label = lab
+                renamed += 1
+            if grp:
+                v.s.group = grp
+            if v.ds == "politics" and v.house:
+                v.s.menu = ["Elections", self.cfg["scope_name"], self.houses[v.house]["label"]] + ([sub] if sub else [])
+            elif sub:
+                ignored.append(vid)
+        self.vars.sort(key=lambda v: pos.get(v.id, len(rows)))   # stable: series without a row keep their order
+        groups = defaultdict(list)
+        for v in self.vars:
+            groups[(v.s.group, v.s.label)].append(v.id)
+        self.label_rep = {
+            "table": str(spec), "rows": len(rows), "series_renamed": renamed,
+            "series_without_row": [v.id for v in self.vars if v.id not in pos],
+            "rows_without_series": unknown, "rows_twice": twice, "menu_sub_ignored_not_election": ignored,
+            "labels_over_max": {v.id: v.s.label for v in self.vars if len(v.s.label) > LABEL_SHOW_MAX},
+            "same_label_in_group": {f"{g} | {lab}": ids for (g, lab), ids in groups.items() if len(ids) > 1},
+            "longest_label": max((v.s.label for v in self.vars), key=len, default=""),
+        }
+        for k in ("series_without_row", "rows_without_series", "rows_twice", "labels_over_max", "same_label_in_group"):
+            if self.label_rep[k]:
+                log(f"labels: {k}: {self.label_rep[k] if len(self.label_rep[k]) < 20 else len(self.label_rep[k])}")
 
     @staticmethod
     def first_col(cols):
@@ -2238,6 +2310,8 @@ class Poc:
         rep = prev if partial else {}
         chk = rep.setdefault("checks", {})
         chk["state_totals_across_resolutions"] = self.check_totals(published)
+        if self.label_rep:
+            chk["labels"] = self.label_rep
         if not partial:
             chk["ac_sums_vs_official_evm"] = self.check_official()
             chk["shares_sum_to_100"] = self.check_shares(published)

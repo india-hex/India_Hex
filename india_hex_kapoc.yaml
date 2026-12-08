@@ -97,8 +97,12 @@ results:
   states: [KA]                 # only this state's elections
 
 variables:
-  featured: [ae_winner_by_votes_area_est, ge_winner_by_votes_area_est, ae_turnout_pct_est_area_est, population, nightlight,
-             built_share_total, landcover_agriculture_share, forest_cover_share]
+  # The names the site shows: one row per series id (label, group, election sub-list ''/Votes by booth location/
+  # Electors by group), in menu order; rename a variable by editing its cell (pipeline/poc.py Poc.apply_labels)
+  labels: kapoc_labels.csv
+  # Headline list: India's featured list with the POC's ids (no election series, as in India)
+  featured: [population, nightlight, built_share_total, landcover_agriculture_share, landcover_forest_share,
+             osm_all_poi_total, property_residential_buy_rate_median_inr_sqft, avg_height_total_m]
   overrides:                   # any Series field, per variable id
     ae_winner_by_votes_area_est: {default_year: 2023}
     population: {default_year: 2025}   # 2030 is a projection
@@ -147,5 +151,4 @@ panel_upfront_elections: [population]
 
 defaults:
   level: ac
-  variable: ae_winner_by_votes_area_est
-  year: 2023
+  variable: none               # land on boundaries only, as India
