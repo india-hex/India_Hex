@@ -28,6 +28,8 @@ const bytes = (p) => (typeof p === 'string' ? utf8.encode(p) : p);
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const typeOf = (p) => (p.endsWith('.json') ? 'application/json' : 'application/octet-stream');
 const extOf = (p) => (/\.[^./]*$/.exec(p) || [''])[0];
+/** Range-read files (AES-CTR, pipeline/crypt.py RANGED): hexagon values and PMTiles archives (booth pins). */
+const RANGED = /\.(?:bin|pmtiles)$/;
 const normalise = (p) => String(p ?? '').normalize('NFC').replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
 
 function concat(parts) {
@@ -187,7 +189,7 @@ function open(base, env, keys, prefetch = []) {
     new DataView(counter.buffer).setBigUint64(8, BigInt(block));
     return new Uint8Array(await subtle.decrypt({ name: 'AES-CTR', counter, length: 64 }, keys.ctr, data));
   };
-  /** A whole .bin: decrypt, then check the content against its nonce (which commits to it). */
+  /** A whole range-read file: decrypt, then check the content against its nonce (which commits to it). */
   const wholeBin = async (logical, nonce, buf) => {
     const pt = await ctr(nonce, 0, buf);
     const digest = new Uint8Array(await subtle.digest('SHA-256', pt));
@@ -195,7 +197,7 @@ function open(base, env, keys, prefetch = []) {
     return pt;
   };
 
-  // the nonces of the .bin files: needed by the first hexagon read, not before (JSON files go ahead meanwhile)
+  // the nonces of the range-read files: needed by the first hexagon read, not before (JSON files go ahead meanwhile)
   const ivsP = urlOf('ivs.json').then((u) => fetch(u, { cache: 'no-cache' })).then(async (r) => {
     if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
     return JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
@@ -215,7 +217,7 @@ function open(base, env, keys, prefetch = []) {
 
   /**
    * fetch() for one logical file, decrypted: a real Response. With a Range header (bytes=s-e, s-, -n) it is a 206
-   * with Content-Range (a .bin asks the server only for the 16-byte blocks it needs); without one, or when the
+   * with Content-Range (a range-read file asks the server only for the 16-byte blocks it needs); without one, or when the
    * server ignores Range, a 200 with the whole file. Missing files give the server's status (404); a file
    * that does not decrypt to what was written rejects with Error('decrypt-failed: <path>').
    */
@@ -224,7 +226,7 @@ function open(base, env, keys, prefetch = []) {
     const headers = new Headers(init.headers);
     const range = parseRange(headers.get('Range'));
     headers.delete('Range');
-    const isBin = logical.endsWith('.bin');
+    const isBin = RANGED.test(logical);
     let nonce = null;
     if (isBin) {
       const ivs = await ivsP;

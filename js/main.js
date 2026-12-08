@@ -31,6 +31,8 @@ const $ = (s) => document.querySelector(s);
 const cfg = await openEnv(await fetch('config.json', { cache: 'no-cache' }).then((r) => r.json()));
 document.title = SCOPE.env ? `${SCOPE.env.label}${SCOPE.env.badge ? ` ${SCOPE.env.badge}` : ''} · ${cfg.site.title}` : cfg.site.title;
 decorateEnv();
+// a team environment (the Karnataka POC) has its own three-column layout (js/poc, css/poc.css): set before the map is sized
+if (SCOPE.env) document.documentElement.classList.add('poc-ui');
 document.documentElement.style.setProperty('--side-w', `${cfg.ui.sidebar_width || 392}px`);
 if (cfg.ui.accent) document.documentElement.style.setProperty('--accent', cfg.ui.accent);
 initShards(cfg);
@@ -127,6 +129,8 @@ function toast(msg, { spin = false, ttl = 0 } = {}) {
 }
 
 function padding() {
+  const own = ctx.poc?.padding?.(); // team environments (js/poc): clear of their map bar
+  if (own) return own;
   if (isMobile()) return { top: 60, bottom: Math.round(window.innerHeight * 0.5) + 20, left: 20, right: 60 };
   const lens = $('#lens');
   return { top: 40, bottom: 110, left: lens.classList.contains('closed') ? 40 : lens.offsetWidth + 40, right: 70 };
@@ -255,7 +259,7 @@ function hexScale(vals, cs, lens, st, mask) {
 const NA_TONE = SCOPE.env ? { rgb: [236, 233, 226], k: 0.8 } : { rgb: [128, 128, 128], k: 0.75 };
 const naCss = (opacity) => `rgba(${NA_TONE.rgb.join(', ')}, ${(opacity * NA_TONE.k).toFixed(3)})`;
 /** The no-data class's name, the same in the legend and the tooltip. */
-const naText = (lens) => lens.naLabel || (SCOPE.env && lens.states ? 'No booth data' : 'No data (NA)');
+const naText = (lens) => ctx.poc?.naText?.(lens) || lens.naLabel || (SCOPE.env && lens.states ? 'No booth data' : 'No data (NA)');
 
 /**
  * RGBA per cell. drawn (optional): {na: NA cells drawn, present: category codes drawn} for the legend;
@@ -300,9 +304,10 @@ const scopeName = (lens) => U.state.filter((u) => lens.states.includes(u.key)).m
 
 /** ACs whose missing cells are drawn grey for this lens (incomplete booth data), or null. */
 function naAcsOf(lens) {
+  const extra = ctx.poc?.naAcs?.(lens) || null; // team environments (js/poc): seats a party did not contest in both elections
   const by = lens.naLabel && lens.series.na_acs;
-  if (!by) return null;
-  const ids = [...(by[String(lens.year)] || []), ...(lens.mode === 'change' ? by[String(lens.from)] || [] : [])];
+  if (!by) return extra;
+  const ids = [...(by[String(lens.year)] || []), ...(lens.mode === 'change' ? by[String(lens.from)] || [] : []), ...(extra || [])];
   return ids.length ? new Set(ids) : null;
 }
 
@@ -342,7 +347,7 @@ async function paint(v, lens, st, { scaleFrom } = {}) {
         scopeLabel = `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ` across ${SCOPE.name}`}`;
         const colours = new Map();
         // team environments: an election unit with no value has no booth data: drawn and listed as NA
-        const naUnits = SCOPE.env && sc && lens.states ? U[st.level].filter((u) => (!scoped || scoped.has(st.level === 'state' ? u.id : u.st)) && !Number.isFinite(uvals[u.id])) : [];
+        const naUnits = SCOPE.env && sc && lens.states ? U[st.level].filter((u) => (!scoped || scoped.has(st.level === 'state' ? u.id : u.st)) && (!Number.isFinite(uvals[u.id]) || !!ctx.poc?.naUnit?.(lens, st.level, u))) : [];
         const present = new Set();
         if (sc) U[st.level].forEach((u) => { const c = colourOf(uvals[u.id], sc); if (c) { colours.set(u.id, c); present.add(uvals[u.id]); } });
         for (const u of naUnits) colours.set(u.id, naCss(1));
@@ -919,15 +924,21 @@ function hexTipValue(i, lens) {
     hexValues(ctx.cs, lens).then((v) => { if (tipVals) tipVals.vals = v; });
   }
   const v = tipVals.vals ? tipVals.vals[i] : null;
+  if (tipVals.vals && ctx.poc?.naAcs?.(lens)?.has(ctx.cs.a[i])) return `<div class="t3">${esc(naText(lens))}</div>`;
   if (tipVals.vals && !Number.isFinite(v) && (tipVals.vals.na?.[i] || naAcsOf(lens)?.has(ctx.cs.a[i]))) return `<div class="t3">${esc(naText(lens))}</div>`;
   return v == null ? '' : `<div class="t3"><b>${fmtValue(v, lens)}</b> ${lens.unitLabel}</div>`;
 }
 
 // ---- menu ------------------------------------------------------------------------------------------
+// the public documentation PDF: shown in the menu only once india_hex.yaml site.docs_pdf names the published file
+// (e.g. docs/India_Under_Hexagon_Documentation.pdf), so the website never offers a missing file
+const DOCS_PDF = () => cfg.site?.docs_pdf || '';
+
 function wireMenu() {
   const menu = $('#menu');
   const items = [
     ['about', 'About'],
+    ...(DOCS_PDF() ? [['docs', 'Documentation (PDF)']] : []),
     // environments: India <-> team ones (data/env.js); a team one can also be locked on this browser
     ...cfg.environments.filter((e) => e.id !== (cfg.env || 'india')).map((e) => [`env:${e.id === 'india' ? '' : e.id}`, e.id === 'india' ? `Back to ${e.label}` : envName(e)]),
     ...(SCOPE.env?.lock ? [['lock', 'Lock']] : []),
@@ -937,8 +948,9 @@ function wireMenu() {
     ['copy', 'Copy link to this view'],
     ['reset', 'Reset everything'],
   ];
-  const href = (id) => (id === 'github' ? cfg.site.github : id.startsWith('link') ? cfg.site.links[+id.slice(4)].url : null);
-  menu.innerHTML = items.map(([id, l]) => (href(id) ? `<a href="${href(id)}"${id === 'github' ? ' target="_blank" rel="noopener"' : ''}>${l}</a>` : `<button data-m="${id}">${l}</button>`)).join('');
+  const href = (id) => (id === 'github' ? cfg.site.github : id === 'docs' ? DOCS_PDF() : id.startsWith('link') ? cfg.site.links[+id.slice(4)].url : null);
+  const attrs = (id) => (id === 'github' ? ' target="_blank" rel="noopener"' : id === 'docs' ? ' download' : '');
+  menu.innerHTML = items.map(([id, l]) => (href(id) ? `<a href="${href(id)}"${attrs(id)}>${l}</a>` : `<button data-m="${id}">${l}</button>`)).join('');
   $('#menuBtn').onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   document.addEventListener('click', () => { menu.hidden = true; });
   menu.addEventListener('click', (e) => {
@@ -1053,6 +1065,8 @@ initPanels(ctx);
 initSearch(ctx);
 initStatusBar(ctx);
 initMeasure(ctx);
+// team environments: the POC's layout, map bar, politics cards, topic cards, stories and seat hexagons (js/poc)
+if (SCOPE.env) { ctx.repaint = recolour; ctx.fit = fit; import('./poc/index.js').then((m) => m.initPoc(ctx, { view: !!hash.view })).catch((e) => console.error(e)); }
 view.collapseAttribution();
 wireMap();
 wireMenu();
