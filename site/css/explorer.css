@@ -58,7 +58,7 @@
 .ex-row.ex-act, .ex-ci.ex-act, summary.ex-act { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ex-row:focus-visible, .explorer summary:focus-visible, .explorer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ex-l { grid-area: l; display: flex; align-items: baseline; gap: 9px; min-width: 0; }
-.ex-lt { font-size: 14px; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-lt { font-size: 14px; font-weight: 500; min-width: 0; line-height: 1.3; overflow-wrap: break-word; }   /* wraps between words, never cut */
 .ex-row.on .ex-lt { font-weight: 600; }
 .ex-y { font-size: 11px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
 .ex-meta { grid-area: m; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
@@ -121,7 +121,7 @@
 .explorer.is-cols:not(.is-search) .ex-body { overflow: hidden; display: flex; flex-direction: column; padding: 0; }
 .ex-crumbs { flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 14px 8px 18px; border-bottom: 1px solid var(--hair); }
 .ex-crl { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; font-size: 12.5px; }
-.ex-cr { padding: 3px 9px; border-radius: 999px; color: var(--ink-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid transparent; }
+.ex-cr { padding: 3px 9px; border-radius: 999px; color: var(--ink-2); max-width: 100%; overflow-wrap: break-word; border: 1px solid transparent; }
 .ex-cr:hover { background: var(--paper-2); color: var(--ink); }
 .ex-cr.lv1 { --lv: var(--lv1); } .ex-cr.lv2 { --lv: var(--lv2); } .ex-cr.lv3 { --lv: var(--lv3); } .ex-cr.lv4 { --lv: var(--lv4); }
 .ex-cr[class*="lv"]::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--lv); margin-right: 6px; vertical-align: 1px; }
@@ -148,10 +148,11 @@
 .ex-col:not(.vars) .ex-ci.sel { background: color-mix(in srgb, var(--lv) 13%, var(--paper)); font-weight: 600; }
 .ex-ci.sel::before, .ex-col.vars .ex-row.on::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 0 2px 2px 0; background: var(--lv); }
 .ex-col:not(.vars) .ex-ci.on { box-shadow: inset 0 0 0 1px var(--accent); }
-.ex-cit { flex: 1 1 auto; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.ex-cit { flex: 1 1 auto; min-width: 0; line-height: 1.25; overflow-wrap: break-word; }   /* between words; a word splits only if it alone is wider than the column */
 .ex-cit .ex-here { margin-left: 6px; font-style: normal; font-weight: 500; font-size: 10px; padding: 0 6px; }
 .ex-col .ex-ci small { flex: none; font-size: 11px; color: var(--ink-3); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ex-tag { flex: none; font-size: 9.5px; font-weight: 600; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--hair-2); color: var(--ink-3); text-transform: uppercase; }
+.ex-cit .ex-tag { display: table; margin-top: 4px; }   /* the tag sits under the name, so the name keeps the column's width */
 .ex-tag.u { color: var(--lv3); border-color: color-mix(in srgb, var(--lv3) 45%, transparent); }
 .ex-chev { flex: none; width: 6px; height: 6px; border-right: 1.6px solid var(--ink-3); border-top: 1.6px solid var(--ink-3); transform: rotate(45deg); margin: 0 2px 0 1px; }
 .ex-ci.sel .ex-chev { border-color: var(--lv); }

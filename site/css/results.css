@@ -18,7 +18,7 @@
 .rs-bars { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
 .rs-bar { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(40px, 1fr) 46px 62px; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .rs-bars.chg .rs-bar { grid-template-columns: minmax(0, 1.25fr) minmax(36px, 1fr) 44px 58px 40px; }
-.rs-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.rs-l { overflow-wrap: break-word; color: var(--ink); }
 .rs-l small { color: var(--ink-3); margin-left: 3px; }
 .rs-t { height: 8px; border-radius: 4px; background: var(--paper-3); overflow: hidden; }
 .rs-t i { display: block; height: 100%; border-radius: 4px; }

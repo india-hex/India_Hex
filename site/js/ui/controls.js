@@ -5,7 +5,7 @@
 //   tools      (right)      zoom, home, find me, compass, 3D, compare, export, full screen
 //   bases      (bottom-left) Map / Satellite / Terrain tabs + a Labels popover
 //   compare bar              what the right side of a swipe compare shows
-import { esc, legendNum, legendTicks, periodLabel } from '../scales.js';
+import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js';
 import { lensOf, allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
 import { SCOPE, auditBadge } from '../data/env.js';
@@ -257,7 +257,7 @@ function renderBar() {
   if (s && s.density && f.density_toggle) chips.push(`<button class="chip${lens.density ? ' on' : ''}" data-k="density" title="Divide by area">Per km²</button>`);
   if (s && !lens.categorical && !lens.fixedBreaks) chips.push(`<button class="chip${st.scale === 'india' ? ' on' : ''}" data-k="scale" data-v="${st.scale === 'india' ? 'relative' : 'india'}" title="${st.scale === 'india' ? `Same colour breaks everywhere in ${SCOPE.name} (click for breaks relative to the view)` : `Colour breaks relative to the view (click for All-${SCOPE.name} breaks)`}">${st.scale === 'india' ? `All-${SCOPE.name} scale` : 'Relative scale'}</button>`);
   document.getElementById('lbRow').innerHTML = `
-    <button class="var-btn" id="varBtn" aria-haspopup="dialog" aria-controls="explorer" aria-expanded="${isExplorerOpen()}" title="Choose what the map shows (/)"><span class="vk">Map shows</span><span class="vv">${esc(s ? s.label : 'Choose a variable')}</span>${s ? auditBadge(s, lens.year) : ''}${I.chev}</button>
+    <button class="var-btn" id="varBtn" aria-haspopup="dialog" aria-controls="explorer" aria-expanded="${isExplorerOpen()}" title="Choose what the map shows (/)"><span class="vk">Map shows</span><span class="vv">${escName(s ? s.label : 'Choose a variable')}</span>${s ? auditBadge(s, lens.year) : ''}${I.chev}</button>
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}`;
   document.getElementById('lensbar').classList.toggle('empty', !s);
   updateLegend();

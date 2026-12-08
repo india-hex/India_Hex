@@ -282,9 +282,10 @@ def publish_tree(cfg, tree, repo, gitdir, include=None, exclude=None):
     if exclude:   # paths published by another data site now: out of this repository
         run("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *exclude)
     run("add", "-A", "--", *([*include, ".nojekyll"] if include else ["."]), *[f":(exclude){p}" for p in exclude or []])
-    # an encrypted team site (key.json) rewrites many files per release (290 of 531 MB on 8 Dec): build on nothing,
-    # so old ciphertext does not pile up in the repository (git still skips what the live commit already holds)
-    orphan = (tree / "key.json").exists()
+    # an encrypted team site (key.json) can be squashed to one parentless commit (publish.squash_team_sites: true) so
+    # old ciphertext does not pile up; that resends the whole tree (about 500 MB, 11 min on 8 Dec), so by default a
+    # release builds on the live commit and uploads only the files that changed
+    orphan = (tree / "key.json").exists() and bool((cfg.get("publish") or {}).get("squash_team_sites"))
     tree = run("write-tree")
     # child of the live commit when there is one: git then uploads only what changed (an orphan commit makes
     # git resend the whole tree, ~260 MB for the app, which an unstable connection drops)
