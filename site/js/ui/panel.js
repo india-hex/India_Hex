@@ -6,8 +6,8 @@ import { units, unit, stateName, childrenOf, rawUnitValues } from '../data/units
 import { lensOf, seriesById, unitValues } from '../lens.js';
 import { fmtCoord } from './statusbar.js';
 import { initBoothCards, boothBand, electionFigs, hexBoothNote } from './boothcard.js';
-import { resultsBlock } from './results.js'; // [results] AC/PC election results card
-import { SCOPE, envName, envLinks } from '../data/env.js';
+import { resultsBlock, resultFigs } from './results.js'; // [results] AC/PC election results card
+import { SCOPE, envName, envLinks, auditBadge } from '../data/env.js';
 
 let tok = 0;
 let CTX = null;
@@ -40,8 +40,8 @@ export function initPanel(ctx) {
       else { const [l, id] = v.split(':'); act.select(l, +id); }
     } else if (t.dataset.tab) ctx.S.set({ tab: t.dataset.tab, filter: '', limit: 50 });
     else if (t.dataset.var) {
-      const st = ctx.S.get();
-      ctx.S.set({ var: st.var === t.dataset.var ? 'none' : t.dataset.var, mode: 'value', density: false });
+      // a figure puts its variable on the map; the one already there stays (no toggling the map off)
+      if (ctx.S.get().var !== t.dataset.var) ctx.S.set({ var: t.dataset.var, mode: 'value', density: false });
     } else act.run(t.dataset.act, t.dataset);
   };
   document.getElementById('panel').addEventListener('click', click);
@@ -52,6 +52,7 @@ export function initPanel(ctx) {
   });
   document.getElementById('panel').addEventListener('change', (e) => {
     if (e.target.id === 'stateJump' && e.target.value !== '') ctx.act.select('state', +e.target.value);
+    if (e.target.id === 'unitJump' && e.target.value !== '') { const [l, id] = e.target.value.split(':'); ctx.act.select(l, +id); }
   });
   document.getElementById('panel').addEventListener('toggle', (e) => {
     if (e.target.id === 'stateFold') ctx.rt.stateFoldOpen = e.target.open;
@@ -63,30 +64,53 @@ const U = () => units();
 const LEVEL = (id) => CTX.cfg.boundaries.levels[id];
 const h3IsHere = (st) => !!st.here && !!st.hex;
 const PLURAL = { state: 'states & UTs', district: 'districts', pc: 'Lok Sabha constituencies', ac: 'assembly constituencies' };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+/** An environment of one state (the Karnataka POC): its name is the state's, so the state is not repeated. */
+const ONE = () => U().state.length === 1;
+
+/** The team's audit badge of a variable (team environments; '' when it has none), beside a label set in capitals. */
+function aud(s, year) {
+  const b = s ? auditBadge(s, year) : '';
+  return b ? ` <span style="text-transform:none;letter-spacing:0;white-space:nowrap">${b}</span>` : '';
+}
 
 function crumbs(st) {
   const parts = [[SCOPE.name, 'india']];
+  const one = ONE();
   if (st.sel) {
     const u = unit(st.sel);
-    if (st.sel.level !== 'state') parts.push([stateName(u.st), `state:${u.st}`]);
+    if (st.sel.level !== 'state' && !one) parts.push([stateName(u.st), `state:${u.st}`]);
     if (st.sel.level === 'ac') {
       if (st.level === 'district' && u.d >= 0) parts.push([U().district[u.d].name, `district:${u.d}`]);
       else if (u.pc >= 0) parts.push([U().pc[u.pc].name, `pc:${u.pc}`]);
     }
-    parts.push([u.name, null]);
+    if (!one || st.sel.level !== 'state') parts.push([u.name, null]);
   }
   document.getElementById('crumbs').innerHTML = parts.map(([n, s], i) => (i === parts.length - 1
     ? `<span>${esc(n)}</span>` : `<button data-sel="${s}">${esc(n)}</button><span class="sep">/</span>`)).join('');
 }
 
-/** Value of every featured series for a unit (or India), latest and first year. */
-async function figures(sel) {
+/** An election series of the same state and house as the election on the map (Elections > state > house). */
+function sameElection(s, lens) {
+  if (lens.none) return false;
+  const m = lens.series.menu;
+  return s.menu?.[0] === 'Elections' && m?.[0] === 'Elections' && s.menu[1] === m[1] && s.menu[2] === m[2];
+}
+
+/**
+ * Value of every featured series for a unit (or India): an election's series in the year of that election on the
+ * map, others (and elections not on the map) in their default or latest year; and the first year to compare with
+ * (a category: the year before).
+ */
+async function figures(sel, lens) {
   const ids = CTX.cfg.featured;
   return Promise.all(ids.map(async (id) => {
     const s = seriesById(id);
     const ys = s.years.length ? s.years : [null];
-    const last = ys.includes(s.default_year) ? s.default_year : ys[ys.length - 1];
-    const first = ys.length > 1 ? ys[0] : null;
+    const dflt = ys.includes(s.default_year) ? s.default_year : ys[ys.length - 1];
+    const last = lens.year != null && ys.includes(lens.year) && sameElection(s, lens) ? lens.year : dflt;
+    const i = ys.indexOf(last);
+    const first = s.type === 'categorical' ? (i > 0 ? ys[i - 1] : null) : ys.length > 1 && ys[0] !== last ? ys[0] : null;
     const val = async (y) => {
       if (sel) { const a = await rawUnitValues(id, sel.level, y); return a ? a[sel.id] : null; }
       const a = await rawUnitValues(id, 'state', y);
@@ -103,20 +127,25 @@ async function figures(sel) {
 }
 
 function figHTML(f, st, area) {
+  if (f.res) return resultFigHTML(f);
   if (f.tag) return electionFigHTML(f, st);
-  const lens = lensOf({ ...st, var: f.s.id, mode: 'value', density: false });
+  const lens = lensOf({ ...st, var: f.s.id, mode: 'value', density: false, year: f.last });
   let delta = '';
-  if (f.v0 != null && f.v != null) {
+  if (lens.categorical) {
+    // a category has no amount of change: the earlier one, only when it was different
+    if (Number.isFinite(f.v0) && Number.isFinite(f.v) && f.v0 !== f.v) delta = `<div class="fd">${esc(fmtValue(f.v0, lens))} in ${periodLabel(f.first, false, f.s.period)}</div>`;
+  } else if (f.v0 != null && f.v != null) {
     let d; let txt;
     if (f.s.agg === 'sum' && f.v0 > 0) { d = ((f.v - f.v0) / f.v0) * 100; txt = `${Math.abs(d).toFixed(Math.abs(d) < 10 ? 1 : 0)}%`; }
     else if (f.s.format === 'pct') { d = (f.v - f.v0) * 100; txt = `${Math.abs(d).toFixed(1)} pp`; }
     else { d = f.v - f.v0; txt = fmtValue(Math.abs(d), lens); }
-    if (Math.abs(d) > 1e-9) delta = `<div class="fd"><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${txt}</span> since ${periodLabel(f.first)}</div>`;
+    // a change that rounds to nothing is not shown (no "▼ 0.0 pp")
+    if (Math.abs(d) > 1e-9 && /[1-9]/.test(txt)) delta = `<div class="fd"><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${txt}</span> since ${periodLabel(f.first, false, f.s.period)}</div>`;
   }
   const dens = f.s.density && area && f.v != null ? `<div class="fd">${fmtValue(f.v / area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : '';
   const unitTxt = f.s.unit && !['people', 'POIs'].includes(f.s.unit) && f.s.format !== 'inr' && f.s.format !== 'pct' ? `<small>${esc(f.s.unit)}</small>` : '';
   return `<button class="fig${st.var === f.s.id ? ' on' : ''}" data-var="${f.s.id}" title="Colour the map by ${esc(f.s.label)}">
-    <div class="fl">${esc(f.s.label)}${f.last ? ` · ${periodLabel(f.last)}` : ''}</div>
+    <div class="fl">${esc(f.s.label)}${f.last ? ` · ${periodLabel(f.last, false, f.s.period)}` : ''}${aud(f.s, f.last)}</div>
     <div class="fv">${f.s.agg === 'sum' && f.v >= 1e5 ? compact(f.v) : fmtValue(f.v, lens)}${unitTxt}</div>${delta || dens}</button>`;
 }
 
@@ -125,8 +154,14 @@ function electionFigHTML(f, st) {
   const lens = lensOf({ ...st, var: f.s.id, mode: 'value', density: false, year: f.last });
   const unitTxt = f.s.unit ? `<small>${esc(f.s.unit)}</small>` : '';
   return `<button class="fig elect${st.var === f.s.id ? ' on' : ''}" data-var="${f.s.id}" title="Colour the map by ${esc(f.s.label)}">
-    <div class="fl">${esc(f.s.label.replace(' (polling stations)', ''))} · ${esc(f.tag)}</div>
+    <div class="fl">${esc(f.s.label.replace(' (polling stations)', ''))} · ${esc(f.tag)}${aud(f.s, f.last)}</div>
     <div class="fv">${f.v == null ? '–' : `${fmtValue(f.v, lens)}${unitTxt}`}</div>${f.note ? `<div class="fd">${esc(f.note)}</div>` : ''}</button>`;
+}
+
+/** A key figure from the official results (results.js resultFigs): not a map variable, so not a button. */
+function resultFigHTML(f) {
+  return `<div class="fig elect"><div class="fl">${esc(f.label)} · ${esc(f.tag)}</div>
+    <div class="fv">${esc(f.txt)}${f.unit ? `<small>${esc(f.unit)}</small>` : ''}</div></div>`;
 }
 
 async function landCover(sel) {
@@ -193,24 +228,37 @@ function catChip(v, lens) {
   return c ? `<i class="sw" style="background:${c.color}"></i>${esc(c.label)}` : '–';
 }
 
-/** How many units each category leads, as a stacked bar with counts. */
+const NA_SWATCH = 'rgba(128, 128, 128, .75)'; // the legend's no-data swatch (app.css .legend .cats .na i)
+
+/**
+ * How many of the units each category leads, as a stacked bar with counts; units without a value are counted
+ * under the legend's no-data name (only when there are any, like every other count).
+ */
 function catCounts(pv, lens, label) {
   const cats = lens.series.categories;
   const n = cats.map(() => 0);
-  for (const x of pv) if (Number.isFinite(x) && n[x] !== undefined) n[x]++;
+  let na = 0;
+  for (const x of pv) {
+    if (Number.isFinite(x) && n[x] !== undefined) n[x]++;
+    else na++;
+  }
   const tot = n.reduce((a, b) => a + b, 0);
   if (!tot) return '';
   const order = cats.map((c, i) => i).filter((i) => n[i]).sort((a, b) => n[b] - n[a]);
-  return `<div class="rank">Leading in ${tot.toLocaleString('en-IN')} ${esc(label)}</div>
-    <div class="catbar">${order.map((i) => `<i style="flex:${n[i]};background:${cats[i].color}" title="${esc(cats[i].label)}: ${n[i]}"></i>`).join('')}</div>
-    <div class="catkey">${order.map((i) => `<span>${catChip(i, lens)} <b>${n[i]}</b></span>`).join('')}</div>`;
+  const naName = lens.naLabel || 'No data (NA)';
+  const count = na ? `${tot.toLocaleString('en-IN')} of ${(tot + na).toLocaleString('en-IN')}` : tot.toLocaleString('en-IN');
+  return `<div class="rank">Leading in ${count} ${esc(label)}</div>
+    <div class="catbar">${order.map((i) => `<i style="flex:${n[i]};background:${cats[i].color}" title="${esc(cats[i].label)}: ${n[i]}"></i>`).join('')}${na ? `<i style="flex:${na};background:${NA_SWATCH}" title="${esc(naName)}: ${na}"></i>` : ''}</div>
+    <div class="catkey">${order.map((i) => `<span>${catChip(i, lens)} <b>${n[i]}</b></span>`).join('')}${na ? `<span><i class="sw" style="background:${NA_SWATCH}"></i>${esc(naName)} <b>${na}</b></span>` : ''}</div>`;
 }
 
 async function lensBlock(st, lens) {
   if (lens.none) return '';
   const scope = scopeOf(lens);
+  const one = ONE();
+  const lbl = `<div class="lbl">${esc(lens.title)}${aud(lens.series, lens.year)}</div>`;
   if (scope && st.sel && !scope.ids.has(st.sel.level === 'state' ? st.sel.id : unit(st.sel).st)) {
-    return `<div class="lensblock"><div class="lbl">${esc(lens.title)}</div><div class="rank">Available for ${esc(scope.name)} only.</div></div>`;
+    return `<div class="lensblock">${lbl}<div class="rank">Available for ${esc(scope.name)} only.</div></div>`;
   }
   // an election's leading party for a selected state: count its constituencies, like seats
   const lvl = st.sel ? (lens.categorical && st.sel.level === 'state' ? st.tab || 'ac' : st.sel.level) : st.level;
@@ -234,7 +282,7 @@ async function lensBlock(st, lens) {
   const pv = peers.map((p) => vals[p.id]);
   if (lens.categorical) {
     const big = st.sel ? `<div class="big catv">${catChip(v, lens)}</div>` : '';
-    return `<div class="lensblock"><div class="lbl">${esc(lens.title)}</div>${big}${catCounts(pv, lens, label)}</div>`;
+    return `<div class="lensblock">${lbl}${big}${catCounts(pv, lens, label)}</div>`;
   }
   const sc = scaleFromValues(pv, lens, ramp) || { breaks: [], colors: ramp };
   let rank = '';
@@ -243,23 +291,34 @@ async function lensBlock(st, lens) {
     const n = pv.filter(Number.isFinite).length;
     const allN = Array.from(vals).filter(Number.isFinite);
     const rAll = allN.filter((x) => x > v).length + 1;
-    rank = `<div class="rank">${r.toLocaleString('en-IN')} of ${n.toLocaleString('en-IN')} ${esc(label)}${st.sel.level !== 'state' && !scope ? ` · ${rAll.toLocaleString('en-IN')} of ${allN.length.toLocaleString('en-IN')} in ${SCOPE.name}` : ''}</div>`;
-    if (scope && st.sel.level === 'state') rank = ''; // one state: nothing to rank against
+    // the rank in the whole environment only when that is more than the state (one state: the same clause twice)
+    rank = `<div class="rank">${r.toLocaleString('en-IN')} of ${n.toLocaleString('en-IN')} ${esc(label)}${st.sel.level !== 'state' && !scope && !one ? ` · ${rAll.toLocaleString('en-IN')} of ${allN.length.toLocaleString('en-IN')} in ${SCOPE.name}` : ''}</div>`;
+    if ((scope || one) && st.sel.level === 'state') rank = ''; // one state: nothing to rank against
   }
   const big = st.sel
     ? `<div class="big">${fmtValue(v, lens)}<small>${esc(lens.unitLabel)}</small></div>${rank}`
     : `<div class="rank">Distribution over ${pv.filter(Number.isFinite).length.toLocaleString('en-IN')} ${esc(label)}</div>`;
-  return `<div class="lensblock"><div class="lbl">${esc(lens.title)}</div>${big}${histogram(pv, v, lens, ramp, sc)}</div>`;
+  return `<div class="lensblock">${lbl}${big}${histogram(pv, v, lens, ramp, sc)}</div>`;
+}
+
+/** What a categorical list is grouped by: " by party", " by alliance", or '' (yes / no and other categories). */
+function byWhat(s) {
+  if ((s.categories || []).some((c) => /^(yes|no)$/i.test(c.label))) return '';
+  if (/alliance/i.test(s.label)) return ' by alliance';
+  return s.menu?.[0] === 'Elections' ? ' by party' : '';
 }
 
 async function listBlock(st, lens) {
   let level; let items; let head = '';
   const scope = lens.none ? null : scopeOf(lens);
+  const one = ONE();   // one state: the landing lists the next level down, not a one-row list of states
+  const cat = !lens.none && lens.categorical;   // categories are listed by category, not ranked
   if (!st.sel) {
-    level = st.level === 'state' ? 'state' : st.level;
+    level = one && st.level === 'state' ? 'district' : st.level;
     items = U()[level].filter(inScope(scope, level));
-    head = `<h2 class="h2">${lens.none ? 'States & union territories' : `Ranking · ${esc(LEVEL(level).label)}`}<small>${lens.none ? '' : 'top and bottom'}</small></h2>`;
-    if (lens.none) { level = 'state'; items = U().state; }
+    head = cat ? `<h2 class="h2">${esc(cap(PLURAL[level]))}${byWhat(lens.series)}<small>${items.length.toLocaleString('en-IN')}</small></h2>`
+      : `<h2 class="h2">${lens.none ? 'States & union territories' : `Ranking · ${esc(LEVEL(level).label)}`}<small>${lens.none ? '' : 'top and bottom'}</small></h2>`;
+    if (lens.none && !one) { level = 'state'; items = U().state; }
   } else if (st.sel.level === 'state') {
     level = st.tab;
     items = childrenOf(st.sel, level);
@@ -281,6 +340,7 @@ async function listBlock(st, lens) {
     const q = st.filter.toLowerCase();
     rows = rows.filter((r) => r.u.name.toLowerCase().includes(q) || String(r.u.no ?? '') === q);
   }
+  // categories: grouped in legend order (category code), then by name; values: ranked, highest first
   if (vals && lens.categorical) rows.sort((a, b) => (Number.isFinite(a.v) ? a.v : 99) - (Number.isFinite(b.v) ? b.v : 99) || a.u.name.localeCompare(b.u.name));
   else if (vals) rows.sort((a, b) => (Number.isFinite(b.v) ? b.v : -Infinity) - (Number.isFinite(a.v) ? a.v : -Infinity));
   else if (level === 'ac' || level === 'pc') rows.sort((a, b) => (a.u.no || 0) - (b.u.no || 0));
@@ -292,26 +352,35 @@ async function listBlock(st, lens) {
     const val = vals ? fmtValue(v, lens, { short: true }) : '';
     const bar = vals && Number.isFinite(v) ? `<span class="br"><i style="width:${lens.categorical ? 100 : Math.max(1.5, (Math.abs(v) / max) * 100)}%;background:${(sc && colourOf(v, sc)) || 'var(--ink-3)'}"></i></span>` : '';
     const no = u.no != null ? `<small>${u.no}</small>` : '';
-    const sub = level !== 'state' && !st.sel ? `<small>${esc(stateName(u.st))}</small>` : no;
-    return `<button class="row" data-sel="${level}:${u.id}"><span class="rk">${vals ? i + 1 : ''}</span><span class="nm">${esc(u.name)}${sub}</span><span class="vl">${val}</span>${bar}</button>`;
+    const sub = level !== 'state' && !st.sel && !one ? `<small>${esc(stateName(u.st))}</small>` : no;
+    return `<button class="row" data-sel="${level}:${u.id}"><span class="rk">${vals && !cat ? i + 1 : ''}</span><span class="nm">${esc(u.name)}${sub}</span><span class="vl">${val}</span>${bar}</button>`;
   };
   CTX.rt.list = { level, rows, lens };
-  const jumpSel = !st.sel ? `<select class="jump" id="stateJump" aria-label="Go to a state or union territory">
+  let jumpSel = !st.sel ? `<select class="jump" id="stateJump" aria-label="Go to a state or union territory">
       <option value="">Go to a state or union territory</option>
       ${[...U().state].sort((x, y) => x.name.localeCompare(y.name)).map((u) => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select>` : '';
+  if (!st.sel && one) {
+    // one state: jump to a unit of the level listed (only above the plain list; a ranking has its own rows)
+    const a = /^[aeiou]/i.test(LEVEL(level).one) ? 'an' : 'a';
+    const what = `Go to ${a} ${LEVEL(level).one.toLowerCase()}`;
+    const opts = [...items].sort((x, y) => (x.no != null && y.no != null ? x.no - y.no : x.name.localeCompare(y.name)));
+    jumpSel = lens.none ? `<select class="jump" id="unitJump" aria-label="${esc(what)}"><option value="">${esc(what)}</option>
+      ${opts.map((u) => `<option value="${level}:${u.id}">${esc(u.name)}${u.no != null ? ` · ${u.no}` : ''}</option>`).join('')}</select>` : '';
+  }
   if (!st.sel && vals && rows.length > 24 && !st.filter && level !== 'state' && !lens.categorical) {
     const top = rows.slice(0, 10);
     const bottomRows = rows.filter((r) => Number.isFinite(r.v));
     const bottom = bottomRows.slice(-10).reverse();
-    return `<h2 class="h2">States & union territories<small>${U().state.length}</small></h2>${jumpSel}${head}<div class="split"><div><h3>Highest</h3><div class="rows">${top.map(row).join('')}</div></div>
+    return `${one ? '' : `<h2 class="h2">States & union territories<small>${U().state.length}</small></h2>${jumpSel}`}${head}<div class="split"><div><h3>Highest</h3><div class="rows">${top.map(row).join('')}</div></div>
       <div><h3>Lowest</h3><div class="rows">${bottom.map((r) => row(r, bottomRows.indexOf(r))).join('')}</div></div></div>
       <button class="textbtn" data-act="csv" style="margin-top:12px">Download full ranking (CSV)</button>`;
   }
   const lim = st.limit || 50;
-  if (!st.sel && level === 'state') {
-    // landing page: a dropdown to jump to any state / UT, the full list folded underneath
-    return `<h2 class="h2">States & union territories<small>${U().state.length}</small></h2>${jumpSel}
-      <details class="fold" id="stateFold"${CTX.rt.stateFoldOpen ? ' open' : ''}><summary>${vals ? `All ${rows.length}, ranked` : `All ${rows.length}`}</summary>
+  if (!st.sel && (level === 'state' || (one && lens.none))) {
+    // landing page: a dropdown to jump to any state / UT (one state: any unit of the map's level), the full list folded underneath
+    const title = level === 'state' ? 'States & union territories' : esc(cap(PLURAL[level]));
+    return `<h2 class="h2">${title}<small>${(level === 'state' ? U().state.length : items.length).toLocaleString('en-IN')}</small></h2>${jumpSel}
+      <details class="fold" id="stateFold"${CTX.rt.stateFoldOpen ? ' open' : ''}><summary>${vals && !cat ? `All ${rows.length}, ranked` : `All ${rows.length}`}</summary>
       <div class="rows">${rows.map(row).join('')}</div></details>`;
   }
   return `${head}<div class="rows">${rows.slice(0, lim).map(row).join('') || '<div class="note">No matches.</div>'}</div>
@@ -380,7 +449,7 @@ async function hexBand(st) {
   const fig = ({ s, v, year }, tag = '') => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false, year });
     const note = notes.get(s.id);
-    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${esc(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${periodLabel(year)}` : ''}</div>
+    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${esc(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${periodLabel(year, false, s.period)}` : ''}</div>
       <div class="fv">${lens.categorical ? (Number.isFinite(v) ? catChip(v, lens) : '–') : fmtValue(v, lens)}${s.format === 'pp' && Number.isFinite(v) ? '<small> pp</small>' : ''}</div>${note ? `<div class="fd">${esc(note)}</div>` : s.density && Number.isFinite(v) ? `<div class="fd">${fmtValue(v / info.area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : ''}</button>`;
   };
   const figs = [...(info.elect?.figs || []).map((f) => fig(f, info.elect.el.label)), ...info.figs.map((f) => fig(f))].join('');
@@ -411,11 +480,26 @@ async function compareTable(st) {
   const body = rows.map(({ s, y, vals }) => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false });
     const best = s.type === 'categorical' ? null : Math.max(...vals.filter(Number.isFinite));
-    return `<tr><td>${esc(s.label)}${y ? ` <span style="color:var(--ink-3)">${periodLabel(y)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
+    return `<tr><td>${esc(s.label)}${y ? ` <span style="color:var(--ink-3)">${periodLabel(y, false, s.period)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
   }).join('');
   return `<div class="kicker">Side by side</div><h1 class="title small">Pinned places</h1>
     <table class="ctable"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>
     <div style="display:flex;gap:16px;margin-top:14px"><button class="textbtn" data-act="csvcompare">Download CSV</button><button class="textbtn" data-act="back">Back to map panel</button></div>`;
+}
+
+/**
+ * What About says about elections. India: as written. A team environment: only that the official ECI results are
+ * official, for what has them: every level when its election series carry official unit values (official: true, as
+ * India Hex's do), else the constituency results (config "results").
+ */
+function aboutElections() {
+  if (!SCOPE.env) {
+    return `<p class="note">Elections: hexagon values are modelled from booth results spread over where voters live; grey hexagons have no data (incomplete booth data). Approximate placement for some booths: booths without a usable location are placed at the middle of their neighbouring booths. Values for constituencies, districts and states are the official ECI results, not hexagon aggregates; a district combines the ACs that lie mostly inside it, so district values are approximate.</p>`;
+  }
+  const allLevels = CTX.cfg.variables.some((v) => v.official && !v.results);
+  const txt = allLevels ? 'Constituency, district and state figures for votes, shares, leads and turnout are the official ECI results.'
+    : CTX.cfg.results ? 'Assembly and Lok Sabha constituency results are the official ECI results.' : '';
+  return txt ? `<p class="note">Elections: ${txt}</p>` : '';
 }
 
 function about() {
@@ -429,8 +513,8 @@ function about() {
       <li>Click a hexagon for its values. Pin places to compare them. Export PNG, CSV or GeoJSON.</li>
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
-    <p class="note">Elections: hexagon values are modelled from booth results spread over where voters live; grey hexagons have no data (incomplete booth data). Approximate placement for some booths: booths without a usable location are placed at the middle of their neighbouring booths. Values for constituencies, districts and states are the official ECI results, not hexagon aggregates; a district combines the ACs that lie mostly inside it, so district values are approximate.</p>
-    <p class="note">Booths: from zoom 10, every polling booth with coordinates is a pin, and each polling location has a catchment: the area where the people it serves live. Booth results are EVM votes from Form 20 (no postal ballots). Booth counts are counted where the pins lie; an AC without complete booth data has no count.</p>
+    ${aboutElections()}
+    ${CTX.cfg.booths ? '<p class="note">Booths: from zoom 10, every polling booth with coordinates is a pin, and each polling location has a catchment: the area where the people it serves live. Booth results are EVM votes from Form 20 (no postal ballots). Booth counts are counted where the pins lie; an AC without complete booth data has no count.</p>' : ''}
     <p class="note">${(s.links || []).map((l) => `<a href="${esc(l.url)}">${esc(l.label)}</a> · `).join('')}${s.author ? `${esc(s.author)} · ` : ''}${s.github ? `<a href="${esc(s.github)}" target="_blank" rel="noopener">Source code</a> · ` : ''}Data version ${esc(CTX.cfg.version)}</p>
     <button class="textbtn" data-act="back" style="margin-top:16px">Back</button>`;
 }
@@ -439,10 +523,14 @@ let lastPlace = null;
 
 const isElectionLens = (lens) => !lens.none && lens.series?.menu?.[0] === 'Elections';
 
-/** Key figures shown upfront (india_hex.yaml ui.panel_upfront / panel_upfront_elections), plus the variable on the map. */
+/**
+ * Key figures shown upfront, plus the variable on the map: the config's panel_upfront / panel_upfront_elections (an
+ * environment's own, top level), else ui.panel_upfront / ui.panel_upfront_elections (india_hex.yaml), else defaults.
+ */
 function upfrontIds(lens, st) {
-  const ui = CTX.cfg.ui || {};
-  const ids = isElectionLens(lens) ? ui.panel_upfront_elections || ['population'] : ui.panel_upfront || ['population', 'ntl_mean'];
+  const { cfg } = CTX;
+  const list = (k) => cfg[k] || cfg.ui?.[k];
+  const ids = isElectionLens(lens) ? list('panel_upfront_elections') || ['population'] : list('panel_upfront') || ['population', 'ntl_mean'];
   return new Set([...ids, ...(st.var !== 'none' ? [st.var] : [])]);
 }
 
@@ -492,7 +580,8 @@ export async function renderPanel() {
   fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : Promise.resolve(''));
   fill('sec-results', resultsBlock(st, lens)); // [results]
   fill('sec-block', lensBlock(st, lens));
-  const figsP = Promise.all([electionFigs(st.sel), figures(st.sel)]);
+  // the election's own figures: booth counts where there are booths (India), else the official results' electors, votes, turnout
+  const figsP = Promise.all([CTX.cfg.booths ? electionFigs(st.sel) : resultFigs(st.sel, lens), figures(st.sel, lens)]);
   // strict relevance: upfront only what matters for this view; everything else behind "Show more"
   const up = upfrontIds(lens, st);
   const elect = isElectionLens(lens);
@@ -511,7 +600,7 @@ export async function renderPanel() {
       const more = document.getElementById('sec-more');
       const what = document.getElementById('sec-more-what');
       if (more) more.hidden = !rest.length && !LC.some(([id]) => seriesById(id));
-      if (what) what.textContent = [...rest.map((f) => (f.tag ? f.tag : f.s.label)), 'land cover'].slice(0, 6).join(' · ');
+      if (what) what.textContent = [...rest.map((f) => (f.res ? f.label : f.tag ? f.tag : f.s.label)), 'land cover'].slice(0, 6).join(' · ');
     }
     return rest.map((f) => figHTML(f, st, area)).join('');
   }));

@@ -45,7 +45,7 @@ export async function png(ctx, { title, subtitle }) {
   if (show && lg.sc.cat) {
     m.font = catFont;
     let x = 0; let row = 0;
-    for (const i of [...lg.sc.shown, ...(lg.sc.na ? ['na'] : [])]) {   // 'na': the no-data swatch, as on screen
+    for (const i of [...lg.sc.shown.filter((k) => !lg.sc.present || lg.sc.present.has(k)), ...(lg.sc.na ? ['na'] : [])]) {   // 'na': the no-data swatch, as on screen
       const w = 17 * dpr + m.measureText(i === 'na' ? lg.sc.na : lg.sc.labels[i]).width + 14 * dpr;
       if (x && x + w > W) { x = 0; row += 1; }
       cats.push({ i, x, row });
@@ -90,8 +90,8 @@ export async function png(ctx, { title, subtitle }) {
     g.font = catFont;
     for (const { i, x, row } of cats) {
       const y = top + row * 18 * dpr;
-      g.fillStyle = i === 'na' ? 'rgba(128, 128, 128, .75)' : lg.sc.colors[i];
-      g.fillRect(pad + x, y, 12 * dpr, 12 * dpr);
+      if (i === 'na') naSwatch(g, pad + x, y, 12 * dpr, 12 * dpr, dpr);
+      else { g.fillStyle = lg.sc.colors[i]; g.fillRect(pad + x, y, 12 * dpr, 12 * dpr); }
       g.fillStyle = ink3;
       g.fillText(i === 'na' ? lg.sc.na : lg.sc.labels[i], pad + x + 17 * dpr, y + 10 * dpr);
     }
@@ -119,8 +119,7 @@ export async function png(ctx, { title, subtitle }) {
     g.textAlign = 'left';
     if (sc.na) { // the no-data swatch, as on screen
       const x = pad + lw + 18 * dpr;
-      g.fillStyle = 'rgba(128, 128, 128, .75)';
-      g.fillRect(x, y, 12 * dpr, 10 * dpr);
+      naSwatch(g, x, y, 12 * dpr, 10 * dpr, dpr);
       g.fillStyle = ink3;
       g.fillText(sc.na, x + 17 * dpr, y + 9 * dpr);
     }
@@ -129,4 +128,18 @@ export async function png(ctx, { title, subtitle }) {
   g.font = small;
   lines.forEach((l, k) => g.fillText(l, pad, top + legendH + 10 * dpr + k * lh));
   await new Promise((r) => out.toBlob((b) => { download(`${slug(title)}.png`, b); r(); }, 'image/png'));
+}
+
+/** The no-data swatch as on screen: grey; in a team environment the hatched pale tone (css/app.css). */
+function naSwatch(g, x, y, w, h, dpr) {
+  if (!document.documentElement.dataset.env) { g.fillStyle = 'rgba(128, 128, 128, .75)'; g.fillRect(x, y, w, h); return; }
+  g.save();
+  g.fillStyle = 'rgba(236, 233, 226, .9)';
+  g.fillRect(x, y, w, h);
+  g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.strokeStyle = 'rgba(58, 56, 52, .8)';
+  g.lineWidth = dpr;
+  for (let d = -h; d < w; d += 4 * dpr) { g.moveTo(x + d, y + h); g.lineTo(x + d + h, y); }
+  g.stroke();
+  g.restore();
 }

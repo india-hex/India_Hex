@@ -280,12 +280,15 @@ function rawLegendNum(v, lens, more = 0) {
 }
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** A series' time step for display: a year (2025) or a month coded YYYYMM (202603 -> Mar 2026, short: Mar '26). */
-export function periodLabel(p, short = false) {
+/** A series' time step for display: a year (2025) or a month coded YYYYMM (202603 -> Mar 2026, short: Mar '26).
+ *  With period 'quarter' (series.period) YYYYMM is the quarter's first month: 201904 -> Q2 2019, short: Q2 '19. */
+export function periodLabel(p, short = false, period = null) {
   if (p == null) return '';
   if (p < 100000) return String(p);
   const y = Math.floor(p / 100);
-  return `${MON[(p % 100) - 1]} ${short ? `'${String(y).slice(2)}` : y}`;
+  const yr = short ? `'${String(y).slice(2)}` : y;
+  if (period === 'quarter') return `Q${Math.floor(((p % 100) - 1) / 3) + 1} ${yr}`;
+  return `${MON[(p % 100) - 1]} ${yr}`;
 }
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

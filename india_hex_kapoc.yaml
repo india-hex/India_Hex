@@ -58,15 +58,37 @@ menu_subs:                     # Elections > state > house > ...: voter-area ser
 # Economy layers the POC lacks, copied per H3 cell from India Hex's built hexstore (audit and source "India Hex").
 # `into`: the POC series whose years these join (the POC's own years win); otherwise a series of its own.
 borrow:
-  - {id: landcover_forest_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_forest_share}
-  - {id: landcover_water_wetland_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_water_wetland_share}
-  - {id: landcover_open_natural_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_open_natural_share}
-  - {id: forest_cover_share_canopy10, years: [2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024], into: forest_cover_share}
-  - {id: forest_lost_share, group: Forest}
-  - {id: tree_canopy_avg_pct, group: Forest}
-  - {id: permanent_water_share, group: Land cover}
-  - {id: is_industrial, group: Industrial land}
-  - {id: avg_height_total_m, group: Built up area (GHSL)}
+  - {id: landcover_forest_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_forest_share, source: Esri 10 m land cover (India Hex)}
+  - {id: landcover_water_wetland_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_water_wetland_share, source: Esri 10 m land cover (India Hex)}
+  - {id: landcover_open_natural_share, years: [2017, 2018, 2019, 2020, 2021, 2022, 2023], into: landcover_open_natural_share, source: Esri 10 m land cover (India Hex)}
+  - {id: forest_cover_share_canopy10, years: [2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024], into: forest_cover_share, source: Hansen Global Forest Change (India Hex)}
+  - {id: forest_lost_share, group: Forest, source: Hansen Global Forest Change (India Hex)}
+  - {id: tree_canopy_avg_pct, group: Forest, source: Hansen Global Forest Change (India Hex)}
+  - {id: permanent_water_share, group: Land cover, source: India Hex land cover layer}
+  - {id: is_industrial, group: Industrial land, source: India Hex industrial land layer}
+  - {id: avg_height_total_m, group: Built up area (GHSL), source: GHSL building heights (India Hex)}
+  # Housing.com locality rates by quarter (India Hex covers eight cities; in Karnataka only Bengaluru). The team's own
+  # property prices are one 2025-26 snapshot of listings, not a series over time, so these are borrowed.
+  - {id: residential_buy_locality_price_median, group: Property prices, source: Housing.com (India Hex),
+     note: "Housing.com locality average asking price per sq ft, quarterly 2021–2025 then monthly in 2026; Bengaluru only"}
+  - {id: residential_rent_locality_price_median, group: Property prices, source: Housing.com (India Hex),
+     note: "Housing.com locality average monthly rent, quarterly 2021–2025 then monthly in 2026; Bengaluru only"}
+
+# India Hex's election measures the team's columns do not hold as such, worked out from the team's own votes for both
+# families (voter area, booth location) with India Hex's definitions (pipeline/poc.py Poc.derived): Others vote share
+# incl. NOTA, each alliance's vote share, "Margin, BJP side − INC side" (percentage points) and, for a house with
+# alliances, the leading party or alliance. India Hex's own (booth catchment) election series never come in.
+derived:
+  alliances:                   # house -> year -> alliance id -> its parties (the team's party codes), as India Hex's blocs
+    ge:
+      2019: {inc_jds: [inc, jds]}
+      2024: {bjp_jds: [bjp, jds]}
+  margin_sides: [bjp, inc]     # the margin is the first side's share minus the second's; a side = the party or its alliance
+
+# One column family on two scales: the later edition is a series of its own (id + suffix, label tag); zero_na: its 0s
+# are missing taluks; min_values: a sub-index with fewer distinct values is left out
+editions:
+  - {prefix: ccdi_, from: 2018, suffix: _2018_19, tag: 2018-19 edition, before_tag: 2001-02 and 2015-16 editions, zero_na: true, min_values: 20}
 
 # Official AC/PC results, joined to this environment's units by key (pipeline/results.py)
 results:
@@ -80,6 +102,48 @@ variables:
   overrides:                   # any Series field, per variable id
     ae_winner_by_votes_area_est: {default_year: 2023}
     population: {default_year: 2025}   # 2030 is a projection
+    overture_distinct_categories_conf50: {agg: sum, density: true}   # a per-hexagon count: styled as India's counts
+  # POC series id -> [India Hex label, India Hex id]: the explorer's search finds the series by them (s.aka)
+  aka:
+    population: ["Population", "population"]
+    nightlight: ["Night lights", "ntl_mean"]
+    built_share_total: ["Built-up share", "built_share_total"]
+    landcover_agriculture_share: ["Crops (land cover)", "landcover_agriculture_share"]
+    landcover_forest_share: ["Trees (land cover)", "landcover_forest_share"]
+    osm_all_poi_total: ["All POIs", "all_poi_total"]
+    property_residential_buy_rate_median_inr_sqft: ["Residential sale rate", "residential_buy_rate_median_inr_per_sqft"]
+    landcover_built_share: ["Built area (land cover)", "landcover_built_share"]
+    landcover_open_natural_share: ["Open & natural land", "landcover_open_natural_share"]
+    landcover_water_wetland_share: ["Water & wetland", "landcover_water_wetland_share"]
+    forest_cover_share: ["Forest cover (canopy ≥10%)", "forest_cover_share_canopy10"]
+    industrial_landuse_share_osm2026: ["Industrial land use", "industrial_landuse_share_osm2026"]
+    osm_commercial_total: ["Commercial POIs", "commercial_total"]
+    ae_bjp_vote_share_area_est: ["BJP vote share", "ka_ae_bjp_share"]
+    ae_inc_vote_share_area_est: ["INC vote share", "ka_ae_inc_share"]
+    ae_jds_vote_share_area_est: ["JD(S) vote share", "ka_ae_jds_share"]
+    ae_bloc_margin_pp_area_est: ["Margin, BJP side − INC side", "ka_ae_bloc_margin_pp"]
+    ae_winner_by_votes_area_est: ["Leading party", "ka_ae_lead"]
+    ae_oth_share_area_est: ["Others vote share (incl. NOTA)", "ka_ae_oth_share"]
+    ae_turnout_pct_est_area_est: ["Turnout (valid votes / electors)", "ka_ae_turnout_share"]
+    ae_total_votes_area_est: ["Valid votes", "ka_ae_votes"]
+    ae_electors_est_area_est: ["Electors", "ka_ae_electors"]
+    ge_bjp_vote_share_area_est: ["BJP vote share", "ka_ge_bjp_share"]
+    ge_inc_vote_share_area_est: ["INC vote share", "ka_ge_inc_share"]
+    ge_jds_vote_share_area_est: ["JD(S) vote share", "ka_ge_jds_share"]
+    ge_inc_jds_share_area_est: ["INC+JD(S) vote share", "ka_ge_inc_jds_share"]
+    ge_bloc_margin_pp_area_est: ["Margin, BJP side − INC side", "ka_ge_bloc_margin_pp"]
+    ge_bjp_jds_share_area_est: ["BJP+JD(S) vote share", "ka_ge_bjp_jds_share"]
+    ge_lead_area_est: ["Leading party", "ka_ge_lead"]
+    ge_oth_share_area_est: ["Others vote share (incl. NOTA)", "ka_ge_oth_share"]
+    ge_turnout_pct_est_area_est: ["Turnout (valid votes / electors)", "ka_ge_turnout_share"]
+    ge_total_votes_area_est: ["Valid votes", "ka_ge_votes"]
+    ge_electors_est_area_est: ["Electors", "ka_ge_electors"]
+    ae_booths: ["Booths (polling stations)", "ka_ae_booths"]
+    ge_booths: ["Booths (polling stations)", "ka_ge_booths"]
+
+# key figures shown upfront in the panel (India's default list with the POC's ids), top level in config.json
+panel_upfront: [population, nightlight]
+panel_upfront_elections: [population]
 
 defaults:
   level: ac

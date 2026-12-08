@@ -445,7 +445,7 @@ view.setBooths = (b) => { setBooths(b); visible(); }; // footprint only with its
 
 function aboutNote() {
   const panel = document.getElementById('panel');
-  if (!panel.querySelector('.steps') || panel.querySelector('.fp-about')) return;
+  if (!window.indiaHex.cfg.booths || !panel.querySelector('.steps') || panel.querySelector('.fp-about')) return; // no booths: no footprints
   const p = document.createElement('p');
   p.className = 'note fp-about';
   p.textContent = 'Footprints (Layers → Booths → Footprint on click): click a booth pin or a catchment to see where its voters live in the model. Every 100 m cell is shaded by the share of its electors that the model assigns to that polling location; most cells are split between several locations, while the catchment outlines draw each cell with one location only (a simplification). From zoom 14, with catchments on, click any cell to see how its electors are split. Shares under 0.2% of a cell are not stored.';

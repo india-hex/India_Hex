@@ -14,7 +14,7 @@ Keys: PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) gives a 32-byte mast
   unlock time for no extra strength.)
 check = IV || AES-256-GCM(K_gcm, IV, "ihx-check", aad="key.json"), IV = HMAC(K_mac, "check\\0")[:12].
 
-Files read whole (everything except .bin):
+Files read whole (everything except .bin; the plaintext gzip-compressed first when that is smaller, see _pack):
   IV(12) || AES-256-GCM(K_gcm, IV, plaintext, aad=UTF-8 logical path)
   IV = HMAC(K_mac, "gcm\\0" + path + "\\0" + sha256(plaintext))[:12]
 Range-read files (.bin): AES-256-CTR(K_ctr), same length as the plaintext;
@@ -36,6 +36,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import gzip
 import json
 import os
 import sys
@@ -128,6 +129,18 @@ def _gcm_seal(keys: Keys, logical: str, pt: bytes) -> bytes:
     path = logical.encode("utf-8")
     iv = _mac(keys, b"gcm\0", path, b"\0", hashlib.sha256(pt).digest())[:12]
     return iv + AESGCM(keys.k_gcm).encrypt(iv, pt, path)
+
+
+def _pack(pt: bytes) -> bytes:
+    """gzip a whole-file plaintext when that saves space (ciphertext cannot be compressed on the way, so a 1.8 MB
+    boundary file would travel whole). mtime=0 keeps the bytes, and so the file, the same for the same input.
+    crypt.js inflate() and Tree.read unpack it: JSON never starts with the gzip magic 1f 8b."""
+    z = gzip.compress(pt, compresslevel=9, mtime=0)
+    return z if len(z) < len(pt) else pt
+
+
+def _unpack(pt: bytes) -> bytes:
+    return gzip.decompress(pt) if pt[:2] == b"\x1f\x8b" else pt
 
 
 def _gcm_open(keys: Keys, logical: str, blob: bytes) -> bytes:
@@ -294,7 +307,7 @@ def encrypt_tree(src_dir, dst_dir, passphrase: str, iters: int = ITERATIONS, rek
             ivs[logical] = b64(nonce)
             blob = _ctr(keys, nonce, 0, pt)
         else:
-            blob = _gcm_seal(keys, logical, pt)
+            blob = _gcm_seal(keys, logical, _pack(pt))
         name = physical_name(keys, logical)
         if name in names:  # 96-bit names: never in practice, but a clash would overwrite a file silently
             raise RuntimeError(f"physical name clash: {logical} and {names[name]}")
@@ -346,7 +359,7 @@ class Tree:
         """The whole plaintext; Tampered if it is not what was encrypted (GCM tag, or the .bin nonce check)."""
         logical = clean_path(logical)
         if not logical.endswith(".bin"):
-            return _gcm_open(self.keys, logical, self.path(logical).read_bytes())
+            return _unpack(_gcm_open(self.keys, logical, self.path(logical).read_bytes()))
         nonce = self._nonce_of(logical)
         pt = _ctr(self.keys, nonce, 0, self.path(logical).read_bytes())
         if not hmac.compare_digest(_nonce(self.keys, logical, pt), nonce):

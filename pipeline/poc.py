@@ -31,14 +31,26 @@ district is district_of_hexagon_centre matched to India Hex's district names (ot
 PC is AC -> PC of India Hex's units. Unit keys are India Hex's, so the official results join by key.
 
 Unit values (data/units/v/<series>/<level>.json), from H8:
-  counts     AC = sum(value x hexagon_share_in_ac) over the by-AC rows; district and state = sum of the cells whose
-             centre is in them; PC = sum of its ACs
+  counts     AC = sum(value x the cell's share in the AC, the shares of each cell normalised to add up to 1) over the
+             by-AC rows (a cell without one: its own AC), so the ACs add up to the state; district and state = sum
+             of the cells whose centre is in them; PC = sum of its ACs
   ratios     vote shares, turnout, margins and winners recomputed from those sums (ratio of sums, top two, argmax)
   averages   area-weighted mean: by-AC overlap area for ACs and PCs, the cell's area for districts and the state
-  medians    null
+  medians    the median of the unit's cells
+  elections  a series with an official equivalent (votes, shares, NOTA, electors, turnout, margins, winner and the
+             derived series): the official ECI results, by India Hex's conventions (Poc.official; config `official`);
+             the others (booths, electors by group, winners by booths): the team's sums, no-booth-data ACs masked
+             first, NA where the team's votes are under 90% of the official ones (Poc.unit_coverage); tie flags: none
+  India Hex  India Hex's own unit values (its units/v files)
 A layer with no H8 (some India Hex layers) uses its finest resolution, with that resolution's by-AC file.
-An AC with no booth data in an election is listed in the series' na_acs: its hexagons are NA (grey) and its AC value
-is null.
+An AC with no booth data in an election is listed in the series' na_acs: its H8 cells are written with the NA code
+(grey, "No booth data"); an H6/H7 cell touching such an AC is worked out from its other H8 cells (Poc.coarse_masked).
+
+India Hex parity: every non-election layer India Hex shows with values in the state is either the team's own (same
+quantity, the team's wins) or borrowed per cell from India Hex's hexstore (yaml `borrow`, audit and source "India
+Hex"). India Hex's election measures are never borrowed (its booth catchments stay out): the ones the team's columns do
+not hold as such (Others incl. NOTA, alliance shares, the BJP side - INC side margin, the leading party or alliance)
+are worked out from the team's own votes (yaml `derived`, Poc.derived).
 """
 import argparse
 import gzip
@@ -71,6 +83,8 @@ NOT_A_PARTY = {"nota", "total", "margin"}
 OTHERS = {"others", "other", "oth"}
 CAT_COLOURS = ["#D55E00", "#999999", "#56B4E9", "#CC79A7", "#F0E442"]   # text categories that are not parties
 MAX_FILE = 50e6
+OFFICIAL_CORES = {"total_votes", "electors_est", "turnout_pct_est", "margin_votes", "margin_pct", "winner_by_votes"}
+COVERAGE_MIN = 0.90   # an election unit of the team's sums with less of the official votes than this is NA
 MAX_TOTAL = 1e9
 
 
@@ -167,30 +181,90 @@ def label_from(defn, tokens, fallback):
     return (d[:1].upper() + d[1:]) if d else fallback
 
 
-LABEL_MAX = 70
+LABEL_MAX = 100
+
+# where the hexagon is named, the label would be wrong for a constituency, district or state total; the definition
+# keeps the guide's own wording. Applied in order.
+_HEX = [
+    (r"\s+whose polling building lies (?:in|inside|within) the hexagon\b", ""),
+    (r",?\s+shared to the hexagon by homes\b", ""),
+    (r"\s+that contains the hexagon\b", ""),
+    (r"\b(?:the\s+)?hexagon[’']s\s+", "the "),
+    (r"\bShare of the hexagon\b", "Share of the area"),
+    (r"\bArea of the hexagon\s+", "Area "),
+    (r"\s+(?:living|located|run|lies)\s+(?:in|inside|within)\s+the\s+hexagon\b", ""),
+    (r"\s+(?:in|inside|within)\s+the\s+hexagon\b", ""),
+    (r"\bmapped places of all kinds mapped\b", "places of all kinds mapped"),   # the guide's doubled 'mapped'
+    (r"\bhouseholds living in a village that has\b", "households whose village has"),   # same meaning, shorter
+    (r"\bNumber of Solar\b", "Number of solar"),
+]
+# trailing parentheticals that stay on a shortened label (family, period, edition, unit of the value)
+_KEEP_TAIL = re.compile(r"\s*\((?:voter area|financial year|monthly rent|Census \d{4}|(?:19|20)\d{2}(?: layer)?|"
+                        r"[^(),]{1,24} layer|coast|urban|state owned|quarterly)\)$")
+# a comma that starts a clause (not one inside a list "a, b and c")
+_CLAUSE = re.compile(r",\s+(?=(?:not|which|whose|where|as|from|for example|including|excluding|shared|that|with|"
+                     r"counted|recorded|measured|estimated)\b)|;\s+|:\s+")
+
+
+def neutral(lab, categorical=False):
+    """The label without hexagon wording (it reads right for a hexagon and for a unit total) and, for a
+    categorical series, without its list of categories. Nothing else is cut."""
+    if categorical:
+        lab = re.sub(r"\s*\([^()]*\bor\b[^()]*\)(?=( \(voter area\))?$)", "", lab)
+    for p, r in _HEX:
+        lab = re.sub(p, r, lab)
+    lab = re.sub(r"\s+([,:;)])", r"\1", lab)
+    lab = re.sub(r"\s{2,}", " ", lab).strip(" ,;:")
+    return lab[:1].upper() + lab[1:] if lab else lab
 
 
 def short_label(lab, shared_prefixes=(), categorical=False):
-    """A label fit for the variable menu: a categorical series without its list of categories; a label over
-    LABEL_MAX characters without its explanation (after a colon, unless the part before it is shared by the group's
-    labels; parentheses; after the first comma; after a semicolon). '(voter area)' at the end stays."""
-    if categorical:
-        lab = re.sub(r"\s*\([^()]*\bor\b[^()]*\)(?=( \(voter area\))?$)", "", lab)
+    """A label fit for the variable menu. Hexagon wording and a categorical series' list of categories go
+    (neutral); a label still over LABEL_MAX characters loses, in turn: the part before or after a colon (the part
+    after it when the part before is shared by the group's labels, else the part before it), whole parentheticals
+    that list examples (never a part of a list), then other inner parentheticals, then a trailing clause (', not
+    counting ...', '; ...'). Short trailing tags ((voter area), (financial year), (monthly rent), (Census 2011),
+    (2020), (2026 layer)) always stay. A label that cannot be shortened at a whole clause stays complete."""
+    lab = neutral(lab, categorical)
+    if ": " in lab and lab.split(": ", 1)[0] in shared_prefixes:   # the group's common heading: drop it on every label
+        post = lab.split(": ", 1)[1]
+        lab = post[:1].upper() + post[1:]
     if len(lab) <= LABEL_MAX:
         return lab
-    sfx = " (voter area)" if lab.endswith(" (voter area)") else ""
-    core = lab[: -len(sfx)] if sfx else lab
-    if ": " in core:
+    tail = ""
+    while True:
+        m = _KEEP_TAIL.search(lab)
+        if not m:
+            break
+        tail, lab = m.group(0) + tail, lab[: m.start()]
+    room = LABEL_MAX - len(tail)
+    core = lab
+    if len(core) > room and ": " in core:
         pre, post = core.split(": ", 1)
         core = (post[:1].upper() + post[1:]) if pre in shared_prefixes else pre
-    if len(core) > LABEL_MAX:
-        core = re.sub(r"\s*\([^()]*\)", "", core)
-    if len(core) > LABEL_MAX:
-        i = core.find(", ", 25)
-        core = core[:i] if i > 0 else core
-    if len(core) > LABEL_MAX:
-        core = core.split("; ", 1)[0]
-    return core.strip(" ,;:") + sfx
+    if len(core) > room:   # parentheticals that list or give examples, whole
+        core = re.sub(r"\s*\((?:[^()]*,[^()]*|[^()]*\bfor example\b[^()]*)\)", "", core)
+    while len(core) > room:   # other inner parentheticals, longest first
+        ps = re.findall(r"\s*\([^()]*\)", core)
+        if not ps:
+            break
+        core = core.replace(max(ps, key=len), "", 1)
+    if len(core) > room:   # end at a whole clause
+        cuts = [m.start() for m in _CLAUSE.finditer(core) if m.start() >= 25]
+        fit = [c for c in cuts if c <= room]
+        if fit or cuts:
+            core = core[: (fit[-1] if fit else cuts[0])]
+    core = re.sub(r"\s{2,}", " ", core).strip(" ,;:")
+    return core + tail
+
+
+def house_label(label, house):
+    """An election label with its house: 'X (voter area)' -> 'X (Assembly, voter area)', 'X' -> 'X (Assembly)'.
+    Assembly and Lok Sabha series share their guide wording; the house tells them apart in search and in lists."""
+    fam = " (voter area)"
+    if label.endswith(fam):
+        return f"{label[: -len(fam)]} ({house}, voter area)"
+    return f"{label} ({house})"
 
 
 def method_of(text):
@@ -333,20 +407,42 @@ class UnitAgg:
         self.ac_pc = np.array([u["pc"] for u in p.units["ac"]], dtype=int)
         self.rpc = self.ac_pc[self.ra]
         self.cd = R.ids["d"].astype(int)
+        self.ca = R.ids["a"].astype(int)
+        self.cp = R.ids["p"].astype(int)
         self.area = R.area
+        # sums: a cell with no by-AC row (offshore, past the outlines) goes whole to its own AC, so that the ACs of a
+        # count add up to the state
+        orphan = np.setdiff1d(np.flatnonzero(self.ca >= 0), self.rp)
+        self.sp = np.concatenate([self.rp, orphan])
+        self.sa = np.concatenate([self.ra, self.ca[orphan]])
+        self.ss = np.concatenate([self.rs, np.ones(len(orphan))])
 
     def _bin(self, g, w, n):
         return np.bincount(g, weights=w, minlength=n)[:n]
 
-    def sums(self, v):
+    def sums(self, v, na=None):
+        """Unit sums of a count. A cell's value is split over its ACs by its shares in them, normalised to add up to 1
+        (a coastal or border cell's shares fall short of 1 by the sea or the land outside: its points would be lost),
+        so the ACs add up to the state. na (AC ids, an election's ACs with no booth data): masked first, then
+        aggregated: their cells are left out of every level (they are NA on the map), their shares of other cells go
+        to the cells' other ACs, and their AC values are NA."""
         v = np.asarray(v, dtype="float64")
+        if na is not None and len(na):
+            v = np.where(np.isin(self.ca, na), np.nan, v)
         fin = np.isfinite(v)
-        rv = v[self.rp]
-        rf = np.isfinite(rv)
-        na = self.n["ac"]
-        ac = self._bin(self.ra[rf], rv[rf] * self.rs[rf], na)
-        acn = np.bincount(self.ra[rf], minlength=na)[:na]
+        rv = v[self.sp]
+        keep = np.isfinite(rv) & (self.ss > 0)
+        if na is not None and len(na):
+            keep &= ~np.isin(self.sa, na)
+        w = np.where(keep, self.ss, 0.0)
+        tot = np.bincount(self.sp, weights=w, minlength=len(v))[self.sp]
+        share = np.where(keep & (tot > 0), w / np.where(tot > 0, tot, 1.0), 0.0)
+        nac = self.n["ac"]
+        ac = self._bin(self.sa[keep], rv[keep] * share[keep], nac)
+        acn = np.bincount(self.sa[keep], minlength=nac)[:nac]
         ac = np.where(acn > 0, ac, np.nan)
+        if na is not None and len(na):
+            ac[np.asarray(na, dtype=int)] = np.nan
         okac = np.isfinite(ac) & (self.ac_pc >= 0)
         npc = self.n["pc"]
         pc = self._bin(self.ac_pc[okac], ac[okac], npc)
@@ -383,6 +479,19 @@ class UnitAgg:
         out["state"] = np.array([(v[fin] * a).sum() / a.sum() if fin.any() else np.nan])
         return out
 
+    def medians(self, v):
+        """Median of the cells with a value in each unit (a cell in the unit holding its centre)."""
+        v = np.asarray(v, dtype="float64")
+        fin = np.isfinite(v)
+        out = {"state": np.array([np.median(v[fin]) if fin.any() else np.nan])}
+        for lvl, g in (("ac", self.ca), ("pc", self.cp), ("district", self.cd)):
+            ok = fin & (g >= 0)
+            s = pd.Series(v[ok]).groupby(g[ok]).median()
+            a = np.full(self.n[lvl], np.nan)
+            a[s.index.to_numpy()] = s.to_numpy()
+            out[lvl] = a
+        return out
+
 
 # ------------------------------------------------------------------------------------------------
 # A variable: a catalog.Series plus what the builder needs to fill it
@@ -401,6 +510,7 @@ class Var:
         self.extra = kw.get("extra", {})       # audit, method, source, theme (+ by year)
         self.india = kw.get("india", {})       # period -> India Hex series id (borrowed years)
         self.codes = kw.get("codes", {})       # categorical: normalised text -> code
+        self.calc = kw.get("calc")             # derived series (Poc.derived): year -> how its hexagons are worked out
 
     @property
     def id(self):
@@ -445,6 +555,8 @@ class Poc:
         self.ctx = {}
         self._sum_cache = {}
         self._india = None
+        self._off, self._cov, self._ppos, self._child, self._acd = {}, {}, {}, {}, None
+        self.unit_na = {}
 
     # ---- paths ---------------------------------------------------------------------------------
     def path(self, ds, what, res=None):
@@ -560,17 +672,29 @@ class Poc:
         if "economy" in self.datasets:
             eco = self.columns("economy")
             eorder = {c: i for i, c in enumerate(eco)}
-            for base, cols, unit in self.economy_groups(eco):
-                self.vars.append(self.economy_var(base, cols, unit, eco, eorder))
+            for base, cols, unit, ed in self.economy_groups(eco):
+                self.vars.append(self.economy_var(base, cols, unit, eco, eorder, ed))
         pre = Counter((v.s.group, v.s.label.split(": ", 1)[0]) for v in self.vars if ": " in v.s.label)
-        for v in self.vars:   # menu labels (India Hex layers keep their own)
+        for v in self.vars:   # menu labels (India Hex layers keep their own); a shortened label's full text -> definition
             shared = {p for (g, p), n in pre.items() if g == v.s.group and n >= 3}
-            v.s.label = short_label(v.s.label, shared, v.kind == "cat")
+            full = v.s.label
+            v.s.label = short_label(full, shared, v.kind == "cat")
+            if v.s.label != neutral(full, v.kind == "cat"):
+                v.extra["definition"] = full
+            if getattr(v, "tag", None):   # the edition, on the label (CCDI 2001-02 and 2015-16 vs 2018-19: two scales)
+                v.s.label += f" ({v.tag})"
+        self.derived()
+        for v in self.vars:   # the house on every election label (Assembly and Lok Sabha series share the guide's wording)
+            if v.ds == "politics" and v.house:
+                v.s.label = house_label(v.s.label, self.houses[v.house]["label"])
         self.borrow()
         for v in self.vars:
             ov = (self.cfg.get("variables") or {}).get("overrides", {}).get(v.id) or {}
             for k, val in ov.items():
                 setattr(v.s, k, val)
+            aka = ((self.cfg.get("variables") or {}).get("aka") or {}).get(v.id)
+            if aka:   # India Hex's label and id for the same series: the explorer's search finds it by them (s.aka)
+                v.extra["aka"] = list(aka)
         self.vars.sort(key=lambda v: (v.rank, v.order))
         ids = Counter(v.id for v in self.vars)
         dup = [i for i, n in ids.items() if n > 1]
@@ -642,7 +766,9 @@ class Poc:
             return Var(s, "politics", "ratio", rule={"t": "share", "num": f"total_votes{sfx}", "den": f"electors_est{sfx}"}, pct100=unit == "%", **kw)
         if core in ("margin_votes", "margin_pct") and parties:
             pct = core == "margin_pct"
-            s.format, s.agg, s.density, s.ramp = ("pct" if pct else "int"), "mean", False, "viridis"
+            # a margin in votes is a per-hexagon count (it grows with the cell): styled as India's counts (sum, density),
+            # so the legend holds across resolutions
+            s.format, s.agg, s.density, s.ramp = ("pct", "mean", False, "viridis") if pct else ("int", "sum", True, "viridis")
             s.unit = "" if pct else UNIT_SHOW.get(unit, unit)
             return Var(s, "politics", "ratio", rule={"t": "margin", "pct": pct, "sfx": sfx}, pct100=pct and unit == "%", **kw)
         kind = self.kind_from(cols[years[-1]], unit, mea)
@@ -755,6 +881,11 @@ class Poc:
             return f"{m.group(1)}_{m.group(4)}", (y * 100 + 3 * int(m.group(3)) - 2) if m.group(3) else y, "mid"
         return name, None, None
 
+    def is_vintage(self, col, year):
+        """A year in a column name that dates the source layer ('(2026 layer)' in the guide), not a period."""
+        d = str((self.guide.get(col) or {}).get("Variable Definition") or "")
+        return bool(re.search(rf"\b{year}\s+(?:layer|vintage|snapshot)\b", d))
+
     def economy_groups(self, eco):
         """[(base, {period: column}, unit)] in file order."""
         groups, kinds, unit_of, first = defaultdict(dict), defaultdict(set), {}, {}
@@ -764,6 +895,8 @@ class Poc:
             m = re.match(r"^(.*?)(?: \(([^()]*)\))?$", col)
             name, unit = m.group(1), m.group(2) or ""
             base, per, kind = self.economy_period(name)
+            if kind == "year" and self.is_vintage(col, per):   # kgis_anganwadis_2026: the 2026 layer, not a year
+                per, kind = None, None
             if kind == "mid":
                 groups[("mid", base)][per] = col
             else:
@@ -771,16 +904,33 @@ class Poc:
             unit_of[col] = unit
             first.setdefault(base, i)
         out = []
+        eds = self.cfg.get("editions") or []
         for (k, base), cols in groups.items():
             if k == "mid" and (len(cols) < 2 or ("n", base) in groups):   # a lone mid-name period stays in the name
                 for per, col in cols.items():
-                    out.append((col.split(" (")[0], {None: col}, unit_of[col]))
+                    out.append((col.split(" (")[0], {None: col}, unit_of[col], None))
                 continue
-            out.append((base, cols, unit_of[next(iter(cols.values()))]))
+            ed = next((e for e in eds if base.startswith(e["prefix"])), None)
+            if ed:   # one column family on two scales (yaml `editions`): the later edition is a series of its own
+                old = {p: c for p, c in cols.items() if p is not None and p < ed["from"]}
+                new = {p: c for p, c in cols.items() if p is not None and p >= ed["from"]}
+                if ed.get("min_values"):   # a sub-index with too few values to map is left out
+                    for p, c in list(new.items()):
+                        a = pq.read_table(self.path("economy", "hex", 8), columns=[c]).column(0).to_numpy(zero_copy_only=False).astype("float64")
+                        nv = len(np.unique(a[np.isfinite(a) & ((a != 0) if ed.get("zero_na") else True)]))
+                        if nv < ed["min_values"]:
+                            self.rep["notes"].append(f"editions: {c} left out ({nv} distinct values)")
+                            del new[p]
+                if old:
+                    out.append((base, old, unit_of[next(iter(old.values()))], {"tag": ed.get("before_tag")}))
+                if new:
+                    out.append((base + ed["suffix"], new, unit_of[next(iter(new.values()))], {"tag": ed.get("tag"), "zero_na": ed.get("zero_na", False)}))
+                continue
+            out.append((base, cols, unit_of[next(iter(cols.values()))], None))
         out.sort(key=lambda x: min(first.get(x[0], 0), *(first.get(self.economy_period(c.split(" (")[0])[0], 0) for c in x[1].values())))
         return out
 
-    def economy_var(self, base, cols, unit, eco, eorder):
+    def economy_var(self, base, cols, unit, eco, eorder, ed=None):
         pers = sorted(cols, key=lambda p: (p is None, p or 0))
         verdicts, themes, methods, sources = {}, [], [], []
         for p in pers:
@@ -810,7 +960,175 @@ class Poc:
                  "source": next((x for x in sources if x), ""), "theme": theme}
         if len(set(v for v in verdicts.values() if v)) > 1:
             extra["audit_by_year"] = {str(p): v for p, v in verdicts.items()}
-        return Var(s, "economy", kind, pct100=unit == "%", rank=3, order=eorder[cols[pers[0]]], extra=extra)
+        if re.match(r"^ookla_", base) and all(p is not None and p > 9999 and p % 100 in (1, 4, 7, 10) for p in pers):
+            extra["period"] = "quarter"   # YYYYMM = the quarter's first month: the app can show "Q2 2019" (s.period)
+        v = Var(s, "economy", kind, pct100=unit == "%", rank=3, order=eorder[cols[pers[0]]], extra=extra)
+        v.tag, v.zero_na = (ed or {}).get("tag"), (ed or {}).get("zero_na", False)   # an edition of a series (yaml `editions`)
+        return v
+
+    # ---- India Hex's election measures, worked out from the team's votes ----------------------------
+    def derived(self):
+        """India Hex's election measures for the state that the team's columns do not hold as such, worked out here
+        from the team's own votes (never from India Hex's booth catchments), with India Hex's definitions, for both of
+        the team's families (voter area: ids end in _area_est, like the team's columns; booth location):
+
+          {h}_oth_share          Others vote share, incl. NOTA = (others + NOTA) / total votes   (India Hex ka_{h}_oth_share)
+          {h}_<alliance>_share   an alliance's vote share, in the years it stood                (ka_ge_inc_jds_share, ...)
+          {h}_bloc_margin_pp     first side's share − second side's share, in percentage points; a side is the party or
+                                 the alliance it is in that year                                (ka_{h}_bloc_margin_pp)
+          {h}_lead               the party or alliance with the most votes (Others incl. NOTA)  (ka_{h}_lead)
+                                 only for a house with alliances: elsewhere the team's winner_by_votes is the same measure
+
+        yaml `derived`: alliances {house: {year: {alliance id: [parties]}}} (the team's party codes) and margin_sides
+        [first, second]. Hexagons are worked out from the team's per-hexagon shares (their NA kept) or votes (lead);
+        units from the summed votes, like every POC ratio. Audit: the worst of the columns used."""
+        spec = self.cfg.get("derived") or {}
+        self.derived_ids = []
+        if not spec:
+            return
+        by_id = {v.id: v for v in self.vars}
+        blocs = {h: {int(y): bl for y, bl in ys.items()} for h, ys in (spec.get("alliances") or {}).items()}
+        sides = spec.get("margin_sides") or []
+        for (h, sfx), parties in sorted(self.parties.items()):
+            col = lambda y, m: self.colof.get((h, y, f"{m}{sfx}"))
+            years = sorted(y for (hh, y) in self.elections if hh == h and col(y, "total_votes"))
+            named = [p for p in parties if p not in NOT_A_PARTY and norm(p) not in OTHERS]
+            rest = [p for p in parties if p not in named]          # others and NOTA: India Hex's "Others (incl. NOTA)"
+            hb = blocs.get(h, {})
+            # (id, parties) of the party alone, or of the alliance it is in that year
+            side = lambda p, y: next(((b, ps) for b, ps in hb.get(y, {}).items() if p in ps), (p, [p]))
+            names = lambda ps: "+".join(self.party_label(p) for p in ps)
+            fam = " (voter area)" if sfx else ""
+            told = "; worked out from the team's votes"
+            alliances = "; ".join(f"{y}: {names(ps)}" for y in sorted(hb) for ps in hb[y].values())
+
+            def make(core, label, ys, ref, order, hexcalc, rule, note, kind="ratio", **style):
+                """One derived series, placed in the menu after the team's series `ref` (the same group and list)."""
+                ref = by_id.get(f"{h}_{ref}{sfx}")
+                ys = [y for y in ys if y in hexcalc]
+                if ref is None or not ys:
+                    return None
+                codes = style.pop("codes", {})
+                s = catalog.Series(id=f"{h}_{core}{sfx}", dataset="politics", group=ref.s.group, file="",
+                                   cols={y: hexcalc[y]["text"] for y in ys})   # server only: what each year is made of
+                s.label, s.note, s.states, s.menu = label + fam, note, ref.s.states, ref.s.menu
+                s.format, s.agg, s.density, s.unit = "pct", "mean", False, ""
+                for k, val in style.items():
+                    setattr(s, k, val)
+                inputs = {y: hexcalc[y]["cols"] for y in ys}
+                s.res_years = {r: [y for y in ys if all(r in self.pol_cols[c][1] for c in inputs[y])] for r in self.all_res}
+                s.res_years = {r: x for r, x in s.res_years.items() if x}
+                verdicts = {y: _worst(self.meta(c)[0] for c in inputs[y]) for y in ys}
+                extra = {"audit": _worst(verdicts.values()) or "Use with care", "method": ref.extra.get("method", ""),
+                         "source": ref.extra.get("source", ""), "theme": ref.extra.get("theme", "")}
+                if len(set(v for v in verdicts.values() if v)) > 1:
+                    extra["audit_by_year"] = {str(y): vd for y, vd in verdicts.items()}
+                v = Var(s, "politics", kind, rule=rule, house=h, rank=ref.rank, order=ref.order + order, extra=extra,
+                        calc={y: hexcalc[y] for y in ys}, codes=codes)
+                self.vars.append(v)
+                by_id[v.id] = v
+                self.derived_ids.append(v.id)
+                return v
+
+            def adds(y, ps, what, scale):   # hexagons: the team's per-hexagon columns `what` of parties ps, added up
+                cs = [col(y, f"{p}_{what}") for p in ps]
+                return {"t": "sum", "of": cs, "scale": scale, "cols": cs, "text": " + ".join(cs)} if all(cs) else None
+
+            def shares(ps, ys):   # {year: hexagon calc} of the parties' share added up (where their votes exist too)
+                out = {}
+                for y in ys:
+                    c = adds(y, ps, "vote_share", 0.01)   # the team's shares are in % (0-100)
+                    if c and adds(y, ps, "votes", 1):
+                        out[y] = c
+                return out
+
+            def votes(ps):   # unit rule input: the parties' votes, added up
+                return [f"{p}_votes{sfx}" for p in ps]
+
+            # Others vote share, incl. NOTA
+            if rest:
+                make("oth_share", "Others vote share, incl. NOTA", years, "nota_vote_share", 0.1, shares(rest, years),
+                     {"t": "share", "num": votes(rest), "den": f"total_votes{sfx}"},
+                     "All other candidates and NOTA together, as a share of total votes" + told, ramp="greys")
+
+            # an alliance's vote share, in the years it stood
+            seen = []
+            for y in sorted(hb):
+                for b, ps in hb[y].items():
+                    if b in seen:
+                        continue
+                    seen.append(b)
+                    ys = [yy for yy in years if hb.get(yy, {}).get(b) == ps]
+                    make(f"{b}_share", f"{names(ps)} vote share", ys, "nota_vote_share", 0.2 + 0.01 * len(seen), shares(ps, ys),
+                         {"t": "share", "num": votes(ps), "den": f"total_votes{sfx}"},
+                         f"{' and '.join(self.party_label(p) for p in ps)} together, as a share of total votes, in the years "
+                         f"they stood as an alliance ({', '.join(map(str, ys))})" + told, ramp=self.party_ramp(ps[0]))
+
+            # Margin, first side − second side (percentage points of total votes)
+            if len(sides) == 2 and all(p in named for p in sides):
+                hexcalc, plus, minus = {}, {}, {}
+                for y in years:
+                    a, b = side(sides[0], y)[1], side(sides[1], y)[1]
+                    pa, pb = [col(y, f"{p}_vote_share") for p in a], [col(y, f"{p}_vote_share") for p in b]
+                    if all(pa + pb) and not set(a) & set(b):
+                        hexcalc[y] = {"t": "diff", "plus": pa, "minus": pb, "scale": 1, "cols": pa + pb,   # % - % = pp
+                                      "text": f"({' + '.join(pa)}) - ({' + '.join(pb)})"}
+                        plus[y], minus[y] = votes(a), votes(b)
+                first, second = self.party_label(sides[0]), self.party_label(sides[1])
+                make("bloc_margin_pp", f"Margin, {first} side − {second} side", years, "margin_pct", 0.1, hexcalc,
+                     {"t": "diff", "plus": plus, "minus": minus, "den": f"total_votes{sfx}", "scale": 100},
+                     f"{first} side's share minus {second} side's share, in percentage points of total votes; positive = "
+                     f"{first} side ahead" + (f" (alliances {alliances})" if alliances else "") + told,
+                     format="pp", unit="pp", ramp="buor", diverging=True, breaks=[-20, -10, -5, -2, 2, 5, 10, 20])
+
+            # Leading party or alliance (only where alliances make it differ from the team's winner_by_votes)
+            if hb and named:
+                buckets = {}   # year -> [(category id, parties)]: each party alone or its alliance (once), then Others
+                for y in years:
+                    bl = []
+                    for p in named:
+                        b, ps = side(p, y)
+                        if ps[0] == p:   # an alliance is listed once, at its first party
+                            bl.append((b, ps))
+                    buckets[y] = bl + [("oth", rest)]
+                cats = []        # each party, then the alliances it leads, then Others (incl. NOTA), as India Hex
+                for p in named:
+                    for cid, ps in [(p, [p])] + [(b, ps) for y in sorted(hb) for b, ps in hb[y].items() if ps[0] == p]:
+                        ys = [y for y in years if any(b == cid for b, _ in buckets[y])]
+                        if ys and cid not in [c["id"] for c in cats]:
+                            cats.append({"id": cid, "label": names(ps), "color": self.party_colour(ps[0]), "years": ys})
+                cats.append({"id": "oth", "label": "Others (incl. NOTA)", "color": results.GREY, "years": years})
+                codes = {}
+                for i, c in enumerate(cats):
+                    codes[norm(c["id"])] = i
+                    codes.setdefault(norm(c["label"]), i)
+                hexcalc = {}
+                for y in years:
+                    bc = [(b, [col(y, f"{p}_votes") for p in ps]) for b, ps in buckets[y]]
+                    cs = [c for _, x in bc for c in x]
+                    if all(cs):
+                        hexcalc[y] = {"t": "lead", "buckets": bc, "cols": cs,
+                                      "text": "most votes of " + ", ".join(f"{b} = {' + '.join(x)}" for b, x in bc)}
+                make("lead", "Leading party or alliance", years, "winner_by_votes", 0.1, hexcalc,
+                     {"t": "lead", "buckets": {y: [(b, votes(ps)) for b, ps in buckets[y]] for y in years}},
+                     f"The party or alliance with the most votes ({alliances}); Others includes NOTA" + told
+                     + "; not a seat winner", kind="cat", type="categorical", categories=cats, dtype="u8", format="cat",
+                     agg="lead", ramp="cat", codes=codes)
+
+    def calc_values(self, v, y, R):
+        """A derived series' hexagons for one year (Poc.derived), in index order."""
+        c = v.calc[y]
+        if c["t"] in ("sum", "diff"):
+            a = R.read("politics", c["cols"])
+            if c["t"] == "sum":
+                return sum(a[x] for x in c["of"]) * c["scale"]
+            return (sum(a[x] for x in c["plus"]) - sum(a[x] for x in c["minus"])) * c["scale"]
+        # lead: the bucket with the most votes; NA under 1 vote, the team's own rule for its shares and winner columns
+        # (the voter-area method can give a cell a small part of a vote)
+        a = R.read("politics", c["cols"])
+        m = np.vstack([sum(a[x] for x in cs) for _, cs in c["buckets"]])
+        code = np.array([v.codes[norm(b)] for b, _ in c["buckets"]], dtype="float64")
+        return np.where(np.nansum(m, axis=0) >= 1, code[np.argmax(np.nan_to_num(m), axis=0)], np.nan)
 
     # ---- India Hex layers ---------------------------------------------------------------------------
     def india(self):
@@ -856,7 +1174,7 @@ class Poc:
                         s.res_years[r] = sorted(ys)
                 into.extra["audit_by_year"] = {**{str(y): into.extra["audit"] for y in own if y is not None},
                                                **(into.extra.get("audit_by_year") or {}), **{str(y): "India Hex" for y in add}}
-                into.extra["source_by_year"] = {str(y): "India Hex" for y in add}
+                into.extra["source_by_year"] = {str(y): b.get("source") or "India Hex" for y in add}
                 self.borrowed.append({"id": b["id"], "into": into.id, "years": add})
                 continue
             sid = b.get("as", b["id"])
@@ -865,15 +1183,21 @@ class Poc:
             for k in ("label", "unit", "note", "ramp", "format", "density", "scale", "diverging", "default_year"):
                 if k in iv:
                     setattr(s, k, iv[k])
-            s.note = ""
+            s.note = b.get("note", iv.get("note") or "")   # India Hex's own note, unless it does not fit the state (yaml)
+            if len(want) == 1 and want[0] is not None:   # the app shows the year itself: not in the label too
+                s.label = re.sub(rf"\s*\b{want[0]}\b\s*$", "", s.label) or s.label
+            pct100 = iv.get("unit") == "%" and iv.get("format") != "pct"   # 0-100: published as a share (0-1), as the POC's
+            if pct100:
+                s.unit, s.format = "", "pct"
             kind = "median" if iv.get("agg") == "median" else "count" if iv.get("agg") == "sum" else "mean"
             s.agg = iv.get("agg") or {"count": "sum", "median": "median"}.get(kind, "mean")
             s.res_years = {r: [y for y in want if y in ys] for r, ys in ires.items() if r in self.all_res}
             s.res_years = {r: ys for r, ys in s.res_years.items() if ys}
             gi = max((i for i, v in enumerate(self.vars) if v.s.group == s.group), default=None)
             order = (self.vars[gi].order + 0.5) if gi is not None else 1e7
-            v = Var(s, "india", kind, rank=3, order=order, india={y: b["id"] for y in want},
-                    extra={"audit": "India Hex", "method": b.get("method", "direct"), "source": "India Hex", "theme": s.group})
+            v = Var(s, "india", kind, rank=3, order=order, india={y: b["id"] for y in want}, pct100=pct100,
+                    extra={"audit": "India Hex", "method": b.get("method", "direct"), "source": b.get("source") or "India Hex",
+                           "theme": s.group})
             self.vars.append(v)
             by_id[sid] = v
             self.borrowed.append({"id": b["id"], "as": sid, "years": want})
@@ -1099,17 +1423,265 @@ class Poc:
         self.na = out
         self.rep["checks"]["empty_acs"] = rep
 
-    def count_sums(self, col, res=8):
-        key = (col, res)
+    def count_sums(self, col, res=8, na=None):
+        """Unit sums of one count column (UnitAgg.sums); na: AC ids masked first (an election's no-booth-data ACs)."""
+        key = (col, res, tuple(na) if na else ())
         if key not in self._sum_cache:
             R = self.R(res)
             ds = "politics" if col in self.pol_cols else "economy"
-            self._sum_cache[key] = R.agg().sums(R.read(ds, [col])[col])
+            self._sum_cache[key] = R.agg().sums(R.read(ds, [col])[col], na)
         return self._sum_cache[key]
+
+    # ---- official results: the unit values of election series ------------------------------------------
+    def ac_district(self):
+        """District of each AC as India Hex combines official AC results: the district holding most of its H8 cells."""
+        if self._acd is None:
+            from pipeline import official
+            self._acd = official.ac_district(self.index[8][1], len(self.units["ac"])).astype(int)
+        return self._acd
+
+    def official(self, h, y):
+        """The official ECI results of one election on this environment's units, by India Hex's conventions
+        (pipeline/official.py, results.py): ACs = the AC result (Assembly, postal votes included) or the
+        assembly-segment result (Lok Sabha, EVM votes); PCs = the official PC result (Lok Sabha, postal votes
+        included) or their ACs combined (Assembly); districts = their ACs combined (an AC goes to the district holding
+        most of its H8 cells); the state = its ACs (Assembly) or PCs (Lok Sabha) combined. A combined unit's winner is
+        the party with the most votes (independents are not one party) and its margin that party's votes minus the
+        next party's. A unit without an official result has none (NaN; an AC without one is left out of its PC,
+        district and state). {level: {"tv", "e", "nota", "evm", "m", "mp": arrays, "pv": {party: array},
+        "w": [party or None]}}, or None when the store has no such election."""
+        if (h, y) in self._off:
+            return self._off[(h, y)]
+        root = Path((self.cfg.get("results") or {}).get("root", ""))
+        try:
+            els = json.loads((root / "elections.json").read_text(encoding="utf-8"))
+        except OSError:
+            els = []
+        e = next((e for e in els if e["state"] == self.state_code and e["house"] == self.houses[h]["results"] and e["year"] == y), None)
+        if e is None:
+            self._off[(h, y)] = None
+            return None
+        U = pq.read_table(root / e["key"] / "units.parquet").to_pandas()
+        Cd = pq.read_table(root / e["key"] / "candidates.parquet",
+                           columns=["level", "unit_no", "party", "votes", "evm_votes", "is_nota"]).to_pandas()
+        n = {lvl: len(self.units[lvl]) for lvl in LEVELS}
+
+        def num(x):
+            return np.nan if x is None or pd.isna(x) else float(x)
+
+        def rows(level, id_of, nn):
+            o = {k: np.full(nn, np.nan) for k in ("tv", "e", "nota", "evm", "m", "mp")}
+            o["w"], o["pv"] = [None] * nn, {}
+            for r in U[U.level == level].itertuples(index=False):
+                i = id_of.get(int(r.unit_no))
+                tv = num(r.total_valid)
+                if i is None or not tv > 0:   # no result (e.g. a poll countermanded and held later)
+                    continue
+                o["tv"][i], o["e"][i], o["nota"][i] = tv, num(r.electors), num(r.nota) if num(r.nota) == num(r.nota) else 0.0
+                o["m"][i], o["mp"][i] = num(r.margin_votes), num(r.margin_pct) / 100
+                o["w"][i] = r.winner_party if isinstance(r.winner_party, str) and r.winner_party else None
+                pv_ = num(r.postal_valid)
+                o["evm"][i] = tv - (pv_ if pv_ == pv_ else 0.0)
+            c = Cd[Cd.level == level]
+            for no, val in c.groupby("unit_no").evm_votes.sum(min_count=1).items():   # booth (EVM) votes incl. NOTA
+                i = id_of.get(int(no))
+                if i is not None and np.isfinite(o["tv"][i]) and not pd.isna(val):
+                    o["evm"][i] = float(val)
+            c = c[~c.is_nota.astype(bool)]
+            for (no, party), val in c.groupby(["unit_no", "party"]).votes.sum(min_count=1).items():
+                i = id_of.get(int(no))
+                if i is None or not np.isfinite(o["tv"][i]) or pd.isna(val):
+                    continue
+                o["pv"].setdefault(party, np.where(np.isfinite(o["tv"]), 0.0, np.nan))[i] += float(val)
+            return o
+
+        def combine(src, g, nn):
+            ok = np.isfinite(src["tv"]) & (g >= 0)
+            cnt = np.bincount(g[ok], minlength=nn)[:nn]
+            add = lambda a: np.where(cnt > 0, np.bincount(g[ok], weights=np.nan_to_num(a[ok]), minlength=nn)[:nn], np.nan)
+            o = {k: add(src[k]) for k in ("tv", "e", "nota", "evm")}
+            o["pv"] = {p: add(a) for p, a in src["pv"].items()}
+            ps = [p for p in o["pv"] if norm(p) not in ("ind", "nota")]
+            M = np.vstack([np.nan_to_num(o["pv"][p]) for p in ps]) if ps else np.zeros((1, nn))
+            srt, top, has = np.sort(M, axis=0), np.argmax(M, axis=0), cnt > 0
+            o["w"] = [ps[top[i]] if has[i] and ps else None for i in range(nn)]
+            o["m"] = np.where(has, srt[-1] - (srt[-2] if len(M) > 1 else 0.0), np.nan)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                o["mp"] = np.where(has & (o["tv"] > 0), o["m"] / o["tv"], np.nan)
+            return o
+
+        ac = rows("ac", self.ac_id_by_no, n["ac"])
+        ac_pc = np.array([u["pc"] for u in self.units["ac"]], dtype=int)
+        out = {"ac": ac, "district": combine(ac, self.ac_district(), n["district"])}
+        if self.houses[h]["results"] == "LS":
+            out["pc"] = rows("pc", {u["no"]: u["id"] for u in self.units["pc"]}, n["pc"])
+            out["state"] = combine(out["pc"], np.zeros(n["pc"], dtype=int), 1)
+        else:
+            out["pc"] = combine(ac, ac_pc, n["pc"])
+            out["state"] = combine(ac, np.zeros(n["ac"], dtype=int), 1)
+        self._off[(h, y)] = out
+        return out
+
+    def named(self, h, sfx=""):
+        """The team's named parties of a house (not others, NOTA, total, margin)."""
+        return [p for p in self.parties.get((h, sfx), []) if p not in NOT_A_PARTY and norm(p) not in OTHERS]
+
+    def core_of(self, v):
+        """(measure, family suffix) of a political series: ae_bjp_votes_area_est -> (bjp_votes, _area_est)."""
+        rest = v.id[len(v.house) + 1:]
+        sfx = "_area_est" if rest.endswith("_area_est") else ""
+        return (rest[: -len(sfx)] if sfx else rest), sfx
+
+    def is_official(self, v):
+        """An election series with an official equivalent: votes by party (both families), vote shares, total votes,
+        NOTA, electors, turnout, margins, the winner and the series worked out from them (Poc.derived). Its unit
+        values are the official results (India Hex's convention); its hexagons stay the team's."""
+        if v.ds != "politics" or not v.house:
+            return False
+        if v.calc:
+            return bool(v.rule) and v.rule["t"] in ("share", "diff", "lead")
+        core, sfx = self.core_of(v)
+        if core in OFFICIAL_CORES:
+            return True
+        m = re.match(r"^(.+)_(?:votes|vote_share)$", core)
+        return bool(m and m.group(1) in self.parties.get((v.house, sfx), []))
+
+    def off_sums(self, h, y, measure, sfx):
+        """{level: official values} of one of the team's count measures (total_votes, electors_est, {party}_votes:
+        a named party's, NOTA's, or Others = every other candidate), or None."""
+        O = self.official(h, y)
+        if O is None:
+            return None
+        m = measure[: -len(sfx)] if sfx and measure.endswith(sfx) else measure
+        named = self.named(h, sfx)
+
+        def party(o, p):
+            hit = [a for q, a in o["pv"].items() if norm(q) == norm(p)]
+            return np.sum(hit, axis=0) if hit else np.where(np.isfinite(o["tv"]), 0.0, np.nan)
+        out = {}
+        for lvl in LEVELS:
+            o = O[lvl]
+            if m == "total_votes":
+                a = o["tv"]
+            elif m == "electors_est":
+                a = o["e"]
+            elif m == "nota_votes":
+                a = o["nota"]
+            elif m.endswith("_votes") and norm(m[: -len("_votes")]) in OTHERS:
+                a = o["tv"] - o["nota"] - np.sum([party(o, p) for p in named], axis=0)
+            elif m.endswith("_votes"):
+                a = party(o, m[: -len("_votes")])
+            else:
+                return None
+            out[lvl] = np.asarray(a, dtype="float64")
+        return out
+
+    def unit_coverage(self, h, y, sfx):
+        """{level: the team's votes in the unit / the official (EVM) votes} of one election and family, over the ACs
+        with an official result, the team's votes masked first (no-booth-data ACs); None without official results.
+        PCs, districts (India Hex's AC -> district) and the state add up their ACs."""
+        key = (h, y, sfx)
+        if key not in self._cov:
+            O, col, out = self.official(h, y), self.colof.get((h, y, "total_votes" + sfx)), None
+            if O is not None and col:
+                team = self.count_sums(col, 8, self.na.get((h, y)))["ac"]
+                off = O["ac"]["evm"]
+                ok = np.isfinite(off) & (off > 0)
+                t, o = np.where(ok, np.nan_to_num(team), 0.0), np.where(ok, off, 0.0)
+                out = {"ac": np.where(ok, t / np.where(ok, o, 1.0), np.nan)}
+                nac = len(self.units["ac"])
+                ac_pc = np.array([u["pc"] for u in self.units["ac"]], dtype=int)
+                for lvl, g in (("pc", ac_pc), ("district", self.ac_district()), ("state", np.zeros(nac, dtype=int))):
+                    nn, m = len(self.units[lvl]), g >= 0
+                    tt = np.bincount(g[m], weights=t[m], minlength=nn)[:nn]
+                    oo = np.bincount(g[m], weights=o[m], minlength=nn)[:nn]
+                    out[lvl] = np.where(oo > 0, tt / np.where(oo > 0, oo, 1.0), np.nan)
+            self._cov[key] = out
+        return self._cov[key]
+
+    def others_may_win(self, h, y, lvl, n):
+        """Units where Others (every minor candidate summed) may win: only where the official winner is an
+        independent or a party outside the named ones (ACs; Lok Sabha PCs). Elsewhere a winner is a named party."""
+        O = self.official(h, y)
+        if O is None or not (lvl == "ac" or (lvl == "pc" and self.houses[h]["results"] == "LS")):
+            return np.zeros(n, dtype=bool)
+        named = {norm(p) for p in self.named(h)}
+        return np.array([w is not None and norm(w) not in named for w in O[lvl]["w"]], dtype=bool)
+
+    # ---- coarse cells of elections with no-booth-data ACs ---------------------------------------------
+    def parent_pos(self, res):
+        """Position at resolution res of every H8 cell's parent (-1 where that index lacks it)."""
+        if res not in self._ppos:
+            x = np.asarray(self.R(8).order, dtype=np.uint64)
+            par = (x & ~(np.uint64(0xF) << np.uint64(52))) | (np.uint64(res) << np.uint64(52))
+            par |= np.uint64((1 << (3 * (15 - res))) - 1)
+            self._ppos[res] = self.R(res).al.positions(par)
+        return self._ppos[res]
+
+    def child_sum(self, col, res, na):
+        """Per cell at resolution res: the sum of its H8 cells' values of one political column outside the ACs na."""
+        key = (col, res, tuple(na))
+        if key not in self._child:
+            R8 = self.R(8)
+            a = R8.read("politics", [col])[col]
+            a = np.where(np.isin(R8.ids["a"], na), np.nan, a)
+            pp, n = self.parent_pos(res), self.R(res).n
+            ok = (pp >= 0) & np.isfinite(a)
+            s = np.bincount(pp[ok], weights=a[ok], minlength=n)[:n]
+            c = np.bincount(pp[ok], minlength=n)[:n]
+            self._child[key] = np.where(c > 0, s, np.nan)
+        return self._child[key]
+
+    def children_values(self, v, y, res, na):
+        """A political series at a coarser resolution, worked out from its H8 cells outside the ACs na: counts added
+        up, shares, margins and winners from the added-up votes (the units' rules, the team's categories)."""
+        n = self.R(res).n
+        if v.kind == "count" and not v.calc:
+            return self.child_sum(v.s.cols[y], res, na)
+        if v.rule:
+            h = v.house
+
+            def sums(measure):
+                c = self.colof.get((h, y, measure))
+                return {"cell": self.child_sum(c, res, na)} if c else None
+            lv = self.rule_values(v, y, sums, levels=("cell",), hexagon=True)
+            return lv["cell"] if lv else np.full(n, np.nan)
+        R8 = self.R(8)   # anything else: the area-weighted mean of the H8 cells
+        a = np.where(np.isin(R8.ids["a"], na), np.nan, self.years_values(v, [y], R8)[y])
+        pp = self.parent_pos(res)
+        ok = (pp >= 0) & np.isfinite(a)
+        w = R8.area[ok]
+        s = np.bincount(pp[ok], weights=a[ok] * w, minlength=n)[:n]
+        c = np.bincount(pp[ok], weights=w, minlength=n)[:n]
+        return np.where(c > 0, s / np.where(c > 0, c, 1.0), np.nan)
+
+    def coarse_masked(self, v, y, R, team, na):
+        """H6/H7 cells of an election with no-booth-data ACs: (values, NA mask).
+
+        Masking a coarse cell by its single main AC hid the covered ACs' votes inside it (AE2023 H6: 5.4% of the
+        votes, 6.8% of the electors) and kept the no-data parts of other cells, so state totals drifted 6-9% from H8.
+        A share of the cell's area in those ACs would not fix it either: votes are not spread by area. So a coarse
+        cell that holds any H8 cell of those ACs (or whose main AC is one) is worked out from its H8 cells outside
+        them, the cells the H8 map shows, by the units' rules (counts added up; shares, margins and winners from the
+        added-up votes). Its total is then the H8 map's, and every other coarse cell keeps the team's own value. NA
+        (no booth data): an affected cell with no H8 cell outside those ACs."""
+        if v.kind == "cat" and not v.rule:   # text categories without a rule: by the cell's main AC, as before
+            return team, np.isin(R.ids["a"], na)
+        pp = self.parent_pos(R.res)
+        bad8 = np.isin(self.R(8).ids["a"], na)
+        ok = pp >= 0
+        has_bad = np.bincount(pp[ok & bad8], minlength=R.n)[:R.n] > 0
+        has_good = np.bincount(pp[ok & ~bad8], minlength=R.n)[:R.n] > 0
+        aff = has_bad | np.isin(R.ids["a"], na)
+        out = team.copy()
+        out[aff] = self.children_values(v, y, R.res, na)[aff]
+        return out, aff & ~has_good
 
     # ---- hexagon files ---------------------------------------------------------------------------
     def years_values(self, v, ys, R):
         """{period: float64 values in index order} for one resolution (categorical: codes)."""
+        if v.calc:   # derived from the team's columns (Poc.derived)
+            return {y: self.calc_values(v, y, R) for y in ys}
         out = {}
         own = [y for y in ys if not isinstance(v.s.cols[y], tuple)]
         if own:
@@ -1129,10 +1701,12 @@ class Poc:
                     a = codes
                 elif v.pct100:
                     a = a / 100.0
+                if getattr(v, "zero_na", False):   # an edition whose missing taluks are 0 in the source
+                    a = np.where(a == 0, np.nan, a)
                 out[y] = a
         for y in ys:
             if isinstance(v.s.cols[y], tuple):
-                out[y] = self.india_values(v.s.cols[y][1], y, R)
+                out[y] = self.india_values(v.s.cols[y][1], y, R) / (100.0 if v.ds == "india" and v.pct100 else 1.0)
         return out
 
     def write_hex(self, v, res):
@@ -1145,21 +1719,22 @@ class Poc:
             for y in ys:
                 if not isinstance(v.s.cols[y], tuple):
                     self.st["totals"].setdefault(v.s.cols[y], {})[str(res)] = float(np.nansum(arr[y]))
+        masks = {}   # year -> cells with no booth data (their AC's), written with the NA code (q["na"]): grey in the app
         if v.ds == "politics":
             for y in ys:
                 na = self.na.get((v.house, y))
                 if na:
-                    arr[y] = arr[y].copy()
-                    arr[y][np.isin(R.ids["a"], na)] = np.nan
-        if v.kind == "cat":
-            v.s.dtype = "u8"
-        elif v.s.format == "pct":
-            fin = np.concatenate([a[np.isfinite(a)] for a in arr.values()])
-            v.s.dtype = "u8" if (not len(fin) or (fin.min() >= -1e-9 and fin.max() <= 1 + 1e-9)) else "u16"
-        else:
-            v.s.dtype = "u16"
-        q = hexes.quant_params(v.s, [arr[y] for y in ys])
-        hexes.write_series(res, v.s, arr, q)
+                    if res == max(self.all_res):
+                        a, m = arr[y].copy(), np.isin(R.ids["a"], na)
+                    else:
+                        a, m = self.coarse_masked(v, y, R, arr[y], na)
+                    a[m] = np.nan
+                    arr[y], masks[y] = a, m
+        # categories u8; every other series u16, shares too: u8's 0.004 step wiped out small shares (NOTA 0.4-1.2%,
+        # non-residential built-up, water, industrial land); u16 (sqrt for shares) keeps them, 0 stays exactly 0
+        v.s.dtype = "u8" if v.kind == "cat" else "u16"
+        q = hexes.quant_params(v.s, [arr[y] for y in ys], na=bool(masks))
+        hexes.write_series(res, v.s, arr, q, na_masks=masks or None)
         files = [self.data / "hex" / f"h{res}" / "v" / v.s.bin_name(y) for y in ys]
         if v.kind == "count":   # what the published file adds up to, against the values written (quantising)
             for y, f in zip(ys, files):
@@ -1181,11 +1756,6 @@ class Poc:
         for y in years:
             r = self.agg_res(v, y)
             lv = self.unit_year(v, y, r) if r else None
-            if lv is not None and v.ds == "politics":
-                na = self.na.get((v.house, y))
-                if na:
-                    lv["ac"] = lv["ac"].copy()
-                    lv["ac"][na] = np.nan
             for lvl in LEVELS:
                 n = len(self.units[lvl])
                 a = lv[lvl] if lv is not None else np.full(n, np.nan)
@@ -1194,64 +1764,164 @@ class Poc:
                 else:
                     k = 7 if v.kind == "count" else 5
                     per[lvl].append([_num(x, k) for x in a])
+            if v.ds == "politics":
+                self.unit_na[(v.id, y)] = {lvl: sum(1 for x in per[lvl][-1] if x is None) for lvl in LEVELS}
         build._write_unit_files(v.id, {"y": years, **per})
         return per
 
     def unit_year(self, v, y, r):
+        """{level: values} of one year (None: no unit values).
+          election series with an official equivalent (Poc.is_official): the official ECI results (Poc.official),
+            as India Hex's units; NA where there is no official result
+          other election series: the team's sums, masked first (no-booth-data ACs), then aggregated; NA where the
+            team's votes in the unit are under COVERAGE_MIN of the official votes (Poc.unit_coverage)
+          India Hex layers: India Hex's own unit values (its units/v files); medians: the median of the unit's cells"""
         R = self.R(r)
         col = v.s.cols[y]
-        if v.kind == "median":
-            return None
-        if v.kind in ("count", "mean") and not isinstance(col, tuple):
-            if v.kind == "count":
-                return self.count_sums(col, r)
-            a = self.years_values(v, [y], R)[y]
-            return R.agg().wmean(a)
         if isinstance(col, tuple):
-            a = self.india_values(col[1], y, R)
-            return R.agg().sums(a) if v.kind == "count" else R.agg().wmean(a)
-        rule = v.rule
+            lv = self.india_unit_values(col[1], y)
+            if lv is None:
+                a = self.india_values(col[1], y, R)
+                lv = R.agg().sums(a) if v.kind == "count" else R.agg().wmean(a)
+            return {lvl: a / 100.0 for lvl, a in lv.items()} if v.ds == "india" and v.pct100 else lv
+        if v.kind == "median":
+            return R.agg().medians(self.years_values(v, [y], R)[y])
+        if v.ds == "politics" and self.is_official(v):
+            O, (core, sfx) = self.official(v.house, y), self.core_of(v)
+            if O is None:
+                return None
+            if v.kind == "count":
+                return self.off_sums(v.house, y, core + sfx, sfx)
+            return self.rule_values(v, y, lambda m: self.off_sums(v.house, y, m, sfx), official=O) if v.rule else None
+        na = self.na.get((v.house, y)) if v.ds == "politics" else None
+        if v.kind == "count":
+            lv = self.count_sums(col, r, na)
+        elif v.kind == "mean":
+            a = self.years_values(v, [y], R)[y]
+            if na:
+                a = np.where(np.isin(R.ids["a"], na), np.nan, a)
+            lv = R.agg().wmean(a)
+            if na:
+                lv["ac"] = lv["ac"].copy()
+                lv["ac"][na] = np.nan
+        elif v.rule and v.rule["t"] != "tie":   # a yes/no tie flag has no unit value: it is not a winner
+            h = v.house
+            lv = self.rule_values(v, y, lambda m: self.count_sums(self.colof[(h, y, m)], r, na) if self.colof.get((h, y, m)) else None)
+        else:
+            return None
+        if lv is not None and v.ds == "politics":
+            cov = self.unit_coverage(v.house, y, self.core_of(v)[1])
+            if cov is not None:
+                lv = {lvl: np.where(cov[lvl] >= COVERAGE_MIN, a, np.nan) for lvl, a in lv.items()}
+        return lv
+
+    def india_unit_values(self, vid, y):
+        """India Hex's own unit values of a borrowed layer and year (its units/v/<id>/<level>.json, by India Hex's unit
+        ids), on this environment's units by key; None if India Hex has none."""
+        I = self.india()
+        iv = I["vars"][vid]
+        d = (self.root / "shards" / iv["shard"] / "data" if iv.get("shard") else self.india_site / "data") / "units" / "v" / vid
+        if not (d / "ac.json").exists():
+            return None
+        if "uid" not in I:
+            IU = json.loads((self.india_site / "data" / "units.json").read_text(encoding="utf-8"))
+            I["uid"] = {lvl: {u["key"]: u["id"] for u in IU[lvl]} for lvl in LEVELS}
+        out = {}
+        for lvl in LEVELS:
+            f = json.loads((d / f"{lvl}.json").read_text(encoding="utf-8"))
+            if y not in f["y"]:
+                return None
+            row, o = f["v"][f["y"].index(y)] or [], f.get("o") or 0
+            a = np.full(len(self.units[lvl]), np.nan)
+            for u in self.units[lvl]:
+                j = I["uid"][lvl].get(u["key"], -1) - o
+                if 0 <= j < len(row) and row[j] is not None:
+                    a[u["id"]] = row[j]
+            out[lvl] = a
+        return out
+
+    def rule_values(self, v, y, sums, levels=LEVELS, official=None, hexagon=False):
+        """A ratio or categorical election series from summed counts: sums(measure) -> {level: array} (a list of
+        measures is added up). official (Poc.official): winners and margins are the official ones. hexagon: cells
+        (H6/H7 from H8 cells), with the team's categories and its NA under 1 vote."""
+        rule, h = v.rule, v.house
         if not rule:
             return None
-        h = v.house
 
-        def sums(measure):
-            c = self.colof.get((h, y, measure))
-            return self.count_sums(c, r) if c else None
+        def S(measure):
+            if isinstance(measure, list):
+                parts = [S(m) for m in measure]
+                if not parts or any(x is None for x in parts):
+                    return None
+                return {lvl: np.sum([x[lvl] for x in parts], axis=0) for lvl in levels}
+            return sums(measure)
         out = {}
-        if rule["t"] == "share":
-            num, den = sums(rule["num"]), sums(rule["den"])
+        t = rule["t"]
+        if t == "share":
+            num, den = S(rule["num"]), S(rule["den"])
             if num is None or den is None:
                 return None
             with np.errstate(invalid="ignore", divide="ignore"):
-                return {lvl: np.where(den[lvl] > 0, num[lvl] / den[lvl], np.nan) for lvl in LEVELS}
-        if rule["t"] in ("margin", "winner", "tie"):
-            parties = rule["parties"] if rule["t"] != "margin" else [p for p in self.parties.get((h, rule["sfx"]), []) if p not in NOT_A_PARTY]
-            of = rule.get("of") or "{p}_votes" + rule["sfx"]
-            ps = [sums(of.format(p=p)) for p in parties]
-            if any(x is None for x in ps) or not ps:
+                return {lvl: np.where(den[lvl] > 0, num[lvl] / den[lvl], np.nan) for lvl in levels}
+        if t == "diff":   # derived margin: (plus - minus) / den x scale, from the summed votes
+            a, b, den = S(rule["plus"].get(y)), S(rule["minus"].get(y)), S(rule["den"])
+            if a is None or b is None or den is None:
                 return None
-            for lvl in LEVELS:
-                m = np.vstack([x[lvl] for x in ps])              # parties x units
+            with np.errstate(invalid="ignore", divide="ignore"):
+                return {lvl: np.where(den[lvl] > 0, (a[lvl] - b[lvl]) / den[lvl] * rule["scale"], np.nan) for lvl in levels}
+        if t == "lead":   # derived lead: the category (party or alliance) with the most summed votes
+            bs = [(b, S(ms)) for b, ms in rule["buckets"].get(y, [])]
+            if not bs or any(x is None for _, x in bs):
+                return None
+            code = np.array([v.codes[norm(b)] for b, _ in bs], dtype="float64")
+            for lvl in levels:
+                m = np.vstack([x[lvl] for _, x in bs])
                 tot = np.nansum(m, axis=0)
-                srt = np.sort(np.nan_to_num(m), axis=0)
-                top, second = srt[-1], (srt[-2] if len(ps) > 1 else np.zeros_like(srt[-1]))
-                empty = ~(tot > 0) | np.all(np.isnan(m), axis=0)
-                if rule["t"] == "margin":
-                    mv = top - second
-                    if rule["pct"]:
-                        t = sums("total_votes" + rule["sfx"])
-                        with np.errstate(invalid="ignore", divide="ignore"):
-                            mv = np.where(t[lvl] > 0, mv / t[lvl], np.nan)
-                    out[lvl] = np.where(empty, np.nan, mv)
-                elif rule["t"] == "winner":
-                    code = np.array([v.codes[norm(p)] for p in parties], dtype="float64")
-                    out[lvl] = np.where(empty, np.nan, code[np.argmax(np.nan_to_num(m), axis=0)])
-                else:
-                    yes, no = v.codes.get("yes"), v.codes.get("no")
-                    out[lvl] = np.where(empty, np.nan, np.where(top == second, yes, no)).astype("float64")
+                out[lvl] = np.where(tot >= 1 if hexagon else tot > 0, code[np.argmax(np.nan_to_num(m), axis=0)], np.nan)
             return out
-        return None
+        if t not in ("margin", "winner", "tie"):
+            return None
+        sfx = rule.get("sfx", "")
+        if official is not None and t in ("winner", "margin"):   # the official winner (elected or leading) and margin
+            oth = v.codes.get("others")
+            for lvl in levels:
+                o = official[lvl]
+                if t == "margin":
+                    out[lvl] = np.asarray(o["mp"] if rule["pct"] else o["m"], dtype="float64")
+                else:
+                    out[lvl] = np.array([np.nan if w is None else v.codes.get(norm(w), np.nan if oth is None else oth)
+                                         for w in o["w"]], dtype="float64")
+            return out
+        parties = rule["parties"] if t != "margin" else [p for p in self.parties.get((h, sfx), []) if p not in NOT_A_PARTY]
+        of = rule.get("of") or "{p}_votes" + sfx
+        ps = [S(of.format(p=p)) for p in parties]
+        if any(x is None for x in ps) or not ps:
+            return None
+        oi = [i for i, p in enumerate(parties) if norm(p) in OTHERS]
+        for lvl in levels:
+            m = np.vstack([x[lvl] for x in ps])              # parties x units
+            tot = np.nansum(m, axis=0)
+            empty = (~(tot >= 1) if hexagon else ~(tot > 0)) | np.all(np.isnan(m), axis=0)
+            m = np.nan_to_num(m)
+            if t == "winner" and oi and not hexagon:   # Others (all minor candidates summed) is not a party
+                allow = self.others_may_win(h, y, lvl, m.shape[1])
+                m[oi] = np.where(allow, m[oi], -1.0)
+            srt = np.sort(m, axis=0)
+            top, second = srt[-1], (srt[-2] if len(ps) > 1 else np.zeros_like(srt[-1]))
+            if t == "margin":
+                mv = top - second
+                if rule["pct"]:
+                    tt = S("total_votes" + sfx)
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        mv = np.where(tt[lvl] > 0, mv / tt[lvl], np.nan)
+                out[lvl] = np.where(empty, np.nan, mv)
+            elif t == "winner":
+                code = np.array([v.codes[norm(p)] for p in parties], dtype="float64")
+                out[lvl] = np.where(empty, np.nan, code[np.argmax(m, axis=0)])
+            else:
+                yes, no = v.codes.get("yes"), v.codes.get("no")
+                out[lvl] = np.where(empty, np.nan, np.where(top == second, yes, no)).astype("float64")
+        return out
 
     # ---- checks ----------------------------------------------------------------------------------
     def check_totals(self, published=None):
@@ -1290,15 +1960,23 @@ class Poc:
                        "over_0.1pct": sum(1 for x in q if x[0] > 0.1)} for r, q in quant.items()}}
         if published:   # the state row of a count series = the sum of its H8 cells (written to 7 significant digits)
             diffs = []
+            acs = []   # the ACs of a count add up to its state row (the team's sums; NA units left out)
             for v in self.vars:
-                if v.kind != "count" or v.id not in published:
+                if v.kind != "count" or v.id not in published or self.is_official(v):   # official: ECI's, not the cells'
                     continue
                 for i, y in enumerate(published[v.id]["y"]):
                     col = v.s.cols.get(y)
                     t = self.st["totals"].get(col) if isinstance(col, str) else None
                     sv = published[v.id]["v"]["state"][i][0]
-                    if t and t.get("8") and sv is not None:
-                        diffs.append((abs(sv - t["8"]) / abs(t["8"]) * 100, f"{v.id} {y}"))
+                    ref = t.get("w8", t.get("8")) if t else None   # the values written (no-booth-data cells masked)
+                    if ref and sv is not None:
+                        diffs.append((abs(sv - ref) / abs(ref) * 100, f"{v.id} {y}"))
+                    av = [x for x in published[v.id]["v"]["ac"][i] if x is not None]
+                    if sv and av and v.ds != "india" and not any(x is None for x in published[v.id]["v"]["ac"][i]):
+                        acs.append((abs(sum(av) - sv) / abs(sv) * 100, f"{v.id} {y}"))
+            acs.sort(reverse=True)
+            out["sum_of_acs_vs_state_row_pct"] = {"series_years": len(acs), "max": _num(acs[0][0], 3) if acs else None,
+                                                  "over_0.1pct": [f"{n} {_num(d, 3)}" for d, n in acs if d > 0.1][:10]}
             out["state_row_vs_sum_of_h8_cells_pct"] = {"series_years": len(diffs), "max": _num(max(diffs)[0], 3) if diffs else None,
                                                        "over_0.001pct": sum(1 for d in diffs if d[0] > 0.001)}
         return out
@@ -1433,9 +2111,15 @@ class Poc:
                 if any(na.values()):
                     d["na_acs"] = na
                     d["na_label"] = self.cfg.get("na_label", "No booth data")
+                if self.is_official(v):   # unit values are the official ECI results (India Hex's flag)
+                    d["official"] = True
         for k in ("basemaps", "overlays", "features", "ui", "boundaries"):
             c.pop(k, None)
         c["site"] = site
+        # key figures shown upfront in the panel, with the POC's ids: top level (a `ui` block would replace India's)
+        for k in ("panel_upfront", "panel_upfront_elections"):
+            if self.cfg.get(k):
+                c[k] = list(self.cfg[k])
         c["scope_name"], c["env"], c["bbox"] = self.cfg["scope_name"], self.cfg["env"], self.bbox
         if old and {k: v for k, v in old.items() if k != "version"} == {k: v for k, v in c.items() if k != "version"}:
             c["version"] = old["version"]
@@ -1454,7 +2138,7 @@ class Poc:
                 raise SystemExit(f"--only: unknown variable(s) {bad}")
         log(f"catalogue: {len(self.vars)} variables "
             f"({sum(1 for v in self.vars if v.ds == 'politics')} political, {sum(1 for v in self.vars if v.ds == 'economy')} economy, "
-            f"{sum(1 for v in self.vars if v.ds == 'india')} India Hex)")
+            f"{sum(1 for v in self.vars if v.ds == 'india')} India Hex; {len(self.derived_ids)} political worked out here)")
         partial = bool(self.only)
         if partial and (self.data / "units.json").exists():
             self.load_geography()
@@ -1578,12 +2262,42 @@ class Poc:
                           "files": sum(len(ys) for d in vs for ys in d["res_years"].values())},
             "results": {"elections": [e["key"] for e in (c.get("results") or {}).get("elections", [])],
                         "map_series": sum(len(e["maps"]) for e in (c.get("results") or {}).get("elections", []))},
-            "borrowed": self.borrowed, "borrow_agreement": self.st.get("agree"),
+            "derived": self.derived_ids, "borrowed": self.borrowed, "borrow_agreement": self.st.get("agree"),
+            "unit_values": self.unit_report(published),
             "columns_without_guide_row": self.unmatched["no_guide"], "columns_without_audit_row": self.unmatched["no_audit"],
             "notes": self.rep["notes"],
         })
         p.write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")
         self.rep["final"] = rep
+
+    def unit_report(self, published):
+        """Election unit values: which series are official and which the team's sums, NA units per election and level,
+        and the published AC winners against the official ones (the seats)."""
+        pol = [v for v in self.vars if v.ds == "politics" and v.id in published]
+        out = {"official": sorted(v.id for v in pol if self.is_official(v)),
+               "team_sums": sorted(v.id for v in pol if not self.is_official(v)), "na_units": {}, "winners": {}}
+        for v in pol:
+            src = "official" if self.is_official(v) else "team_sums"
+            for (vid, y), n in self.unit_na.items():
+                if vid == v.id and any(n[lvl] < len(self.units[lvl]) for lvl in LEVELS):   # not a series without unit values (tie flags)
+                    d = out["na_units"].setdefault(f"{v.house}{y}", {}).setdefault(src, {lvl: 0 for lvl in LEVELS})
+                    for lvl in LEVELS:
+                        d[lvl] = max(d[lvl], n[lvl])
+        for (h, y) in self.elections:
+            O = self.official(h, y)
+            for sfx in ("_area_est", ""):
+                vid = f"{h}_winner_by_votes{sfx}"
+                if O is None or vid not in published or y not in published[vid]["y"]:
+                    continue
+                v, i = self.by_id[vid], published[vid]["y"].index(y)
+                cats = v.s.categories
+                pub = published[vid]["v"]["ac"][i]
+                seats = Counter(cats[x]["label"] if x is not None else "none" for x in pub)
+                named = {norm(p) for p in self.named(h)}
+                diff = [self.units["ac"][j]["no"] for j, (x, w) in enumerate(zip(pub, O["ac"]["w"]))
+                        if x is not None and w is not None and cats[x]["id"] != (norm(w) if norm(w) in named else "others")]
+                out["winners"][f"{h}{y}{sfx}"] = {"ac_seats": dict(seats.most_common()), "ac_differing_from_official": diff}
+        return out
 
     def borrow_agreement(self):
         """POC's own year against India Hex's same year, where a borrowed layer joins a POC series (finest common res)."""

@@ -173,3 +173,7 @@
   .ex-col:not(.vars) .ex-ci { padding: 11px 14px; font-size: 14.5px; }
   .ex-col.vars .ex-row { padding: 10px 14px 10px 16px; }
 }
+
+/* the audit verdict (team environments) beside a variable's name elsewhere: Map shows button, place search */
+.var-btn .ex-aud { flex: none; align-self: center; font-size: 10px; padding: 1px 7px; }
+.search-results .sr .m .ex-aud { display: inline-block; margin-left: 4px; font-size: 10px; padding: 0 6px; line-height: 1.5; }

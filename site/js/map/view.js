@@ -285,8 +285,8 @@ export class MapView {
    * cs: CellSet; fill: Uint8Array(4n) RGBA or null (outline only); elev: Float32Array(n) metres or null.
    * version: bump to make deck re-read colours/heights without rebuilding geometry.
    */
-  setHexes({ cs, fill, elev, threeD, lines, version }) {
-    if (!cs || !cs.n) { this.overlay.setProps({ layers: [] }); this.hexLayerProps = null; return; }
+  setHexes({ cs, fill, elev, threeD, lines, version, hatch = null }) {
+    if (!cs || !cs.n) { this.overlay.setProps({ layers: [] }); this.hexLayerProps = null; this.hatchLayer = null; return; }
     const lineRGBA = this.dark ? [255, 255, 255, 80] : [40, 38, 34, 70];
     const data = cs.idx || (cs.idx = Uint32Array.from({ length: cs.n }, (_, i) => i));
     const props = {
@@ -313,7 +313,8 @@ export class MapView {
       updateTriggers: { getFillColor: version, getElevation: version, getLineColor: this.dark },
     };
     this.hexLayerProps = props;
-    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(props)] });
+    this.hatchLayer = hatch && hatch.length && !threeD ? hatchLayer(cs, hatch, version) : null;
+    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(props), ...(this.hatchLayer ? [this.hatchLayer] : [])] });
   }
 
   /** Hexagon picking and hover highlight on/off (off while the ruler owns the pointer). */
@@ -321,7 +322,7 @@ export class MapView {
     this.pickOn = on;
     if (!this.hexLayerProps) return;
     this.hexLayerProps = { ...this.hexLayerProps, pickable: on, autoHighlight: on };
-    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(this.hexLayerProps)] });
+    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(this.hexLayerProps), ...(this.hatchLayer ? [this.hatchLayer] : [])] });
   }
 
   // ---- booth pins and catchments (PMTiles, one zoom: z10, overzoomed above) ---------------------
@@ -515,4 +516,23 @@ export class MapView {
     const f = this.map.queryRenderedFeatures(point, { layers: [`fill-${level}`] })[0];
     return { hex, unit: f ? f.id : null };
   }
+}
+
+/**
+ * Hatching over cells (indices into the CellSet): five parallel chords per hexagon, in metres, so it reads
+ * as a light tone from afar and as stripes up close (team environments draw no-data cells so).
+ */
+function hatchLayer(cs, idx, version) {
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const segs = [];
+  for (const i of idx) {
+    const v = h3.cellToBoundary(cs.h[i], true);
+    if (v.length < 6) continue;
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) segs.push([lerp(v[1], v[2], t), lerp(v[5], v[4], t)]);
+  }
+  return new deck.PathLayer({
+    id: 'hex-na', beforeId: 'z-hex', data: segs, getPath: (d) => d, getColor: [58, 56, 52, 190],
+    widthUnits: 'meters', getWidth: { 6: 150, 7: 56, 8: 21 }[cs.res] || 30, widthMaxPixels: 1.3, pickable: false,
+    updateTriggers: { getPath: version },
+  });
 }

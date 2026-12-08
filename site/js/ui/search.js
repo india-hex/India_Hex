@@ -3,9 +3,29 @@
 import { esc } from '../scales.js';
 import { units, stateName } from '../data/units.js';
 import { allSeries } from '../lens.js';
+import { auditBadge } from '../data/env.js';
 
 let index = [];
 let active = 0;
+
+// Old and new spellings of place names (renamed cities and districts; constituencies often keep the old one):
+// a query with one also looks for the other, so "Bangalore" finds the Bengaluru districts and "Mysuru" the Mysore PC.
+const RENAMED = [
+  ['bangalore', 'bengaluru'], ['mysore', 'mysuru'], ['tumkur', 'tumakuru'], ['belgaum', 'belagavi'], ['gulbarga', 'kalaburagi'],
+  ['bellary', 'ballari'], ['bijapur', 'vijayapura'], ['shimoga', 'shivamogga'], ['hubli', 'hubballi'], ['mangalore', 'mangaluru'],
+  ['chikmagalur', 'chikkamagaluru'], ['hospet', 'hosapete'], ['bagalkot', 'bagalkote'], ['chikballapur', 'chikkaballapura'],
+  ['bombay', 'mumbai'], ['madras', 'chennai'], ['calcutta', 'kolkata'], ['poona', 'pune'], ['gurgaon', 'gurugram'],
+  ['trivandrum', 'thiruvananthapuram'], ['cochin', 'kochi'], ['baroda', 'vadodara'], ['allahabad', 'prayagraj'],
+];
+/** The query and its other spellings. */
+function variants(ql) {
+  const out = [ql];
+  for (const [a, b] of RENAMED) {
+    if (ql.includes(a)) out.push(ql.replace(a, b));
+    else if (ql.includes(b)) out.push(ql.replace(b, a));
+  }
+  return out;
+}
 
 export function initSearch(ctx) {
   if (!ctx.cfg.features.search) { document.querySelector('.search').hidden = true; return; }
@@ -17,7 +37,8 @@ export function initSearch(ctx) {
     }
   }
   // AC/PC results maps (hundreds of per-election series) are found in the explorer, not here
-  for (const s of allSeries().filter((x) => !x.results)) index.push({ kind: 'var', id: s.id, name: s.label, n: s.label.toLowerCase(), sub: s.group, tag: 'Data' });
+  // a variable is found by its label or another name it goes by (aka: e.g. India Hex's label and id)
+  for (const s of allSeries().filter((x) => !x.results)) index.push({ kind: 'var', id: s.id, name: s.label, n: s.label.toLowerCase(), aka: (s.aka || []).map((a) => String(a).toLowerCase()), sub: s.group, tag: 'Data', badge: auditBadge(s) });
 
   const input = document.getElementById('search');
   const box = document.getElementById('searchResults');
@@ -63,11 +84,20 @@ function run(q, box) {
     hits = [{ kind: 'hex', id: q.toLowerCase(), name: q.toLowerCase(), sub: `H${h3.getResolution(q.toLowerCase())} hexagon`, tag: 'Hex', i: -1 }];
   } else {
     const rank = { var: 0, state: 1, pc: 2, district: 3, ac: 4 };
+    const qs = variants(ql);
+    const at = (n, i) => (i === 0 ? 0 : n[i - 1] === ' ' || n[i - 1] === '(' ? 1 : 2);
     for (const e of index) {
-      const i = e.n.indexOf(ql);
-      if (i < 0) continue;
-      const score = (i === 0 ? 0 : e.n[i - 1] === ' ' || e.n[i - 1] === '(' ? 1 : 2) * 10 + rank[e.kind];
-      hits.push({ ...e, i, score });
+      let best = null;
+      for (const v of qs) {
+        const i = e.n.indexOf(v);
+        if (i >= 0 && (!best || at(e.n, i) < best.w)) best = { i, len: v.length, w: at(e.n, i) };
+      }
+      if (!best && e.aka?.length) { // another name: ranked like a match inside the label, nothing to mark
+        const a = e.aka.map((x) => x.indexOf(ql)).filter((i) => i >= 0);
+        if (a.length) best = { i: -1, len: 0, w: 2 };
+      }
+      if (!best) continue;
+      hits.push({ ...e, i: best.i, len: best.len, score: best.w * 10 + rank[e.kind] });
     }
     hits.sort((a, b) => a.score - b.score || a.name.length - b.name.length);
     hits = hits.slice(0, 30);
@@ -76,8 +106,9 @@ function run(q, box) {
   const vars = hits.filter((h) => h.kind === 'var');
   const places = hits.filter((h) => h.kind !== 'var');
   const item = (h, k) => {
-    const nm = h.i >= 0 ? `${esc(h.name.slice(0, h.i))}<mark>${esc(h.name.slice(h.i, h.i + q.length))}</mark>${esc(h.name.slice(h.i + q.length))}` : esc(h.name);
-    return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}</div></span></button>`;
+    const len = h.len ?? q.length;
+    const nm = h.i >= 0 ? `${esc(h.name.slice(0, h.i))}<mark>${esc(h.name.slice(h.i, h.i + len))}</mark>${esc(h.name.slice(h.i + len))}` : esc(h.name);
+    return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
   box.innerHTML = !hits.length ? '<div class="sr-empty">No place or variable matches</div>'
