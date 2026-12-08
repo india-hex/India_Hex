@@ -292,3 +292,19 @@ export function periodLabel(p, short = false, period = null) {
 }
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** A safe line-break point after this character in a displayed name: after "+" or "/" joining two parts
+ *  (party alliances such as RJD+INC+VIP), and before "@". Long joined names then wrap between parts, never inside one. */
+export const breakAfter = (s, i) => {
+  const c = s[i], n = s[i + 1];
+  return n != null && /\S/.test(n) && /\S/.test(c) && (c === '+' || c === '/' || n === '@');
+};
+/** One displayed character of a name: a hyphen between digits (a year range such as 2018-19) becomes a
+ *  non-breaking hyphen, so the range never splits across two lines. */
+export const escChar = (s, i) => (s[i] === '-' && /\d/.test(s[i - 1] || '') && /\d/.test(s[i + 1] || '') ? '&#8209;' : esc(s[i]));
+/** Escape a name for display (HTML text, not attributes), with those break points as <wbr>. */
+export const escName = (s) => {
+  const t = String(s ?? '');
+  let out = '';
+  for (let i = 0; i < t.length; i++) out += escChar(t, i) + (breakAfter(t, i) ? '<wbr>' : '');
+  return out;
+};

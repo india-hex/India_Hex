@@ -1,7 +1,7 @@
 // Sidebar: breadcrumb, place hero, the current lens for this place (value, rank, distribution),
 // key figures, land cover, rankings of the units inside it, the clicked hexagon, pinned-unit
 // comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
-import { esc, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
+import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
 import { units, unit, stateName, childrenOf, rawUnitValues } from '../data/units.js';
 import { lensOf, seriesById, unitValues } from '../lens.js';
 import { fmtCoord } from './statusbar.js';
@@ -145,7 +145,7 @@ function figHTML(f, st, area) {
   const dens = f.s.density && area && f.v != null ? `<div class="fd">${fmtValue(f.v / area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : '';
   const unitTxt = f.s.unit && !['people', 'POIs'].includes(f.s.unit) && f.s.format !== 'inr' && f.s.format !== 'pct' ? `<small>${esc(f.s.unit)}</small>` : '';
   return `<button class="fig${st.var === f.s.id ? ' on' : ''}" data-var="${f.s.id}" title="Colour the map by ${esc(f.s.label)}">
-    <div class="fl">${esc(f.s.label)}${f.last ? ` · ${periodLabel(f.last, false, f.s.period)}` : ''}${aud(f.s, f.last)}</div>
+    <div class="fl">${escName(f.s.label)}${f.last ? ` · ${periodLabel(f.last, false, f.s.period)}` : ''}${aud(f.s, f.last)}</div>
     <div class="fv">${f.s.agg === 'sum' && f.v >= 1e5 ? compact(f.v) : fmtValue(f.v, lens)}${unitTxt}</div>${delta || dens}</button>`;
 }
 
@@ -154,7 +154,7 @@ function electionFigHTML(f, st) {
   const lens = lensOf({ ...st, var: f.s.id, mode: 'value', density: false, year: f.last });
   const unitTxt = f.s.unit ? `<small>${esc(f.s.unit)}</small>` : '';
   return `<button class="fig elect${st.var === f.s.id ? ' on' : ''}" data-var="${f.s.id}" title="Colour the map by ${esc(f.s.label)}">
-    <div class="fl">${esc(f.s.label.replace(' (polling stations)', ''))} · ${esc(f.tag)}${aud(f.s, f.last)}</div>
+    <div class="fl">${escName(f.s.label.replace(' (polling stations)', ''))} · ${esc(f.tag)}${aud(f.s, f.last)}</div>
     <div class="fv">${f.v == null ? '–' : `${fmtValue(f.v, lens)}${unitTxt}`}</div>${f.note ? `<div class="fd">${esc(f.note)}</div>` : ''}</button>`;
 }
 
@@ -449,7 +449,7 @@ async function hexBand(st) {
   const fig = ({ s, v, year }, tag = '') => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false, year });
     const note = notes.get(s.id);
-    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${esc(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${periodLabel(year, false, s.period)}` : ''}</div>
+    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${escName(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${periodLabel(year, false, s.period)}` : ''}</div>
       <div class="fv">${lens.categorical ? (Number.isFinite(v) ? catChip(v, lens) : '–') : fmtValue(v, lens)}${s.format === 'pp' && Number.isFinite(v) ? '<small> pp</small>' : ''}</div>${note ? `<div class="fd">${esc(note)}</div>` : s.density && Number.isFinite(v) ? `<div class="fd">${fmtValue(v / info.area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : ''}</button>`;
   };
   const figs = [...(info.elect?.figs || []).map((f) => fig(f, info.elect.el.label)), ...info.figs.map((f) => fig(f))].join('');
@@ -480,7 +480,7 @@ async function compareTable(st) {
   const body = rows.map(({ s, y, vals }) => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false });
     const best = s.type === 'categorical' ? null : Math.max(...vals.filter(Number.isFinite));
-    return `<tr><td>${esc(s.label)}${y ? ` <span style="color:var(--ink-3)">${periodLabel(y, false, s.period)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
+    return `<tr><td>${escName(s.label)}${y ? ` <span style="color:var(--ink-3)">${periodLabel(y, false, s.period)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
   }).join('');
   return `<div class="kicker">Side by side</div><h1 class="title small">Pinned places</h1>
     <table class="ctable"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>

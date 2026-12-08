@@ -6,7 +6,7 @@
 // A search flattens either view to the matches, in the same three-part order.
 // Keyboard: ↑/↓ move, ←/→ move between columns, Enter picks (or opens), Escape clears a search
 // in Columns, else closes.
-import { esc, periodLabel } from '../scales.js';
+import { esc, escName, escChar, breakAfter, periodLabel } from '../scales.js';
 import { allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
 import { SCOPE, auditBadge } from '../data/env.js';
@@ -254,7 +254,7 @@ const matches = (s, terms) => !terms.length || terms.every((t) => haystack(s).in
 /** Escape text and wrap every search term in <mark>. */
 function hl(text, terms = ui.terms) {
   const s = String(text ?? '');
-  if (!terms.length || !s) return esc(s);
+  if (!terms.length || !s) return escName(s);
   const low = s.toLowerCase();
   const on = new Uint8Array(s.length);
   for (const t of terms) for (let i = low.indexOf(t); i >= 0; i = low.indexOf(t, i + t.length)) on.fill(1, i, i + t.length);
@@ -262,7 +262,7 @@ function hl(text, terms = ui.terms) {
   let open = false;
   for (let i = 0; i < s.length; i++) {
     if (!!on[i] !== open) { out += open ? '</mark>' : '<mark>'; open = !open; }
-    out += esc(s[i]);
+    out += escChar(s, i) + (breakAfter(s, i) ? '<wbr>' : '');
   }
   return open ? `${out}</mark>` : out;
 }
@@ -538,8 +538,8 @@ function renderCols() {
         if (r.head) return `<h4 class="ex-chd">${esc(r.head)}</h4>`;
         const on = r.k === sel;
         return `<button class="ex-ci${on ? ' sel' : ''}${r.on ? ' on' : ''}" data-c="${i}" data-k="${esc(r.k)}"${r.v ? ` data-v="${esc(r.v)}"` : ''}${on ? ' aria-selected="true"' : ''}>
-          <span class="ex-cit">${esc(r.label)}${r.here ? '<em class="ex-here">here</em>' : ''}</span>
-          ${r.tag ? `<span class="ex-tag${r.tag === 'Hexagons' ? '' : ' u'}">${esc(r.tag)}</span>` : ''}${r.n ? `<small>${esc(r.n)}</small>` : ''}${r.next ? '<i class="ex-chev" aria-hidden="true"></i>' : ''}</button>`;
+          <span class="ex-cit">${escName(r.label)}${r.here ? '<em class="ex-here">here</em>' : ''}${r.tag ? `<span class="ex-tag${r.tag === 'Hexagons' ? '' : ' u'}">${esc(r.tag)}</span>` : ''}</span>
+          ${r.n ? `<small>${esc(r.n)}</small>` : ''}${r.next ? '<i class="ex-chev" aria-hidden="true"></i>' : ''}</button>`;
       }).join('');
     }
     const n = c.vars ? c.vars.length : navRows(c).length;
