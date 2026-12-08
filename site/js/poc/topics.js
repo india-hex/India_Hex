@@ -1,0 +1,85 @@
+// Topic cards and stories in the place panel (Karnataka POC). A card per topic: its main variables with their
+// value for the place in view (one click puts one on the map) and "All N" for the explorer at that topic. The
+// Elections card works the map bar (Seats, Vote share, Swing). With nothing selected, the stories come first.
+import { panelHook } from '../ui/panel.js';
+import { openExplorer, explorerPath, explorerCount } from '../ui/explorer.js';
+import { rawUnitValues, units } from '../data/units.js';
+import { lensOf, seriesById } from '../lens.js';
+import { esc, escName, fmtValue, compact, periodLabel } from '../scales.js';
+import { model, readLens } from './model.js';
+import { barPref } from './bar.js';
+
+let CTX = null;
+const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>';
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+
+export function initTopics(ctx) {
+  CTX = ctx;
+  panelHook({ topics });
+  document.getElementById('panel').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pv],[data-pex],[data-pst],[data-pbv]');
+    if (!b) return;
+    if (b.dataset.pv) { ctx.act.pickVar(b.dataset.pv); if (b.dataset.y) ctx.S.set({ year: +b.dataset.y }); }
+    else if (b.dataset.pex) {
+      const [kind, key] = b.dataset.pex.split('|');
+      openExplorer({ at: explorerPath(kind, key), focus: false });
+    } else if (b.dataset.pst) ctx.poc.stories?.play(b.dataset.pst);
+    else if (b.dataset.pbv) { const p = barPref(); ctx.poc.bar.apply(p.e, p.party, b.dataset.pbv); }
+  });
+  ctx.poc.openExplorer = () => openExplorer({ focus: false });
+}
+
+/** The state's name in the Elections menu (Elections > <state> > house), for the explorer path. */
+const electionState = () => model().cfg.variables.find((s) => s.menu?.[0] === 'Elections' && s.menu.length >= 3)?.menu[1] || '';
+
+async function value(id, sel, year = null) {
+  const s = seriesById(id);
+  if (!s) return null;
+  const ys = s.years || [];
+  const y = ys.includes(year) ? year : ys.length ? (ys.includes(s.default_year) ? s.default_year : ys[ys.length - 1]) : null;
+  const level = sel ? sel.level : 'state';
+  const a = await rawUnitValues(id, level, y).catch(() => null);
+  const v = a ? a[sel ? sel.id : 0] : null;
+  if (v == null || !Number.isFinite(v)) return { s, y, txt: '–' };
+  const lens = lensOf({ var: id, year: y, mode: 'value', density: false });
+  const txt = lens.categorical ? (s.categories?.[v]?.label || '–') : s.agg === 'sum' && v >= 1e5 ? compact(v) : fmtValue(v, lens, { short: true });
+  return { s, y, txt };
+}
+
+function storiesBlock() {
+  const ss = CTX.cfg.guide?.stories || [];
+  if (!ss.length) return '';
+  return `<h2 class="h2">Stories<small>what to look for</small></h2><div class="pt-stories">${ss.map((s) => `<button class="pt-story" data-pst="${esc(s.id)}">
+      <span class="pt-play">${PLAY}</span><span class="pt-st"><b>${escName(s.title)}</b>${s.sub ? `<span>${esc(s.sub)}</span>` : ''}</span><small>${s.steps.length} steps</small></button>`).join('')}</div>`;
+}
+
+async function topics(st, lens) {
+  const M = model();
+  if (!M) return '';
+  const sel = st.sel && ['state', 'district', 'pc', 'ac'].includes(st.sel.level) ? st.sel : null;
+  const cards = await Promise.all(M.topics.map(async (t) => {
+    const at = t.elections ? `el|${electionState()}` : `feat|${t.group}`;
+    const n = explorerCount(t.elections ? ['el', electionState()] : ['feat', t.group]);
+    const all = n ? `<button class="pt-all" data-pex="${esc(at)}">All ${n}${ARROW}</button>` : '';
+    if (t.elections) {
+      const p = barPref();
+      const r = readLens(lens);
+      const views = [['seats', 'Seats'], ['share', `${p.party || ''} vote share`], ['swing', `${p.party || ''} swing`]];
+      const extra = await Promise.all(t.vars.filter((id) => M.houseOfId(id) === (p.e?.house || 'ae')).slice(0, 4).map((id) => value(id, sel, p.e?.year)));
+      return `<section class="pt-card pt-el"><div class="pt-h"><span>${esc(t.title)}</span><small>${esc(p.e?.label || '')}</small></div>
+        <div class="pt-rows">${views.map(([v, l]) => `<button class="pt-row${r?.view === v ? ' on' : ''}" data-pbv="${v}"><span class="pt-l">${esc(l.trim())}</span><span class="pt-v">${ARROW}</span></button>`).join('')}
+        ${extra.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</section>`;
+    }
+    const vals = await Promise.all(t.vars.slice(0, 6).map((id) => value(id, sel)));
+    return `<section class="pt-card"><div class="pt-h"><span>${esc(t.title)}</span></div>
+      <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</section>`;
+  }));
+  const place = sel ? escName(units()[sel.level][sel.id].name) : esc(M.cfg.scope_name || '');
+  return `${sel ? '' : storiesBlock()}<h2 class="h2">Topics<small>${place}</small></h2><div class="pt-grid">${cards.join('')}</div>`;
+}
+
+function row(x, st) {
+  const on = st.var === x.s.id;
+  const y = x.y;
+  return `<button class="pt-row${on ? ' on' : ''}" data-pv="${x.s.id}"${y != null ? ` data-y="${y}"` : ''} title="Show ${esc(x.s.label)} on the map"><span class="pt-l">${escName(x.s.label)}${y != null ? ` <small>${esc(periodLabel(y, false, x.s.period))}</small>` : ''}</span><span class="pt-v">${esc(x.txt)}</span></button>`;
+}

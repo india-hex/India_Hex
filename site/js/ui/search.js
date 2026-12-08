@@ -7,6 +7,15 @@ import { auditBadge } from '../data/env.js';
 
 let index = [];
 let active = 0;
+let onExtra = null;
+/** Team environments (js/poc): more entries ({kind, id, name, sub, tag}, e.g. stories) and what choosing one does. */
+export function addSearchItems(items, choose) {
+  for (const x of items) index.push({ ...x, n: x.name.toLowerCase(), aka: (x.aka || []).map((a) => String(a).toLowerCase()) });
+  onExtra = choose;
+}
+let BOOTHS = null; // team environments (js/poc/boothsearch.js): {parse(q), lookup(query), choose(id)} for booth numbers
+export function boothSearch(h) { BOOTHS = h; }
+let SEQ = 0;
 
 // Old and new spellings of place names (renamed cities and districts; constituencies often keep the old one):
 // a query with one also looks for the other, so "Bangalore" finds the Bengaluru districts and "Mysuru" the Mysore PC.
@@ -18,7 +27,7 @@ const RENAMED = [
   ['trivandrum', 'thiruvananthapuram'], ['cochin', 'kochi'], ['baroda', 'vadodara'], ['allahabad', 'prayagraj'],
 ];
 /** The query and its other spellings. */
-function variants(ql) {
+export function variants(ql) {
   const out = [ql];
   for (const [a, b] of RENAMED) {
     if (ql.includes(a)) out.push(ql.replace(a, b));
@@ -49,6 +58,8 @@ export function initSearch(ctx) {
     input.blur();
     if (kind === 'var') ctx.S.set({ var: id, mode: 'value', density: false });
     else if (kind === 'hex') ctx.act.goToHex(id);
+    else if (kind === 'story') onExtra?.(id);
+    else if (kind === 'booth') BOOTHS?.choose(id);
     else ctx.act.select(kind, +id);
   };
   input.addEventListener('input', () => run(input.value, box));
@@ -77,13 +88,15 @@ export function initSearch(ctx) {
 
 function run(q, box) {
   q = q.trim();
+  const seq = ++SEQ;
   if (!q) { box.hidden = true; return; }
+  const bq = BOOTHS?.parse(q) || null;
   const ql = q.toLowerCase();
   let hits = [];
   if (/^[0-9a-f]{15}$/i.test(q) && h3.isValidCell(q.toLowerCase())) {
     hits = [{ kind: 'hex', id: q.toLowerCase(), name: q.toLowerCase(), sub: `H${h3.getResolution(q.toLowerCase())} hexagon`, tag: 'Hex', i: -1 }];
   } else {
-    const rank = { var: 0, state: 1, pc: 2, district: 3, ac: 4 };
+    const rank = { story: 0, var: 0, state: 1, pc: 2, district: 3, ac: 4 };
     const qs = variants(ql);
     const at = (n, i) => (i === 0 ? 0 : n[i - 1] === ' ' || n[i - 1] === '(' ? 1 : 2);
     for (const e of index) {
@@ -104,14 +117,24 @@ function run(q, box) {
   }
   active = 0;
   const vars = hits.filter((h) => h.kind === 'var');
-  const places = hits.filter((h) => h.kind !== 'var');
+  const stories = hits.filter((h) => h.kind === 'story');
+  const places = hits.filter((h) => h.kind !== 'var' && h.kind !== 'story');
   const item = (h, k) => {
     const len = h.len ?? q.length;
     const nm = h.i >= 0 ? `${esc(h.name.slice(0, h.i))}<mark>${esc(h.name.slice(h.i, h.i + len))}</mark>${esc(h.name.slice(h.i + len))}` : esc(h.name);
     return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
-  box.innerHTML = !hits.length ? '<div class="sr-empty">No place or variable matches</div>'
-    : `${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}`;
+  box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
+    + (!hits.length ? (bq ? '' : '<div class="sr-empty">No place or variable matches</div>')
+    : `${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`);
   box.hidden = false;
+  if (bq) {
+    BOOTHS.lookup(bq).then(({ rows, note }) => {
+      const slot = box.querySelector('.sr-booths');
+      if (seq !== SEQ || !slot) return;
+      slot.innerHTML = `${note ? `<div class="sr-empty">${esc(note)}</div>` : ''}${rows.map((r) => `<button class="sr" data-kind="booth" data-id="${esc(r.id)}"><span class="t">Booth</span><span><div class="n">${esc(r.name)}</div><div class="m">${esc(r.sub)}</div></span></button>`).join('')}`;
+      if (rows.length) { box.querySelectorAll('.sr.on').forEach((x) => x.classList.remove('on')); slot.querySelector('.sr').classList.add('on'); active = 0; }
+    }).catch(() => {});
+  }
 }

@@ -14,5 +14,8 @@ export const base = (shard) => (shard && SH[shard]) || '';
 /** Route every data fetch through an environment's session ({response(path, init)}). */
 export function useSession(s) { SESSION = s; }
 
+/** True in a team environment: data files are read (and decrypted) through its session. */
+export const inSession = () => !!SESSION;
+
 /** fetch() for data files: `path` as the app builds it (relative, with ?v=); init may carry a Range header. */
 export const xfetch = (path, init) => (SESSION ? SESSION.response(path, init) : fetch(path, init));

@@ -67,7 +67,7 @@ export function electionOnMap(lens) {
   return null;
 }
 
-function load(el, level) {
+export function load(el, level) {
   const path = el.files[level];
   if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
   return files.get(path);

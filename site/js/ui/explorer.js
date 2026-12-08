@@ -91,7 +91,7 @@ export function initExplorer(ctx) {
     } else if (e.key === 'Escape' && ui.open) closeExplorer(true);
   });
   // outside press or focus closes it (the lens bar button toggles it itself)
-  const outside = (t) => ui.open && t instanceof Node && !root.contains(t) && t !== scrim && !t.closest?.('#varBtn');
+  const outside = (t) => ui.open && t instanceof Node && !root.contains(t) && t !== scrim && !t.closest?.('#varBtn, [data-ex-toggle]');
   document.addEventListener('pointerdown', (e) => { if (outside(e.target)) closeExplorer(); }, true);
   document.addEventListener('focusin', (e) => { if (outside(e.target)) closeExplorer(); });
   window.addEventListener('resize', () => { if (ui.open) { place(); scrim.hidden = !isPhone(); } });
@@ -104,8 +104,9 @@ export function initExplorer(ctx) {
   });
 }
 
-export function openExplorer({ focus = finePointer() } = {}) {
+export function openExplorer({ focus = finePointer(), at = null } = {}) {
   if (!root) return;
+  if (ui.open && at) { goTo(at); render(); revealAt(at); return; }
   if (ui.open) { if (focus) { qEl.focus(); qEl.select(); } return; }
   ui.open = true;
   qEl.value = '';
@@ -116,10 +117,36 @@ export function openExplorer({ focus = finePointer() } = {}) {
   syncView();
   place();
   preselect();
+  if (at) goTo(at);
   render();
   document.getElementById('varBtn')?.setAttribute('aria-expanded', 'true');
   if (focus) qEl.focus({ preventScroll: true });
-  revealCurrent();
+  if (at) revealAt(at); else revealCurrent();
+}
+
+/** Team environments (js/poc): the drill path of a theme ('feat', group) or of a state's elections ('el', state). */
+export const explorerPath = (kind, key) => [kind === 'feat' ? 'feat' : 'el', key];
+/** How many variables the explorer lists at a path (a theme's or a state's elections). */
+export function explorerCount(at) {
+  const C = catalog();
+  if (at[0] === 'feat') return (at[1] === HEADLINE ? C.headline : C.themes.get(at[1]) || []).length;
+  return C.states.get(at[1])?.n || 0;
+}
+/** Open the explorer at a drill path: Columns shows it, Tree opens its nodes. */
+function goTo(at) {
+  const { cols, path } = columns(at);
+  ui.path = path;
+  ui.pc = cols.length - 1;
+  ui.kc = ui.pc;
+  ui.kr = -1;
+  const nodes = at[0] === 'feat' ? ['Featured', at[1] ? `Featured/${at[1]}` : ''] : ['Elections', at[1] ? `Elections/${at[1]}` : ''];
+  nodes.filter(Boolean).forEach((n) => treeOpen.set(n, true));
+}
+function revealAt(at) {
+  if (ui.view === 'cols') { revealCurrent(); return; }
+  const node = at[0] === 'feat' ? `Featured/${at[1]}` : `Elections/${at[1]}`;
+  const el = [...bodyEl.querySelectorAll('details[data-node]')].find((d) => d.dataset.node === node);
+  if (el) bodyEl.scrollTop = Math.max(0, el.getBoundingClientRect().top - bodyEl.getBoundingClientRect().top - 8);
 }
 
 export function closeExplorer(restoreFocus = false) {

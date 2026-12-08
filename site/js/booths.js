@@ -1,10 +1,11 @@
 /* global pmtiles, maplibregl */
 // Booth pins and catchments (polling locations) per election, from PMTiles in data/booths/<election>/,
-// plus per-AC detail files for the cards. Which election, which layers and which colours follow the
+// plus per-AC detail files for the cards. In a team environment the archives are encrypted like every data file:
+// they are read by byte range through xfetch (data/crypt.js decrypts each range), not by plain fetch. Which election, which layers and which colours follow the
 // state: an election variable on the map couples them to its state and year; otherwise the election
 // chips (`bel`) decide, and the layers stay off until switched on (`pins`, `catch`).
 
-import { base, xfetch } from './data/shards.js';
+import { base, xfetch, inSession } from './data/shards.js';
 
 let CFG = null;
 let BY_ID = new Map();
@@ -12,12 +13,45 @@ const details = new Map(); // `${el}/${ac}` -> Promise<detail>
 
 export const NONE = 'rgba(0,0,0,0)';
 
+/** A booth layer archive's path, as the map's sources ask for it (absolute: new URL(path, location.href)). */
+export const boothTilesPath = (el, kind) => `${base(el.shard)}data/booths/${el.id}/${kind}.pmtiles?v=${el.v}`;
+
+/** PMTiles Source over xfetch: byte ranges of an archive, decrypted in a team environment. */
+class XSource {
+  constructor(key, path) { this.key = key; this.path = path; }
+
+  getKey() { return this.key; }
+
+  async getBytes(offset, length, signal) {
+    const r = await xfetch(this.path, { signal, headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+    if (!r.ok) throw new Error(`${r.status} ${this.path}`);
+    const data = await r.arrayBuffer();
+    // a server that ignores Range sends the whole file (200)
+    return { data: r.status === 200 && data.byteLength > length ? data.slice(offset, offset + length) : data };
+  }
+}
+
 export function initBooths(cfg) {
   CFG = cfg;
   BY_ID = new Map((cfg.booths?.elections || []).map((e) => [e.id, e]));
   if (cfg.booths && typeof pmtiles !== 'undefined') {
     const protocol = new pmtiles.Protocol();
-    maplibregl.addProtocol('pmtiles', protocol.tile);
+    const none = new Set(); // archives an election does not have (catchments: false): empty tiles, no request
+    if (inSession()) {
+      for (const el of cfg.booths.elections || []) {
+        for (const kind of ['booths', 'catchments']) {
+          const path = boothTilesPath(el, kind);
+          const key = new URL(path, location.href).href;
+          if (kind === 'catchments' && el.catchments === false) none.add(key);
+          else protocol.add(new pmtiles.PMTiles(new XSource(key, path)));
+        }
+      }
+    }
+    const tile = (params, abort) => {
+      const m = /^pmtiles:\/\/(.+)\/\d+\/\d+\/\d+$/.exec(params.url);
+      return m && none.has(m[1]) ? Promise.resolve({ data: new Uint8Array() }) : protocol.tile(params, abort);
+    };
+    maplibregl.addProtocol('pmtiles', none.size ? tile : protocol.tile);
   }
 }
 
@@ -57,7 +91,8 @@ export function boothView(st, lens, curStateKey) {
   const el = onMap || electionById(st.bel) || (curStateKey ? electionFor(curStateKey, st, lens) : null);
   if (!el) return null;
   const pins = st.pins === 'on';
-  const catchMode = ['line', 'fill'].includes(st.catch) ? st.catch : 'off';
+  // an election without catchments (team environments: pins only) never shows them
+  const catchMode = el.catchments !== false && ['line', 'fill'].includes(st.catch) ? st.catch : 'off';
   return { el, pins, catchMode, coupled: !!onMap };
 }
 
@@ -165,6 +200,22 @@ export function detailFor(el, acNo) {
   return details.get(key);
 }
 
+/**
+ * A booth by AC number and booth number as printed ('106A'; spaces and case ignored), from the AC's detail file:
+ * {el, uid, ac, booth, loc, lon, lat} (lon/lat null for a booth without a pin), or null when there is no such booth.
+ * With it a booth-number search can select the booth (act.selectBooth(el, 'b', uid, ac)) and fly to its pin.
+ */
+export async function findBooth(el, acNo, boothNo) {
+  const d = el ? await detailFor(el, acNo) : null;
+  if (!d) return null;
+  const k = (x) => String(x).replace(/\s+/g, '').toUpperCase();
+  const want = k(boothNo);
+  const b = [...d.booth.values()].find((x) => k(x.booth) === want);
+  if (!b) return null;
+  const l = b.loc != null ? d.loc.get(b.loc) : null;
+  return { el: el.id, uid: b.uid, ac: d.ac_no, booth: b.booth, loc: b.loc ?? null, lon: l?.lon ?? null, lat: l?.lat ?? null };
+}
+
 /** Votes per lead category, the leading one (or 'tie') and the bloc margin for a booth/location row. */
 export function resultOf(el, row) {
   const v = (p) => row[p] ?? 0;
@@ -177,7 +228,7 @@ export function resultOf(el, row) {
   if (total > 0 && sorted.length) lead = sorted.length > 1 && sorted[0].votes === sorted[1].votes ? el.lead.find((c) => c.id === 'tie') : sorted[0];
   const side = (re) => cats.find((c) => re.test(c.id));
   const a = side(/^(bjp|nda)/); const b = side(/^(inc|mgb)/);
-  if (el.fields.booths.includes('src')) { // new-layout elections: the tiles' own pair (alliances where there are any)
+  if (el.fields.booths.includes('src') && !el.pin_src) { // new-layout elections: the tiles' own pair (alliances where there are any); pin_src: a team environment's pin source (team / india_hex), not that layout
     const col = (label) => { const k = label.toLowerCase().replace(/\+$/, '_plus').replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''); return [`bloc_${k}`, k].find((c) => c in row); };
     const [A, B] = marginSides(el);
     const [x, y] = A ? [col(A), col(B)] : [];

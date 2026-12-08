@@ -14,6 +14,9 @@ import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './e
 
 let CTX = null;
 let playTimer = null;
+let LAYERS = null;
+/** Team environments (js/poc): an extra row of the Layers panel (st -> html). */
+export function layersHook(fn) { LAYERS = fn; }
 
 const I = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
@@ -193,7 +196,7 @@ export function renderLens() {
       ${hexOn ? `${seg('res', resItems, st.res)}
       <div style="margin-top:5px">${seg('scope', [['sel', 'Selected place', false, st.sel ? 'Only the cells of the selected place' : 'Nothing is selected yet: cells in view are shown'], ['view', 'Everything in view', false, 'All cells on screen; the selected place stays highlighted']], st.scope, 'sm')}</div>` : ''}
     </div>
-    ${boothRows(st)}
+    ${boothRows(st)}${LAYERS ? LAYERS(st) : ''}
     <div class="stack-row">
       <div class="lab">Boundaries</div>${seg('level', Object.entries(L).map(([id, l]) => [id, l.label]), st.level)}
       <div class="also">${['ac', 'pc'].filter((l) => L[l]).map((l) => `<label class="chk"><input type="checkbox" data-line="${l}" ${st.level === l || st.lines.includes(l) ? 'checked' : ''} ${st.level === l ? 'disabled title="The active level always draws its lines"' : ''}>${esc(L[l].label)} lines</label>`).join('')}</div>
@@ -230,13 +233,14 @@ function boothRows(st) {
     return `<div class="erow"><span>${esc(es[0].state_name)}</span>${es.map((e) => `<button data-k="bel" data-v="${e.id}" class="${e.id === cur ? 'on' : ''}" title="${esc(e.state_name)} ${esc(e.label)}">${e.house === 'Lok Sabha' ? 'LS' : 'AS'} ${e.year}</button>`).join('')}</div>`;
   }).join('')}</div>`;
   const anySplit = els.some((e) => e.split);
+  const anyCatch = els.some((e) => e.catchments !== false);   // a team environment's booth layers carry no catchments
   const on = pinsOn || mode !== 'off';
   const open = CTX.rt.boothsOpen ?? true;
   return `<details class="stack-row bgroup" id="boothGroup"${open ? ' open' : ''}>
       <summary class="lab"><span>Booths</span><span class="hint2">${on && bv?.el ? esc(`${bv.el.state_name} ${bv.el.label}`) : ''}</span></summary>
       <div class="lab row">${tog('pins', 'Booth pins', pinsOn)}</div>
-      <div class="lab">Booth catchments</div>
-      ${seg('catch', [['off', 'Off'], ['line', 'Outline'], ['fill', 'Fill']], mode, 'sm')}
+      ${anyCatch ? `<div class="lab">Booth catchments</div>
+      ${seg('catch', [['off', 'Off'], ['line', 'Outline'], ['fill', 'Fill']], mode, 'sm')}` : ''}
       ${anySplit ? `<div class="lab row">${tog('fp', 'Footprint on click', !!st.fp)}</div>` : ''}
       ${chips}
     </details>`;
@@ -297,7 +301,7 @@ export function legendHTML() {
   if (sc.cat) {
     const full = `${lens.title}.${lens.note ? ` ${lens.note}.` : ''}`;
     return `<div class="cats">${sc.shown.filter((i) => !sc.present || sc.present.has(i)).map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('')}${na}</div>
-      ${when ? `<div class="lnote" title="${esc(full)}">${esc(when)}</div>` : ''}${caveat}`;
+      ${when ? `<div class="lnote lwhen" title="${esc(full)}">${esc(when)}</div>` : ''}${caveat}`;
   }
   // D6: scope and method on the note line, the true extremes (0 for counts and shares) at the ends
   const n = (x) => (x == null || !Number.isFinite(x) ? '' : legendNum(x, lens));
@@ -320,7 +324,7 @@ export function legendHTML() {
   return `<div class="ramp">${sc.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</div>
     ${ticks}
     ${na ? `<div class="cats">${na}</div>` : ''}
-    <div class="lnote" title="${esc(full)}">${esc([lens.unitLabel, when].filter(Boolean).join(' · '))}${part}</div>${caveat}`;
+    <div class="lnote${lens.unitLabel ? '' : ' lwhen'}" title="${esc(full)}">${esc(lens.unitLabel || '')}${when ? `<span class="lwhen">${lens.unitLabel ? ' · ' : ''}${esc(when)}</span>` : ''}${part}</div>${caveat}`;
 }
 
 export function updateLegend() {

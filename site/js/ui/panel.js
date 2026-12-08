@@ -11,6 +11,9 @@ import { SCOPE, envName, envLinks, auditBadge } from '../data/env.js';
 
 let tok = 0;
 let CTX = null;
+let HOOK = null;
+/** Team environments (js/poc): extra sections of the place panel ({topics(st, lens) -> Promise<html>}). */
+export function panelHook(h) { HOOK = h; }
 const LC = [
   ['landcover_forest_share', 'Trees', '#3f7d55'], ['landcover_agriculture_share', 'Crops', '#d2a63a'],
   ['landcover_built_share', 'Built', '#c4552f'], ['landcover_water_wetland_share', 'Water', '#3b7bb5'],
@@ -556,10 +559,10 @@ export async function renderPanel() {
     return;
   }
   const place = JSON.stringify([st.sel, st.hex, st.booth]);
-  if (place !== lastPlace || !document.getElementById('sec-figs')) {
+  if (place !== lastPlace || !document.getElementById('sec-figs') || (HOOK && !document.getElementById('sec-topics'))) {
     lastPlace = place;
     panel.innerHTML = `<div id="sec-band"></div><div id="sec-hero">${hero(st)}</div><div id="sec-results"></div><div id="sec-block"></div>
-      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs"><div class="note">Loading…</div></div>
+      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs"><div class="note">Loading…</div></div>${HOOK ? '<div id="sec-topics"></div>' : ''}
       <details class="more" id="sec-more"${moreOpen() ? ' open' : ''} hidden><summary><span class="more-l">Show more</span><small id="sec-more-what"></small></summary>
         <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details>
       <div id="sec-list"></div>`;
@@ -605,6 +608,7 @@ export async function renderPanel() {
     return rest.map((f) => figHTML(f, st, area)).join('');
   }));
   fill('sec-lc', landCover(st.sel));
+  if (HOOK) fill('sec-topics', HOOK.topics(st, lens));
   fill('sec-list', listBlock(st, lens));
 }
 
