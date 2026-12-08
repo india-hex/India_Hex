@@ -36,7 +36,7 @@ export function lensOf(st, over = {}) {
   const pctChange = mode === 'change' && s.agg === 'sum';
   const kind = scaleKind(s, mode);   // count | share | level | diverging | cat: how it is classed (scales.js)
   const diverging = kind === 'diverging';
-  let unitLabel = categorical ? '' : s.unit || (s.format === 'pct' ? '%' : '');
+  let unitLabel = categorical ? '' : s.unit && s.format !== 'pct' ? s.unit : '';   // shares: fmtValue writes the %
   if (density) unitLabel = `${s.unit ? `${s.unit} ` : ''}per km²`;
   if (mode === 'change') unitLabel = pctChange ? '% change' : s.format === 'pct' ? 'percentage points' : `change${s.unit ? ` (${s.unit})` : ''}`;
   return {
@@ -44,7 +44,7 @@ export function lensOf(st, over = {}) {
     pctChange, diverging, kind, ramp: s.ramp, format: density ? 'dec2' : s.format, agg: s.agg, unitLabel,
     categorical, fixedBreaks: mode === 'value' && !density && s.fixed_breaks ? s.fixed_breaks : null,
     states: s.states || null, caveat: s.caveat || '', naLabel: s.na_label || '',
-    title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${periodLabel(from)}–${periodLabel(year)}` : year ? `, ${periodLabel(year)}` : ''}`,
+    title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${periodLabel(from, false, s.period)}–${periodLabel(year, false, s.period)}` : year ? `, ${periodLabel(year, false, s.period)}` : ''}`,
   };
 }
 

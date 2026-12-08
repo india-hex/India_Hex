@@ -3,6 +3,7 @@
 // table series may add "x": ACs left out per unit and year, and in the AC file "e": extra columns).
 
 import { xfetch } from './shards.js';
+import { SCOPE } from './env.js';
 
 let VER = '';
 let U = null;
@@ -13,8 +14,17 @@ export const LEVEL_FIELD = { state: 's', district: 'd', pc: 'p', ac: 'a' };
 export async function loadUnits(version) {
   VER = version;
   U = await xfetch(`data/units.json?v=${VER}`).then((r) => r.json());
+  if (SCOPE.id) for (const level of ['ac', 'pc']) for (const u of U[level] || []) u.name = displayName(u.name);
   return U;
 }
+
+/**
+ * A constituency name as written in the team's tables ("K.r.pura", "C.v. Raman Nagar(sc)", "Hubli-dharwad-east(sc)")
+ * in the form of the others ("K.R.Pura", "C.V. Raman Nagar (SC)", "Hubli-Dharwad-East (SC)"); `key` is not touched.
+ */
+export const displayName = (n) => String(n)
+  .replace(/([.-])([a-z])/g, (m, p, c) => p + c.toUpperCase())
+  .replace(/\s*\((sc|st)\)/gi, (m, t) => ` (${t.toUpperCase()})`);
 
 export const units = () => U;
 export const unit = (sel) => (sel ? U[sel.level][sel.id] : null);

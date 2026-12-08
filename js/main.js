@@ -38,6 +38,11 @@ expandSeries(cfg); // AC/PC results map series (unit-only) from config.json "res
 initHexStore(cfg.version, cfg.chunks, cfg.hex.res_base);
 initLens(cfg);
 initBooths(cfg);
+const geoData = {};
+const fetchGeo = (level) => (geoData[level] ||= xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => r.json()));
+// a team environment's first-view boundaries are already downloading (env.js): read them beside the units, the map
+// style and the map's own start-up (India reads its own once the map is up, as before, not to slow the basemap)
+if (SCOPE.env) for (const l of new Set(['state', readHash().level, cfg.defaults.level])) if (cfg.boundaries.levels[l]) fetchGeo(l).catch(() => {});
 const [U, vs] = await Promise.all([loadUnits(cfg.version), loadVectorStyle(cfg.overlays.vector_style)]);
 
 const D = cfg.defaults;
@@ -96,8 +101,10 @@ const S = createStore({
   pinned: pins, panel: 'place', tab: 'ac', filter: '', limit: 50, comparePos: 0.5,
 });
 
+const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
 const HOME = SCOPE.bbox; // all of India, or the environment's area
-let initView = { bounds: [[HOME[0], HOME[1]], [HOME[2], HOME[3]]], fitBoundsOptions: { padding: 30 } };
+const homePadding = () => (isMobile() ? { top: 92, bottom: (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek')) || 132) + 58, left: 16, right: 56 } : 30);
+let initView = { bounds: [[HOME[0], HOME[1]], [HOME[2], HOME[3]]], fitBoundsOptions: { padding: homePadding() } };
 if (hash.view && hash.view.length === 3 && hash.view.every(Number.isFinite)) initView = { zoom: hash.view[0], center: [hash.view[2], hash.view[1]] };
 const view = new MapView('map', { cfg, vs, view: initView });
 window.indiaHex = { S, view, cfg, ensureGeo: (l) => ensureGeo(l) }; // debug / test hook (tools/)
@@ -109,7 +116,6 @@ const rt = ctx.rt;
 
 // ---- helpers ------------------------------------------------------------------------------------
 const views = () => (ctx.cview ? [view, ctx.cview] : [view]);
-const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
 let toastTimer;
 function toast(msg, { spin = false, ttl = 0 } = {}) {
   const el = $('#toast');
@@ -139,7 +145,7 @@ function afterMove(fn) {
 const geoLoading = {};
 function ensureGeo(level) {
   if (!geoLoading[level]) {
-    geoLoading[level] = xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => r.json()).then((fc) => {
+    geoLoading[level] = fetchGeo(level).then((fc) => {
       ctx.geo[level] = fc;
       ctx.feat[level] = new Map(fc.features.map((f) => [f.id, f]));
       views().forEach((v) => v.setBoundaryData(level, fc));
@@ -181,7 +187,7 @@ async function updateCells() {
   if (rt.unitOnly) { ctx.cs = null; rt.shownRes = null; rt.hexHint = 'no hexagons for this variable · AC and PC results'; return recolour(); }
   const useView = st.scope === 'view' || !st.sel;
   let res; let cs = null;
-  const fallback = (r) => { let x = r; while (x > cfg.hex.resolutions[0] && !resAvailable(lens, x)) x--; if (x !== r) rt.notice = `${lens.label}${lens.year ? ` ${periodLabel(lens.year)}` : ''} is published down to H${x}`; return x; };
+  const fallback = (r) => { let x = r; while (x > cfg.hex.resolutions[0] && !resAvailable(lens, x)) x--; if (x !== r) rt.notice = `${lens.label}${lens.year ? ` ${periodLabel(lens.year, false, lens.series.period)}` : ''} is published down to H${x}`; return x; };
   const viewRes = useView ? (st.res === 'auto' ? autoResForView() : st.res) : null;
   if (useView && viewRes == null) rt.notice = 'zoom in for hexagons';
   if (useView && viewRes != null) {
@@ -190,7 +196,11 @@ async function updateCells() {
     // estimate from the chunks that actually exist (sea and neighbours have none)
     const m = await manifest(res);
     const est = (await chunksFor(res, bb)).length * (m.n / m.parents.length);
-    if (est <= cfg.hex.max_cells_view) {
+    let r = res; let n = est;
+    while (SCOPE.env && !st.sel && n > cfg.hex.max_cells_view && r > cfg.hex.resolutions[0] && resAvailable(lens, r - 1)) { r--; n /= 7; }
+    if (n <= cfg.hex.max_cells_view) {
+      if (r !== res) rt.notice = `zoom in for H${res}`;
+      res = r;
       toast(`Loading H${res} hexagons…`, { spin: true });
       cs = await cellSet(res, bb, { clip: viewBBox(0.15) });
     } else rt.notice = st.sel ? 'zoom in to see all · showing selection' : `zoom in for H${res}`;
@@ -209,7 +219,7 @@ async function updateCells() {
   ctx.cs = cs;
   rt.shownRes = cs ? cs.res : null;
   if (cs && !cs.n && st.sel) rt.notice = `no H${cs.res} cell has its centre in ${unit(st.sel).name}; try a finer level`;
-  rt.hexHint = cs && cs.n ? `H${cs.res} · ${cs.n.toLocaleString('en-IN')} cells` : rt.notice;
+  rt.hexHint = cs && cs.n ? `H${cs.res} · ${cs.n.toLocaleString('en-IN')} cell${cs.n === 1 ? '' : 's'}` : rt.notice;
   if (cs && cs.n && rt.notice) rt.hexHint = `H${cs.res} · ${cs.n.toLocaleString('en-IN')} · ${rt.notice}`;
   await recolour();
 }
@@ -240,20 +250,34 @@ function hexScale(vals, cs, lens, st, mask) {
   return scaleFromValues(pool, lens, ramp) || scaleFromValues(vals, lens, ramp);
 }
 
-const NA_GREY = [128, 128, 128];
+// No-data (NA) cells and units: faint grey on India; in a team environment a pale tone, hatched up close
+// (view.js hatchLayer), so it never reads as a party's grey ("Others")
+const NA_TONE = SCOPE.env ? { rgb: [236, 233, 226], k: 0.8 } : { rgb: [128, 128, 128], k: 0.75 };
+const naCss = (opacity) => `rgba(${NA_TONE.rgb.join(', ')}, ${(opacity * NA_TONE.k).toFixed(3)})`;
+/** The no-data class's name, the same in the legend and the tooltip. */
+const naText = (lens) => lens.naLabel || (SCOPE.env && lens.states ? 'No booth data' : 'No data (NA)');
 
-function fills(vals, sc, cs, st, mask, naAcs) {
+/**
+ * RGBA per cell. drawn (optional): {na: NA cells drawn, present: category codes drawn} for the legend;
+ * hatch (optional): collects the NA cells of the selection (team environments hatch them).
+ */
+function fills(vals, sc, cs, st, mask, naAcs, hatch, drawn) {
   const out = new Uint8Array(cs.n * 4);
   const a1 = Math.round(st.opacity * 255);
   const a0 = Math.round(st.opacity * 255 * 0.32);
   for (let i = 0; i < cs.n; i++) {
     const c = vals ? colourOf(vals[i], sc) : null;
     if (!c) {
-      // NA (the cell's flag, or its AC's booth data incomplete): faint grey (other missing cells stay clear)
-      if ((vals && vals.na && vals.na[i]) || (naAcs && naAcs.has(cs.a[i]))) { out.set(NA_GREY, 4 * i); out[4 * i + 3] = Math.round((mask && !mask[i] ? a0 : a1) * 0.75); } else out[4 * i + 3] = 0;
+      // NA (the cell's flag, or its AC's booth data incomplete) (other missing cells stay clear)
+      if ((vals && vals.na && vals.na[i]) || (naAcs && naAcs.has(cs.a[i]))) {
+        out.set(NA_TONE.rgb, 4 * i); out[4 * i + 3] = Math.round((mask && !mask[i] ? a0 : a1) * NA_TONE.k);
+        if (hatch && (!mask || mask[i])) hatch.push(i);
+        if (drawn) drawn.na++;
+      } else out[4 * i + 3] = 0;
       continue;
     }
     const [r, g, b] = rgba(c);
+    if (drawn && sc.cat) drawn.present.add(vals[i]);
     let a = mask && !mask[i] ? a0 : a1;
     if (sc.faintFirst && vals[i] < sc.breaks[0]) a = Math.round(a * 0.3);
     out[4 * i] = r; out[4 * i + 1] = g; out[4 * i + 2] = b; out[4 * i + 3] = a;
@@ -300,8 +324,12 @@ async function paint(v, lens, st, { scaleFrom } = {}) {
       sc = shared || scaleFrom || hexScale(vals, cs, lens, st, mask);
       scopeLabel = st.sel ? unit(st.sel).name : 'the hexagons in view';
       const naAcs = naAcsOf(lens);
-      if (sc) sc.na = naAcs || vals.na ? lens.naLabel || 'No data (NA)' : '';
-      v.setHexes({ cs, fill: fills(vals, sc, cs, st, mask, naAcs), elev: st.threeD ? elevations(vals, sc, cs) : null, threeD: st.threeD, lines: st.hexLines, version: ++ver });
+      const hatch = SCOPE.env ? [] : null;
+      const drawn = { na: 0, present: new Set() };
+      const fill = fills(vals, sc, cs, st, mask, naAcs, hatch, sc ? drawn : null);
+      // the legend lists what is drawn: the NA swatch only with NA cells, categories only with cells of theirs
+      if (sc && !shared) { sc.na = drawn.na ? naText(lens) : ''; sc.present = sc.cat ? drawn.present : null; } // a shared scale keeps the main map's
+      v.setHexes({ cs, fill, elev: st.threeD ? elevations(vals, sc, cs) : null, threeD: st.threeD, lines: st.hexLines, version: ++ver, hatch });
       v.setUnitColours(st.level, null);
     } else {
       v.setHexes({ cs, fill: cs && mask ? outlineFill(cs, mask) : null, elev: null, threeD: false, lines: true, version: ++ver });
@@ -313,7 +341,12 @@ async function paint(v, lens, st, { scaleFrom } = {}) {
         if (st.scale === 'india' && sc) sc.rel = false;
         scopeLabel = `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ` across ${SCOPE.name}`}`;
         const colours = new Map();
-        if (sc) U[st.level].forEach((u) => { const c = colourOf(uvals[u.id], sc); if (c) colours.set(u.id, c); });
+        // team environments: an election unit with no value has no booth data: drawn and listed as NA
+        const naUnits = SCOPE.env && sc && lens.states ? U[st.level].filter((u) => (!scoped || scoped.has(st.level === 'state' ? u.id : u.st)) && !Number.isFinite(uvals[u.id])) : [];
+        const present = new Set();
+        if (sc) U[st.level].forEach((u) => { const c = colourOf(uvals[u.id], sc); if (c) { colours.set(u.id, c); present.add(uvals[u.id]); } });
+        for (const u of naUnits) colours.set(u.id, naCss(1));
+        if (sc && !shared) { sc.na = naUnits.length ? naText(lens) : ''; sc.present = sc.cat ? present : null; }
         v.setUnitColours(st.level, colours);
       } else v.setUnitColours(st.level, null);
     }
@@ -666,12 +699,12 @@ ctx.act = {
     else if (id === 'home') clearSelection();
     else if (id === 'full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
     else if (id === '3d') S.set({ threeD: !st.threeD });
-    else if (id === 'compare') S.set({ compare: st.compare ? null : { kind: lensOf(st).years.length >= 2 ? 'year' : 'basemap', value: defaultCompareValue(lensOf(st).years.length >= 2 ? 'year' : 'basemap', st) } });
+    else if (id === 'compare') { const k = (lensOf(st).years || []).length >= 2 ? 'year' : 'basemap'; S.set({ compare: st.compare ? null : { kind: k, value: defaultCompareValue(k, st) } }); }
     else if (id === 'png') {
       toast('Preparing image…', { spin: true });
       const lens = lensOf(st);
       const place = st.sel ? unit(st.sel).name : SCOPE.name;
-      await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel, ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' })].filter(Boolean).join(' · ') });
+      await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' })].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
     else if (id === 'measure') S.set({ measuring: !st.measuring });
@@ -699,11 +732,14 @@ ctx.act = {
     else if (action === 'about') S.set({ panel: 'about' });
     else if (action === 'csv' && rt.list) {
       const { level, rows, lens } = rt.list;
-      EX().then((m) => m.csv(`${st.sel ? unit(st.sel).name : SCOPE.name}_${level}_${lens.id}`, ['rank', 'name', 'number', 'state', 'key', `${lens.title} (${lens.unitLabel})`],
-        rows.map((r, i) => [i + 1, r.u.name, r.u.no ?? '', U.state[r.u.st]?.name ?? r.u.name, r.u.key, Number.isFinite(r.v) ? (lens.categorical ? lens.series.categories[r.v].label : r.v) : ''])));
+      const cat = lens.categorical; // categorical lists are grouped by category, not ranked
+      // shares are written as fractions (0–1), as stored; the header says so rather than "%"
+      const unitCol = lens.format === 'pct' && !lens.pctChange ? (lens.mode === 'change' ? 'change in share, 0–1' : 'share, 0–1') : lens.unitLabel;
+      EX().then((m) => m.csv(`${st.sel ? unit(st.sel).name : SCOPE.name}_${level}_${lens.id}`, [...(cat ? [] : ['rank']), 'name', 'number', 'state', 'key', `${lens.title}${unitCol ? ` (${unitCol})` : ''}`],
+        rows.map((r, i) => [...(cat ? [] : [i + 1]), r.u.name, r.u.no ?? '', U.state[r.u.st]?.name ?? r.u.name, r.u.key, Number.isFinite(r.v) ? (cat ? lens.series.categories[r.v].label : r.v) : ''])));
     } else if (action === 'csvcompare' && rt.compareRows) {
       const { pins: ps, rows } = rt.compareRows;
-      EX().then((m) => m.csv('pinned_places', ['variable', 'year', ...ps.map((p) => unit(p).name)], rows.map((r) => [r.s.label, periodLabel(r.y), ...r.vals.map((v) => (v == null ? '' : r.s.type === 'categorical' ? r.s.categories[v]?.label ?? '' : v))])));
+      EX().then((m) => m.csv('pinned_places', ['variable', 'year', ...ps.map((p) => unit(p).name)], rows.map((r) => [r.s.label, periodLabel(r.y, false, r.s.period), ...r.vals.map((v) => (v == null ? '' : r.s.type === 'categorical' ? r.s.categories[v]?.label ?? '' : v))])));
     } else if (action === 'geojson') downloadHexes();
   },
 };
@@ -803,7 +839,8 @@ function wireMap() {
     } else if (p.unit != null && !lens.none) {
       unitValues(st.level, lens, U).then((vals) => {
         if (hoverUnit === p.unit && vals) {
-          const extra = `<div class="t3"><b>${fmtValue(vals[p.unit], lens)}</b> ${lens.unitLabel}</div>`;
+          const na = SCOPE.env && lens.states && !Number.isFinite(vals[p.unit]) && rt.legend?.sc?.na;
+          const extra = na ? `<div class="t3">${esc(na)}</div>` : `<div class="t3"><b>${fmtValue(vals[p.unit], lens)}</b> ${lens.unitLabel}</div>`;
           if (!tip.innerHTML.includes('t3')) tip.innerHTML += extra;
         }
       });
@@ -824,7 +861,7 @@ function wireMap() {
     const st = S.get();
     if (st.measuring) return; // clicks add ruler points instead of selecting
     const p = view.pick(e.point, st.level);
-    const inSel = p.hex != null && ctx.cs && (!st.sel || ctx.cs[LEVEL_FIELD[st.sel.level]][p.hex] === st.sel.id);
+    const inSel = p.hex != null && ctx.cs && (st.sel ? ctx.cs[LEVEL_FIELD[st.sel.level]][p.hex] === st.sel.id : p.unit == null || hexFirst());
     // pick order: pin, filled catchment, hexagon, outlined catchment, unit
     const bt = boothTarget(e.point, p.hex != null && inSel);
     if (bt) {
@@ -861,6 +898,19 @@ function wireMap() {
   grip.addEventListener('pointerup', () => { dragging = false; });
 }
 
+/**
+ * With nothing selected, does a click on a hexagon open its card (else it selects the place under it)? Where the
+ * home view draws no hexagons (India), any drawn hexagon does; where it does (a state's environment), only once
+ * zoomed in a step past the home view, to the next resolution: the first clicks pick places, as on India's.
+ */
+function hexFirst() {
+  const z0 = cfg.hex.auto_zoom?.[String(cfg.hex.resolutions[0])];
+  const home = view.map.cameraForBounds([[HOME[0], HOME[1]], [HOME[2], HOME[3]]], { padding: homePadding() })?.zoom;
+  if (home == null || z0 == null || home < z0) return true;
+  const z1 = cfg.hex.auto_zoom?.[String(cfg.hex.resolutions[1])] ?? home + 1;
+  return view.map.getZoom() >= Math.max(home + 1, z1);
+}
+
 // value cache for hex tooltips (main lens values of the current cells)
 let tipVals = null;
 function hexTipValue(i, lens) {
@@ -869,7 +919,7 @@ function hexTipValue(i, lens) {
     hexValues(ctx.cs, lens).then((v) => { if (tipVals) tipVals.vals = v; });
   }
   const v = tipVals.vals ? tipVals.vals[i] : null;
-  if (tipVals.vals?.na?.[i]) return `<div class="t3">${lens.naLabel || 'No data (NA)'}</div>`;
+  if (tipVals.vals && !Number.isFinite(v) && (tipVals.vals.na?.[i] || naAcsOf(lens)?.has(ctx.cs.a[i]))) return `<div class="t3">${esc(naText(lens))}</div>`;
   return v == null ? '' : `<div class="t3"><b>${fmtValue(v, lens)}</b> ${lens.unitLabel}</div>`;
 }
 

@@ -197,11 +197,14 @@ const stateLabel = (key) => units()?.state?.find((u) => u.key === key)?.name || 
 const years = (s) => {
   const y = s.years || [];
   if (!y.length) return '';
-  return y.length > 1 ? `${periodLabel(y[0])}–${periodLabel(y[y.length - 1])}` : periodLabel(y[0]);
+  return y.length > 1 ? `${periodLabel(y[0], false, s.period)}–${periodLabel(y[y.length - 1], false, s.period)}` : periodLabel(y[0], false, s.period);
 };
 const unitOf = (s) => (s.type === 'categorical' ? 'categories' : s.unit || (s.format === 'pct' ? '%' : ''));
 const resOf = (s) => Object.keys(s.res_years || {}).map(Number).filter((r) => Number.isFinite(r)).sort((a, b) => a - b);
-const yearsOf = (ss) => [...new Set(ss.flatMap((s) => s.years || []))].sort((a, b) => a - b).map((y) => periodLabel(y)).join(' · ');
+const yearsOf = (ss) => {
+  const per = ss.length && ss.every((s) => s.period === ss[0].period) ? ss[0].period : null; // only a period all share
+  return [...new Set(ss.flatMap((s) => s.years || []))].sort((a, b) => a - b).map((y) => periodLabel(y, false, per)).join(' · ');
+};
 
 /** "N cities" from a note that says so ("eight cities") or that ends with a list of names. */
 function cityInfo(note) {
@@ -226,7 +229,9 @@ function coverage(s) {
     }
     for (const x of allSeries()) {
       let c;
-      if (x.states?.length) {
+      const own = x.coverage; // the build's own coverage: {label: "5 districts", areas: [names]} (a part of the area)
+      if (own?.label) c = { kind: 'part', label: own.label, title: own.areas?.length ? `Covers ${own.areas.join(', ')} only` : `Covers ${own.label} only` };
+      else if (x.states?.length) {
         const names = x.states.map(stateLabel);
         c = { kind: 'state', label: names.length > 2 ? `${names.length} states` : names.join(', '), title: `Covers ${names.join(', ')} only` };
       } else if (x.sparse) {
@@ -242,7 +247,7 @@ function coverage(s) {
 
 function haystack(s) {
   const cov = coverage(s);
-  return [s.label, s.id, s.group, s.note, unitOf(s), cov.label, cov.title, ...(s.menu || []), ...(s.states || []).map(stateLabel)].join(' ').toLowerCase();
+  return [s.label, s.id, s.group, s.note, unitOf(s), cov.label, cov.title, ...(s.aka || []), ...(s.menu || []), ...(s.states || []).map(stateLabel)].join(' ').toLowerCase();
 }
 const matches = (s, terms) => !terms.length || terms.every((t) => haystack(s).includes(t));
 
@@ -306,10 +311,12 @@ function catalog() {
       themes.get(s.group).push(s);
     }
   }
-  // houses A–Z (Assembly, Lok Sabha); in a house the hexagon series first, then results latest first
+  // houses A–Z (Assembly, Lok Sabha); in a house the hexagon series first (the house's own list, then its named
+  // hexagon lists A–Z, e.g. "Electors by group"), then the results lists ("<year> results") latest first
+  const rank = ([k, ss]) => (k === '' ? 0 : hexList(ss) ? 1 : 2);
   for (const t of states.values()) {
     t.houses = new Map([...t.houses.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([h, subs]) => [h, new Map([...subs.entries()].sort((a, b) => (a[0] !== '') - (b[0] !== '') || b[0].localeCompare(a[0])))]));
+      .map(([h, subs]) => [h, new Map([...subs.entries()].sort((a, b) => rank(a) - rank(b) || (rank(a) === 1 ? a[0].localeCompare(b[0]) : b[0].localeCompare(a[0]))))]));
     t.n = [...t.houses.values()].reduce((a, subs) => a + [...subs.values()].reduce((b, ss) => b + ss.length, 0), 0);
   }
   const themeList = [...themes.entries()].sort((a, b) => groupRank(a[0]) - groupRank(b[0]) || a[0].localeCompare(b[0]));
@@ -327,6 +334,8 @@ function stateOrder() {
 }
 
 const houseKey = (house, sub) => `${house}${SEP}${sub}`;
+/** A list of hexagon series (not unit-only AC/PC results). */
+const hexList = (ss) => ss.some((s) => !s.unit_levels);
 const subLabel = (sub, ss) => sub || yearsOf(ss);
 const houseLabel = (st, hk) => {
   const [house, sub] = hk.split(SEP);
@@ -467,7 +476,7 @@ function columns(path = ui.path) {
       const rows = [];
       for (const [house, subs] of t.houses) {
         rows.push({ head: house });
-        for (const [k, ss] of subs) rows.push(item(houseKey(house, k), subLabel(k, ss), { n: `${ss.length}`, tag: k ? '' : 'Hexagons', next: true }));
+        for (const [k, ss] of subs) rows.push(item(houseKey(house, k), subLabel(k, ss), { n: `${ss.length}`, tag: hexList(ss) ? 'Hexagons' : '', next: true }));
       }
       cols.push({ title: 'House · year', lv: 3, rows });
       const [house, k] = String(c2 || '').split(SEP);

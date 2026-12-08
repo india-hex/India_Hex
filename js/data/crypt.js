@@ -68,13 +68,23 @@ export function forget(env) {
   for (const s of stores()) { try { s.removeItem(slot(env)); } catch { /* storage blocked */ } }
 }
 
-async function keyFile(base) {
-  const r = await fetch(`${base}key.json`, { cache: 'no-cache' });
-  if (!r.ok) throw new Error(`key.json: ${r.status}`);
-  const k = await r.json();
-  if (k.format !== FORMAT || k.kdf !== KDF) throw new Error(`key.json: unsupported format ${k.format} / ${k.kdf}`);
-  return k;
+const keyFiles = new Map(); // base -> Promise<key.json> (read once per page)
+function keyFile(base) {
+  if (!keyFiles.has(base)) {
+    const p = fetch(`${base}key.json`, { cache: 'no-cache' }).then(async (r) => {
+      if (!r.ok) throw new Error(`key.json: ${r.status}`);
+      const k = await r.json();
+      if (k.format !== FORMAT || k.kdf !== KDF) throw new Error(`key.json: unsupported format ${k.format} / ${k.kdf}`);
+      return k;
+    });
+    p.catch(() => keyFiles.delete(base));
+    keyFiles.set(base, p);
+  }
+  return keyFiles.get(base);
 }
+
+/** Fetch key.json ahead (while the passphrase is typed). */
+export function warm(base) { keyFile(base).catch(() => {}); }
 
 /** PBKDF2-HMAC-SHA256 to a 32-byte master key, HKDF-SHA256 to 96 bytes (pipeline/crypt.py derive). */
 async function deriveBytes(passphrase, salt, iterations) {
@@ -109,7 +119,7 @@ async function opens(keys, kj) {
  * Open an environment with the team passphrase. Resolves to a session; rejects with Error('bad-passphrase')
  * when the passphrase does not open it (other errors: the data could not be loaded).
  */
-export async function unlock(baseUrl, env, passphrase, { remember = false } = {}) {
+export async function unlock(baseUrl, env, passphrase, { remember = false, prefetch = [] } = {}) {
   if (!subtle) throw new Error('no-webcrypto');
   const pass = normalise(passphrase);
   if (!pass) throw new Error('bad-passphrase');
@@ -120,14 +130,14 @@ export async function unlock(baseUrl, env, passphrase, { remember = false } = {}
   forget(env);
   try { (remember ? localStorage : sessionStorage).setItem(slot(env), toB64(raw)); } catch { /* this page only */ }
   raw.fill(0);
-  return open(baseUrl, env, keys);
+  return open(baseUrl, env, keys, prefetch);
 }
 
 /**
  * A session from the keys this browser stored at the last unlock (sessionStorage, then localStorage), or null
  * when there are none or they no longer open the data (they are then forgotten).
  */
-export async function restore(baseUrl, env) {
+export async function restore(baseUrl, env, { prefetch = [] } = {}) {
   if (!subtle) return null;
   let b = null;
   for (const s of stores()) {
@@ -138,14 +148,24 @@ export async function restore(baseUrl, env) {
   let raw = null;
   try { raw = fromB64(b); } catch { /* not base64 */ }
   if (!raw || raw.length !== 96) { forget(env); return null; }
-  const kj = await keyFile(baseUrl);
   const keys = await importKeys(raw);
   raw.fill(0);
-  if (!(await opens(keys, kj))) { forget(env); return null; }
-  return open(baseUrl, env, keys);
+  const session = open(baseUrl, env, keys, prefetch); // its first files download while key.json is checked
+  if (!(await opens(keys, await keyFile(baseUrl)))) { forget(env); return null; }
+  return session;
 }
 
-async function open(base, env, keys) {
+/** gzip-compressed plaintext (a writer may compress JSON before sealing it) -> the original bytes. */
+async function inflate(pt) {
+  if (pt.length < 2 || pt[0] !== 0x1f || pt[1] !== 0x8b || typeof DecompressionStream === 'undefined') return pt;
+  return new Uint8Array(await new Response(new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+
+/**
+ * A session: decrypting fetch() over the environment's files. `prefetch`: logical paths (with their ?v=) that
+ * are fetched at once, each taken by the first plain read of the same path (no second download).
+ */
+function open(base, env, keys, prefetch = []) {
   const mac = async (...parts) => new Uint8Array(await subtle.sign('HMAC', keys.mac, concat(parts.map(bytes))));
   const names = new Map();
   const name = (logical) => {
@@ -175,9 +195,17 @@ async function open(base, env, keys) {
     return pt;
   };
 
-  const r = await fetch(await urlOf('ivs.json'), { cache: 'no-cache' });
-  if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
-  const ivs = JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
+  // the nonces of the .bin files: needed by the first hexagon read, not before (JSON files go ahead meanwhile)
+  const ivsP = urlOf('ivs.json').then((u) => fetch(u, { cache: 'no-cache' })).then(async (r) => {
+    if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
+    return JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
+  });
+  ivsP.catch(() => {});
+  const early = new Map(); // logical path + query -> Promise<Response | null>
+  for (const p of prefetch) {
+    const { logical, query } = split(p);
+    if (!early.has(logical + query)) early.set(logical + query, urlOf(logical, query).then((u) => fetch(u, query ? {} : { cache: 'no-cache' })).catch(() => null));
+  }
 
   const part = (pt, s, e, total, logical) => new Response(pt, {
     status: 206,
@@ -199,11 +227,14 @@ async function open(base, env, keys) {
     const isBin = logical.endsWith('.bin');
     let nonce = null;
     if (isBin) {
+      const ivs = await ivsP;
       if (!ivs[logical]) return new Response(null, { status: 404, statusText: 'Not Found' });
       nonce = fromB64(ivs[logical]);
       if (range) headers.set('Range', range.suffix ? `bytes=-${range.suffix + 15}` : `bytes=${range.start - (range.start % 16)}-${range.end ?? ''}`);
     }
-    const r = await fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) });
+    const pre = !range && !init.cache && early.has(logical + query) ? early.get(logical + query) : null;
+    if (pre) early.delete(logical + query);
+    const r = (pre && (await pre)) || (await fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) }));
     if (r.status === 416) return new Response(null, { status: 416, headers: { 'Content-Range': r.headers.get('Content-Range') || '' } });
     if (!r.ok) return new Response(null, { status: r.status, statusText: r.statusText });
     const body = new Uint8Array(await r.arrayBuffer());
@@ -220,7 +251,7 @@ async function open(base, env, keys) {
       return part(pt.subarray(want - from), want, last, total, logical);
     }
 
-    const pt = isBin ? await wholeBin(logical, nonce, body) : await gcmOpen(logical, body);
+    const pt = isBin ? await wholeBin(logical, nonce, body) : await inflate(await gcmOpen(logical, body));
     if (range && !isBin) {
       const total = pt.length;
       const s = range.suffix ? Math.max(0, total - range.suffix) : range.start;

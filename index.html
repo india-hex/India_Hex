@@ -77,6 +77,10 @@
     </section>
   </div>
 
+  <!-- team environments (config.json "environments", kept in step): their passphrase screen shows from here
+       at once, before the map libraries and config.json (js/data/env.js) -->
+  <script type="application/json" id="environments">[{"id": "kapoc", "label": "Karnataka", "badge": "POC", "base": "../data-kapoc/", "lock": true}]</script>
+  <script type="module" async src="js/data/env.js"></script>
   <script src="vendor/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj"></script>
   <script src="vendor/h3-js.umd.js" integrity="sha384-nKUDlg+fT0U/eEt4KWP9n034kLe/eVj6k7CVjbu6qfRhJdEyinlGajS9+9AU+UZ5"></script>
   <script src="vendor/deck.gl.min.js" integrity="sha384-tEG529toczQRv/bqd2PyHy5vTO49FMjQri0c1oB44gSkYiNouZz8L9yNTVx0YGl+"></script>

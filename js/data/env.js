@@ -30,6 +30,67 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 /** The environment's name with its badge in small subscript: Karnataka<sub>POC</sub>. */
 export const envName = (e) => `${esc(e.label)}${e.badge ? `<sub class="env-badge">${esc(e.badge)}</sub>` : ''}`;
 
+// ---- early boot ----------------------------------------------------------------------------------
+// index.html loads this module on its own, ahead of the map libraries and config.json, so a team
+// environment's passphrase screen shows at once (from the environments index.html declares) and its data
+// starts downloading while the passphrase is typed: key.json at once; after the keys, config.json and the
+// first view's files (the version and level remembered from the last visit) in parallel.
+const HINT = (id) => `ihx.boot.${id}`;
+
+function declared() {
+  try { return JSON.parse(document.getElementById('environments')?.textContent || '[]'); } catch { return []; }
+}
+
+/** The files the first view reads, as the app will ask for them (config.json; with a hint, its versioned files). */
+function bootFiles(id) {
+  let h = null;
+  try { h = JSON.parse(localStorage.getItem(HINT(id)) || 'null'); } catch { /* storage off */ }
+  const out = ['config.json'];
+  if (h?.v) {
+    const q = `?v=${h.v}`;
+    const level = new URLSearchParams(location.hash.slice(1)).get('l') || h.level;
+    out.push(`data/units.json${q}`, `data/boundaries/state.json${q}`);
+    if (level && level !== 'state' && /^[a-z]+$/.test(level)) out.push(`data/boundaries/${level}.json${q}`);
+    if (h.res) out.push(`data/hex/h${h.res}/manifest.json${q}`);
+  }
+  return out;
+}
+
+const storedKey = (id) => {
+  for (const k of ['sessionStorage', 'localStorage']) { try { if (window[k].getItem(`ihx.k.${id}`)) return true; } catch { /* storage off */ } }
+  return false;
+};
+
+/** A session for an environment: plain files, stored keys (no passphrase screen), or the passphrase screen. */
+async function openSession(env) {
+  if (!env.lock) {
+    return {
+      response: (p, init) => fetch(env.base + p, init),
+      json: (p) => fetch(env.base + p, { cache: 'no-cache' }).then((r) => r.json()),
+    };
+  }
+  const cryptP = import('./crypt.js');
+  const files = bootFiles(env.id);
+  if (storedKey(env.id)) { // keys kept from the last unlock (crypt.js): no passphrase screen at all
+    const s = await (await cryptP).restore(env.base, env.id, { prefetch: files }).catch(() => null);
+    if (s) return s;
+  }
+  cryptP.then((c) => c.warm(env.base)).catch(() => {});
+  return gate(env, async (pass, remember) => {
+    const s = await (await cryptP).unlock(env.base, env.id, pass, { remember, prefetch: files });
+    const config = s.json('config.json');
+    await config; // the data opens: a failure shows on this screen
+    return { ...s, config };
+  });
+}
+
+let EARLY = null;
+(() => {
+  const id = typeof document !== 'undefined' ? envId() : '';
+  const env = id ? declared().find((e) => e.id === id && e.base) : null;
+  if (env) EARLY = { env, session: openSession(env) };
+})();
+
 /**
  * The config the app runs on: India's (`app`) or, after unlocking, the environment's own. Settings the
  * environment's config leaves out (site, basemaps, overlays, features, ui, ...) come from the app's.
@@ -38,22 +99,19 @@ export async function openEnv(app) {
   const id = envId();
   const env = id ? (app.environments || []).find((e) => e.id === id && e.base) : null;
   if (!env) {
+    document.querySelector('.env-gate')?.remove();
     if (id) history.replaceState(null, '', envHref(''));
     return finish(app, app, null);
   }
   let session;
-  if (env.lock) {
-    const crypt = await import('./crypt.js');
-    session = await crypt.restore(env.base, env.id).catch(() => null);
-    if (!session) session = await gate(env, (pass, remember) => crypt.unlock(env.base, env.id, pass, { remember }));
-  } else {
-    session = {
-      response: (p, init) => fetch(env.base + p, init),
-      json: (p) => fetch(env.base + p, { cache: 'no-cache' }).then((r) => r.json()),
-    };
+  if (EARLY && EARLY.env.base === env.base && !!EARLY.env.lock === !!env.lock) session = await EARLY.session;
+  else {
+    document.querySelector('.env-gate')?.remove(); // index.html declared it otherwise: the config decides
+    session = await openSession(env);
   }
   useSession(session);
-  const cfg = await session.json('config.json');
+  const cfg = await (session.config || session.json('config.json'));
+  try { localStorage.setItem(HINT(env.id), JSON.stringify({ v: cfg.version, level: cfg.defaults?.level || app.defaults?.level, res: (cfg.hex || app.hex)?.resolutions?.[0] })); } catch { /* storage off */ }
   return finish(cfg, app, env);
 }
 
@@ -135,6 +193,11 @@ export function decorateEnv() {
 
 const AUDIT = { Ready: 'ok', 'Use with care': 'care', 'Do not use yet': 'no', 'India Hex': 'ih' };
 
+/** The data team's verdict on a variable: for one year when given (audit_by_year), else its overall one; '' when none. */
+export const auditOf = (s, year) => (s ? (year != null && s.audit_by_year?.[String(year)]) || s.audit || '' : '');
+
 /** The data team's audit verdict on a variable (team environments), as a small badge; '' when none. */
-export const auditBadge = (s) => (s.audit
-  ? `<span class="ex-aud ${AUDIT[s.audit] || 'care'}" title="${esc([s.audit, s.method].filter(Boolean).join(' · '))}">${esc(s.audit)}</span>` : '');
+export const auditBadge = (s, year) => {
+  const a = auditOf(s, year);
+  return a ? `<span class="ex-aud ${AUDIT[a] || 'care'}" title="${esc([a, a === 'India Hex' ? '' : s.method].filter(Boolean).join(' · '))}">${esc(a)}</span>` : '';
+};

@@ -8,7 +8,7 @@
 import { esc, legendNum, legendTicks, periodLabel } from '../scales.js';
 import { lensOf, allSeries, seriesById } from '../lens.js';
 import { units } from '../data/units.js';
-import { SCOPE } from '../data/env.js';
+import { SCOPE, auditBadge } from '../data/env.js';
 import { boothElections, boothColour } from '../booths.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
 
@@ -257,7 +257,7 @@ function renderBar() {
   if (s && s.density && f.density_toggle) chips.push(`<button class="chip${lens.density ? ' on' : ''}" data-k="density" title="Divide by area">Per km²</button>`);
   if (s && !lens.categorical && !lens.fixedBreaks) chips.push(`<button class="chip${st.scale === 'india' ? ' on' : ''}" data-k="scale" data-v="${st.scale === 'india' ? 'relative' : 'india'}" title="${st.scale === 'india' ? `Same colour breaks everywhere in ${SCOPE.name} (click for breaks relative to the view)` : `Colour breaks relative to the view (click for All-${SCOPE.name} breaks)`}">${st.scale === 'india' ? `All-${SCOPE.name} scale` : 'Relative scale'}</button>`);
   document.getElementById('lbRow').innerHTML = `
-    <button class="var-btn" id="varBtn" aria-haspopup="dialog" aria-controls="explorer" aria-expanded="${isExplorerOpen()}" title="Choose what the map shows (/)"><span class="vk">Map shows</span><span class="vv">${esc(s ? s.label : 'Choose a variable')}</span>${I.chev}</button>
+    <button class="var-btn" id="varBtn" aria-haspopup="dialog" aria-controls="explorer" aria-expanded="${isExplorerOpen()}" title="Choose what the map shows (/)"><span class="vk">Map shows</span><span class="vv">${esc(s ? s.label : 'Choose a variable')}</span>${s ? auditBadge(s, lens.year) : ''}${I.chev}</button>
     ${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}`;
   document.getElementById('lensbar').classList.toggle('empty', !s);
   updateLegend();
@@ -292,10 +292,11 @@ export function legendHTML() {
   const { sc, scopeLabel } = lg;
   const part = '';
   const na = sc.na ? `<span class="na"><i></i>${esc(sc.na)}</span>` : '';
-  const when = lens.year ? (lens.mode === 'change' ? `${periodLabel(lens.from)}–${periodLabel(lens.year)}` : periodLabel(lens.year)) : '';
+  const per = lens.series?.period;
+  const when = lens.year ? (lens.mode === 'change' ? `${periodLabel(lens.from, false, per)}–${periodLabel(lens.year, false, per)}` : periodLabel(lens.year, false, per)) : '';
   if (sc.cat) {
     const full = `${lens.title}.${lens.note ? ` ${lens.note}.` : ''}`;
-    return `<div class="cats">${sc.shown.map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('')}${na}</div>
+    return `<div class="cats">${sc.shown.filter((i) => !sc.present || sc.present.has(i)).map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('')}${na}</div>
       ${when ? `<div class="lnote" title="${esc(full)}">${esc(when)}</div>` : ''}${caveat}`;
   }
   // D6: scope and method on the note line, the true extremes (0 for counts and shares) at the ends
@@ -374,7 +375,7 @@ export function renderTimeline() {
     <div class="years">${lens.years.map((y) => {
     let cls = y === lens.year ? 'on' : '';
     if (lens.mode === 'change') { if (y === lens.from) cls = 'from'; else if (y > lens.from && y < lens.year) cls = 'span'; }
-    return `<button data-year="${y}" class="${cls}" ${lens.mode === 'change' && y < lens.year ? 'title="Set as the start"' : ''}>${periodLabel(y, true)}</button>`;
+    return `<button data-year="${y}" class="${cls}" ${lens.mode === 'change' && y < lens.year ? 'title="Set as the start"' : ''}>${periodLabel(y, true, lens.series?.period)}</button>`;
   }).join('')}</div>`;
   el.querySelector('.years .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -406,11 +407,17 @@ function renderCompareBar() {
   if (!st.compare) { bar.hidden = true; return; }
   bar.hidden = false;
   const lens = lensOf(st);
-  const kinds = [['year', 'Year', lens.years.length >= 2], ['variable', 'Variable', true], ['basemap', 'Map style', true]];
+  const years = lens.years || []; // none: boundaries only
+  const kinds = [['year', 'Year', years.length >= 2], ['variable', 'Variable', true], ['basemap', 'Map style', true]];
   let opts = '';
-  if (st.compare.kind === 'year') opts = lens.years.map((y) => `<option value="${y}" ${String(y) === st.compare.value ? 'selected' : ''}>${periodLabel(y)}</option>`).join('');
+  if (st.compare.kind === 'year') opts = years.map((y) => `<option value="${y}" ${String(y) === st.compare.value ? 'selected' : ''}>${periodLabel(y, false, lens.series?.period)}</option>`).join('');
   else if (st.compare.kind === 'basemap') opts = visibleBasemaps().map((b) => `<option value="${b.id}" ${b.id === st.compare.value ? 'selected' : ''}>${esc(b.label)}</option>`).join('');
-  else opts = allSeries().map((s) => `<option value="${s.id}" ${s.id === st.compare.value ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
+  else { // one group per theme or election ("Karnataka Lok Sabha 2024 results"): many share a label (Winner)
+    const groups = new Map();
+    for (const s of allSeries()) { const g = s.group || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
+    const opt = (s) => `<option value="${s.id}" ${s.id === st.compare.value ? 'selected' : ''}>${esc(s.audit ? `${s.label} · ${s.audit}` : s.label)}</option>`;
+    opts = [...groups].map(([g, ss]) => (g ? `<optgroup label="${esc(g)}">${ss.map(opt).join('')}</optgroup>` : ss.map(opt).join(''))).join('');
+  }
   bar.innerHTML = `<span>Right side</span>
     <select id="cmpKind">${kinds.filter((k) => k[2]).map(([k, l]) => `<option value="${k}" ${k === st.compare.kind ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select id="cmpValue">${opts}</select><button class="x" title="Close compare">✕</button>`;

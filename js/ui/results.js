@@ -4,7 +4,7 @@
 //   resultsBlock(st, lens)   the unit card for a selected AC or PC: the election on the map (its state,
 //                            house and year), or one line per house for the state's latest election
 //   initResults(ctx)         event wiring (top-N control, switching the map to an election)
-import { esc } from '../scales.js';
+import { esc, compact } from '../scales.js';
 import { xfetch } from '../data/shards.js';
 import { units, unit } from '../data/units.js';
 import { seriesById, lensOf } from '../lens.js';
@@ -20,6 +20,8 @@ const TOPN = [3, 4, 5];
 const n = (x) => (x == null ? '–' : Math.round(x).toLocaleString('en-IN'));
 const pc = (x, d = 1) => (x == null || !Number.isFinite(x) ? '–' : `${x.toFixed(d)}%`);
 const mpp = (x) => (x == null ? '–' : `${x.toFixed(Math.abs(x) < 1 ? 2 : 1)} pp`);
+/** Winning margin in pp, rounded once: from the votes when the unit has them (the stored mp is already rounded). */
+const marginPP = (u) => (u.m != null && u.tv ? (100 * u.m) / u.tv : u.mp);
 const sgn = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±');
 
 function topN() {
@@ -86,13 +88,26 @@ function title(el, level) {
   return t;
 }
 
-/** The map series to show an election: the hexagon election's lead series if there is one, else results Winner. */
+/** True when a series has hexagon values for this year at some resolution. */
+const hexHas = (s, y) => Object.values(s.res_years || {}).some((ys) => ys.includes(y));
+
+/**
+ * The map series to show an election: the hexagon election's lead series if there is one, else results Winner.
+ * The lead series is `<prefix>lead`; a dataset without one uses its categorical party series with hexagons that
+ * year (a featured one first, then catalogue order; a yes/no series is not a lead).
+ */
 function seriesFor(el) {
   for (const [prefix, p] of Object.entries(CFG.results.prefixes || {})) {
-    if (p.state === el.state && p.house === el.house) {
-      const s = seriesById(`${prefix}lead`);
-      if (s && s.years.includes(el.year)) return s.id;
+    if (p.state !== el.state || p.house !== el.house) continue;
+    const s = seriesById(`${prefix}lead`);
+    if (s) {
+      if (s.years.includes(el.year)) return s.id;
+      continue;
     }
+    const lead = (x) => x && !x.results && x.type === 'categorical' && x.id.startsWith(prefix) && x.years.includes(el.year)
+      && hexHas(x, el.year) && !(x.categories || []).some((c) => /^(yes|no)$/i.test(c.label));
+    const pick = (CFG.featured || []).map(seriesById).find(lead) || CFG.variables.find(lead);
+    if (pick) return pick.id;
   }
   return `r_${el.key}_win`;
 }
@@ -127,7 +142,7 @@ async function card(el, level, id) {
   const r = u.r ? c.find((x) => x !== w && x[1] === u.r) || [null, u.r, null] : null;
   const verb = seg ? 'led this segment' : agg ? 'led over its ACs' : 'won';
   const who = (x) => (x[0] ? `<b>${esc(x[0])}</b> ${partyTag(f, x[1])}` : `<b>${partyTag(f, x[1])}</b>`);
-  const margin = u.m != null ? `<div class="rs-m">margin <b>${n(u.m)}</b> votes · <b>${mpp(u.mp)}</b>${r ? ` over ${r[0] ? esc(r[0]) : ''} ${partyTag(f, r[1])}` : ''}</div>` : '';
+  const margin = u.m != null ? `<div class="rs-m">margin <b>${n(u.m)}</b> votes · <b>${mpp(marginPP(u))}</b>${r ? ` over ${r[0] ? esc(r[0]) : ''} ${partyTag(f, r[1])}` : ''}</div>` : '';
   const win = `<div class="rs-win">${who(w)} <span class="rs-verb">${verb}</span></div>${margin}`;
   // top N candidates (or parties, for an assembly result summed over a PC), then Others
   const top = c.slice(0, N);
@@ -185,12 +200,55 @@ async function lines(stateKey, level, id) {
     let what = 'no result';
     if (u && u.w) {
       const seg = f.lead; const agg = f.agg;
-      what = `${partyTag(f, u.w)} ${seg ? 'led this segment' : agg ? 'led over its ACs' : 'won'}${u.mp != null ? ` · margin ${mpp(u.mp)}` : ''}`;
+      what = `${partyTag(f, u.w)} ${seg ? 'led this segment' : agg ? 'led over its ACs' : 'won'}${u.mp != null ? ` · margin ${mpp(marginPP(u))}` : ''}`;
     }
     return `<button class="rs-line" data-rsw="${el.key}" title="Show ${esc(el.state_name)} ${esc(label)} on the map"><span class="rs-lk">${esc(label)}</span><span class="rs-lv">${what}</span><span class="rs-go" aria-hidden="true">›</span></button>`;
   }));
   const as = '';
   return `<section class="rs rs-compact"><div class="rs-h"><span>Election results</span><span class="rs-st">latest</span></div>${rows.join('')}${as}</section>`;
+}
+
+/**
+ * Electors, votes and turnout of a place in the election in effect (the one on the map, else the state's latest),
+ * from the official results, as key figures [{label, txt, unit, tag, res: true}]: an AC or PC, or a whole state
+ * (its seats summed; sel null = the environment's one state). [] elsewhere (districts) or without results.
+ */
+export async function resultFigs(sel, lens) {
+  if (!CFG?.results) return [];
+  const U = units();
+  if (!sel && U.state.length === 1) sel = { level: 'state', id: 0 };
+  if (!sel || !['ac', 'pc', 'state'].includes(sel.level)) return [];
+  const st = U.state[sel.level === 'state' ? sel.id : unit(sel).st];
+  if (!st) return [];
+  const onMap = electionOnMap(lens);
+  const el = onMap && inState(onMap, st.key) ? onMap
+    : elections().filter((e) => inState(e, st.key)).sort((a, b) => b.year - a.year || (a.house === 'VS' ? -1 : 1))[0];
+  if (!el) return [];
+  let u;
+  let seg = false;
+  if (sel.level === 'state') {
+    // the election's own seats (Assembly: ACs, Lok Sabha: PCs), all of them in this state
+    const lvl = el.house === 'LS' ? 'pc' : 'ac';
+    const f = await load(el, lvl);
+    const seats = U[lvl].filter((x) => x.st === st.id);
+    const us = seats.map((x) => f?.u?.[String(x.id)]);
+    if (!seats.length || us.some((x) => !x || x.e == null || x.vp == null || x.tv == null)) return [];
+    const sum = (k) => us.reduce((t, x) => t + x[k], 0);
+    u = { e: sum('e'), vp: sum('vp'), tv: sum('tv') };
+    u.t = u.e ? (100 * u.vp) / u.e : null;
+  } else {
+    const f = await load(el, sel.level);
+    u = f?.u?.[String(sel.id)];
+    seg = !!f?.lead;
+  }
+  if (!u) return [];
+  const tag = `${HOUSE[el.house]} ${el.year}`;
+  const big = (x) => (x == null ? null : x >= 1e5 ? compact(x) : n(x));
+  return [
+    { label: 'Electors', txt: big(u.e), unit: 'electors', tag, res: true },
+    { label: seg ? 'EVM votes' : 'Valid votes', txt: big(u.tv), unit: 'votes', tag, res: true },
+    { label: 'Turnout', txt: u.t == null ? null : pc(u.t), unit: '', tag, res: true },
+  ].filter((x) => x.txt != null);
 }
 
 /** Results for the selected AC or PC (HTML), or '' for other selections and states without results. */
