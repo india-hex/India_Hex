@@ -930,7 +930,7 @@ function wireMenu() {
     ['about', 'About'],
     // environments: India <-> team ones (data/env.js); a team one can also be locked on this browser
     ...cfg.environments.filter((e) => e.id !== (cfg.env || 'india')).map((e) => [`env:${e.id === 'india' ? '' : e.id}`, e.id === 'india' ? `Back to ${e.label}` : envName(e)]),
-    ...(SCOPE.env?.lock ? [['lock', 'Lock team data']] : []),
+    ...(SCOPE.env?.lock ? [['lock', 'Lock']] : []),
     ...(cfg.site.links || []).map((l, i) => [`link${i}`, l.label]), // sibling sites (india_hex.yaml site.links)
     ...(cfg.site.github ? [['github', 'Source on GitHub']] : []),
     ['theme', 'Switch light / dark'],
