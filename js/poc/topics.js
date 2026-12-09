@@ -10,6 +10,8 @@ import { model, readLens } from './model.js';
 import { barPref } from './bar.js';
 
 let CTX = null;
+let OPEN = 'Elections'; // the one open topic (an accordion); Elections at first
+const CHEV = '<svg class="pt-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>';
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
 
@@ -17,6 +19,14 @@ export function initTopics(ctx) {
   CTX = ctx;
   panelHook({ topics });
   document.getElementById('panel').addEventListener('click', (e) => {
+    const h = e.target.closest('[data-ptopic]');
+    if (h) { // one topic open at a time, without redrawing the panel
+      e.preventDefault();
+      const k = h.dataset.ptopic;
+      OPEN = OPEN === k ? '' : k;
+      for (const d of document.querySelectorAll('#panel .pt-card[data-pt]')) d.open = d.dataset.pt === OPEN;
+      return;
+    }
     const b = e.target.closest('[data-pv],[data-pex],[data-pst],[data-pbv]');
     if (!b) return;
     if (b.dataset.pv) { ctx.act.pickVar(b.dataset.pv); if (b.dataset.y) ctx.S.set({ year: +b.dataset.y }); }
@@ -66,16 +76,21 @@ async function topics(st, lens) {
       const r = readLens(lens);
       const views = [['seats', 'Seats'], ['share', `${p.party || ''} vote share`], ['swing', `${p.party || ''} swing`]];
       const extra = await Promise.all(t.vars.filter((id) => M.houseOfId(id) === (p.e?.house || 'ae')).slice(0, 4).map((id) => value(id, sel, p.e?.year)));
-      return `<section class="pt-card pt-el"><div class="pt-h"><span>${esc(t.title)}</span><small>${esc(p.e?.label || '')}</small></div>
+      return `<details class="pt-card pt-el" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, n, p.e?.label || '')}
         <div class="pt-rows">${views.map(([v, l]) => `<button class="pt-row${r?.view === v ? ' on' : ''}" data-pbv="${v}"><span class="pt-l">${esc(l.trim())}</span><span class="pt-v">${ARROW}</span></button>`).join('')}
-        ${extra.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</section>`;
+        ${extra.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
     }
     const vals = await Promise.all(t.vars.slice(0, 6).map((id) => value(id, sel)));
-    return `<section class="pt-card"><div class="pt-h"><span>${esc(t.title)}</span></div>
-      <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</section>`;
+    return `<details class="pt-card" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, n)}
+      <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
   }));
   const place = sel ? escName(units()[sel.level][sel.id].name) : esc(M.cfg.scope_name || '');
   return `${sel ? '' : storiesBlock()}<h2 class="h2">Topics<small>${place}</small></h2><div class="pt-grid">${cards.join('')}</div>`;
+}
+
+/** A topic's one-line header: name, how many variables, chevron. */
+function head(t, n, note = '') {
+  return `<summary class="pt-h" data-ptopic="${esc(t.title)}"><span>${esc(t.title)}</span><small>${note ? `${esc(note)} · ` : ''}${n || t.n || ''} variables</small>${CHEV}</summary>`;
 }
 
 function row(x, st) {
