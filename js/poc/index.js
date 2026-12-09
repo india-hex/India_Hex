@@ -33,6 +33,7 @@ export function initPoc(ctx, { view = false } = {}) {
   initStories(ctx);
   initSeatHex(ctx);
   import('./boothsearch.js').then((m) => m.initBoothSearch(ctx)).catch((e) => console.error(e));
+  import('./register.js').then((m) => m.initRegister(ctx)).catch((e) => console.error(e));
   renderPanel();
   // the map's padding when it flies to a place: clear of the map bar and the floating buttons
   ctx.poc.padding = () => {
