@@ -10,7 +10,9 @@ import { model, readLens } from './model.js';
 import { barPref } from './bar.js';
 
 let CTX = null;
-let OPEN = 'Elections'; // the one open topic (an accordion); Elections at first
+let OPEN = ''; // the one open topic (an accordion); all folded at first, so every topic shows at a glance
+let MORE = false; // every story shown, after "Show more"
+const FIRST = 3; // stories shown before "Show more"
 const CHEV = '<svg class="pt-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>';
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
@@ -33,6 +35,10 @@ export function initTopics(ctx) {
     else if (b.dataset.pex) {
       const [kind, key] = b.dataset.pex.split('|');
       openExplorer({ at: explorerPath(kind, key), focus: false });
+    } else if (b.dataset.pst === '+') { // "Show more" stories, without redrawing the panel
+      MORE = true;
+      for (const x of document.querySelectorAll('#panel .pt-story[hidden]')) x.hidden = false;
+      b.remove();
     } else if (b.dataset.pst) ctx.poc.stories?.play(b.dataset.pst);
     else if (b.dataset.pbv) { const p = barPref(); ctx.poc.bar.apply(p.e, p.party, b.dataset.pbv); }
   });
@@ -59,14 +65,21 @@ async function value(id, sel, year = null) {
 function storiesBlock() {
   const ss = CTX.cfg.guide?.stories || [];
   if (!ss.length) return '';
-  return `<h2 class="h2">Stories<small>what to look for</small></h2><div class="pt-stories">${ss.map((s) => `<button class="pt-story" data-pst="${esc(s.id)}">
-      <span class="pt-play">${PLAY}</span><span class="pt-st"><b>${escName(s.title)}</b>${s.sub ? `<span>${esc(s.sub)}</span>` : ''}</span><small>${s.steps.length} steps</small></button>`).join('')}</div>`;
+  const rest = MORE ? 0 : Math.max(0, ss.length - FIRST);
+  return `<h2 class="h2">Stories<small>what to look for</small></h2><div class="pt-stories">${ss.map((s, i) => `<button class="pt-story" data-pst="${esc(s.id)}"${!MORE && i >= FIRST ? ' hidden' : ''}>
+      <span class="pt-play">${PLAY}</span><span class="pt-st"><b>${escName(s.title)}</b>${s.sub ? `<span>${esc(s.sub)}</span>` : ''}</span><small>${s.steps.length} steps</small></button>`).join('')}${rest ? `<button class="pt-more" data-pst="+">Show more<small>${rest} more ${rest === 1 ? 'story' : 'stories'}</small></button>` : ''}</div>`;
 }
 
 async function topics(st, lens) {
   const M = model();
   if (!M) return '';
   const sel = st.sel && ['state', 'district', 'pc', 'ac'].includes(st.sel.level) ? st.sel : null;
+  // the landing view (the state, no hexagon or booth): topics straight under the place, so every topic shows
+  // without scrolling, then the stories; a chosen place keeps them after its key figures
+  const landing = !st.hex && !st.booth && (!sel || sel.level === 'state');
+  const box = document.getElementById('sec-topics');
+  const anchor = document.getElementById(landing ? 'sec-hero' : 'sec-figs');
+  if (box && anchor && box.previousElementSibling !== anchor) anchor.after(box);
   const cards = await Promise.all(M.topics.map(async (t) => {
     const at = t.elections ? `el|${electionState()}` : `feat|${t.group}`;
     const n = explorerCount(t.elections ? ['el', electionState()] : ['feat', t.group]);
@@ -85,7 +98,7 @@ async function topics(st, lens) {
       <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
   }));
   const place = sel ? escName(units()[sel.level][sel.id].name) : esc(M.cfg.scope_name || '');
-  return `${sel ? '' : storiesBlock()}<h2 class="h2">Topics<small>${place}</small></h2><div class="pt-grid">${cards.join('')}</div>`;
+  return `<h2 class="h2">Topics<small>${place}</small></h2><div class="pt-grid">${cards.join('')}</div>${landing ? storiesBlock() : ''}`;
 }
 
 /** A topic's one-line header: name, how many variables, chevron. */

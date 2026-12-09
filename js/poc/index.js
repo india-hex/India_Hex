@@ -45,6 +45,7 @@ export function initPoc(ctx, { view = false } = {}) {
   // guide content arriving after the boot (tests): topics and stories again
   ctx.poc.setGuide = (g) => { ctx.cfg.guide = g; buildModel(ctx.cfg); initStories(ctx); renderPanel(); renderBar(); };
   window.indiaHex.poc = ctx.poc; // test hook (tools/)
+  zoomTip();
   if (!ctx.S.get().sel && !view) ctx.fit(ctx.cfg.bbox || [74, 11.5, 78.6, 18.5], { duration: 0, maxZoom: 7 });
 }
 
@@ -261,4 +262,29 @@ function edges(ctx, app, right) {
   grip.addEventListener('dblclick', () => { setW(null, true); resize(); });
   const w = +kept('indiahex.pocrw');
   if (w) setW(w);
+}
+
+/** Laptop screens at 100% browser zoom: the three columns fit best at about 80%. A website cannot set the browser's
+ *  zoom, so a one-line tip says how, once per device; it leaves by itself when the reader zooms out (the page then
+ *  has the room), on "OK", or after 25 s. Not on phones or touch screens. */
+function zoomTip() {
+  const KEY = 'indiahex.ztip';
+  const roomy = () => window.innerWidth >= 1600;
+  try { if (localStorage.getItem(KEY)) return; } catch { return; }
+  if (roomy() || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const stage = document.getElementById('stage');
+  if (!stage) return;
+  try { localStorage.setItem(KEY, '1'); } catch { /* storage off */ }
+  const mac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
+  const k = mac ? '⌘' : 'Ctrl';
+  const tip = document.createElement('div');
+  tip.className = 'poc-ztip';
+  tip.setAttribute('role', 'status');
+  tip.innerHTML = `<span>This screen fits best at <b>80%</b> browser zoom: press <kbd>${k}</kbd> and <kbd>−</kbd> twice (<kbd>${k}</kbd> and <kbd>0</kbd> goes back).</span><button type="button">OK</button>`;
+  const bye = () => { tip.remove(); window.removeEventListener('resize', onSize); clearTimeout(t); };
+  const onSize = () => { if (roomy()) bye(); };
+  const t = setTimeout(bye, 25000);
+  tip.querySelector('button').addEventListener('click', bye);
+  window.addEventListener('resize', onSize);
+  stage.appendChild(tip);
 }

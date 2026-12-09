@@ -157,7 +157,15 @@ html.poc-ui .poc-right .rs-d { font-size: 13px; }
 .poc-tabs button.on { background: var(--accent); border-color: var(--accent); color: var(--on-ink); font-weight: 700; }
 
 /* ---- topic cards and stories (left panel) ---- */
-.pt-grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.pt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pt-grid > .pt-card:not([open]) { padding: 0 12px; }
+/* folded topics sit two to a row (every topic in view at once); an open one takes the full width */
+.pt-grid > .pt-card[open], .pt-grid > .pt-card.pt-el { grid-column: 1 / -1; } /* Elections, the main topic, always full width */
+.pt-grid > .pt-card:not([open]) > .pt-h small { white-space: normal; }
+.pt-grid > .pt-card:not([open]) > .pt-h { flex-wrap: wrap; row-gap: 1px; column-gap: 6px; padding: 9px 0; }
+.pt-grid > .pt-card:not([open]) > .pt-h span { font-size: 16.5px; }
+.pt-grid > .pt-card:not([open]) > .pt-h .pt-chev { order: 2; }
+.pt-grid > .pt-card:not([open]) > .pt-h small { order: 3; flex-basis: 100%; }
 .pt-card { border: 1px solid var(--hair-2); border-radius: 12px; padding: 0 14px; background: linear-gradient(var(--paper), var(--paper)) padding-box; }
 .pt-h { display: flex; align-items: center; gap: 10px; padding: 11px 0; cursor: pointer; list-style: none; }
 .pt-h::-webkit-details-marker { display: none; }
@@ -181,6 +189,9 @@ html.poc-ui .poc-right .rs-d { font-size: 13px; }
 .pt-all:hover { border-color: var(--accent); }
 .pt-all svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
 .pt-stories { display: flex; flex-direction: column; gap: 10px; }
+.pt-more { display: flex; align-items: baseline; justify-content: center; gap: 10px; padding: 11px 14px; border-radius: 12px; border: 1px dashed var(--hair-2); font-weight: 600; color: var(--accent-ink); }
+.pt-more:hover { border-color: var(--accent); background: var(--accent-wash); }
+.pt-more small { font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
 .pt-story { display: grid; grid-template-columns: 36px 1fr auto; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--hair-2); }
 .pt-story:hover { border-color: var(--accent); background: var(--accent-wash); }
 .pt-story .pt-play { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--ink); color: var(--paper); }
@@ -442,6 +453,7 @@ html.poc-ui .pr-body { container: pocr / inline-size; }
 html.poc-ui .pr-hist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @container pocl (min-width: 520px) { html.poc-ui .panel .figs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container pocl (min-width: 720px) { html.poc-ui .panel .figs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container pocl (min-width: 600px) { html.poc-ui .panel .pt-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container pocl (min-width: 620px) { html.poc-ui .panel .pt-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; } }
 @container pocr (min-width: 440px) { html.poc-ui .pr-hist { grid-template-columns: repeat(4, minmax(0, 1fr)); } .pr-tr { grid-template-columns: minmax(0, 1fr) 48px 62px 76px 70px; column-gap: 10px; } }
 @container pocr (min-width: 640px) { html.poc-ui .pr-hist { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
@@ -462,3 +474,11 @@ html.poc-ui .pr-hist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pp-i.pp-tog::after { content: 'Off'; margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .pp-i.pp-tog.on::after { content: 'On'; color: var(--accent-ink); }
 .pp-i.pp-tog { display: flex; }
+
+/* ---- fit tip: laptop screens at 100% browser zoom (shown once per device) ---- */
+.poc-ztip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 12px;
+  max-width: min(560px, calc(100% - 180px)); padding: 10px 12px 10px 16px; border-radius: 12px; border: 1px solid var(--accent);
+  background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); font-size: 14px; line-height: 1.4; }
+.poc-ztip kbd { font: inherit; font-weight: 600; padding: 0 6px; border: 1px solid var(--hair-2); border-radius: 6px; white-space: nowrap; }
+.poc-ztip button { flex: none; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--hair-2); font-weight: 600; }
+.poc-ztip button:hover { border-color: var(--accent); background: var(--accent-wash); }
