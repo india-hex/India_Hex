@@ -1,7 +1,8 @@
 // Karnataka POC (team environment only; main.js loads this when one is open, so India never does).
 // Three columns: the place panel (left), the map (centre), politics cards (right). On narrow screens and phones the
 // right column becomes a second tab of the place panel (the phone's bottom sheet): Place | Politics.
-// On the map: the map bar (bar.js), an "All variables" button for the explorer, and stories (stories.js).
+// On the map: the map bar (bar.js) and stories (stories.js). In the place panel: an "All variables" icon inside the
+// search box (the explorer), and a selected hexagon's identity folded to one line.
 import { buildModel } from './model.js';
 import { initBar, render as renderBar } from './bar.js';
 import { initPolitics } from './politics.js';
@@ -24,6 +25,7 @@ export function initPoc(ctx, { view = false } = {}) {
   buildModel(ctx.cfg);
   layout(ctx);
   softYears(document.getElementById('side'));
+  hexFold(document.getElementById('panel'));
   autoLayers();
   initBar(ctx);
   initPolitics(ctx);
@@ -100,6 +102,50 @@ function autoLayers() {
   });
 }
 
+/** A selected hexagon's identity (H8 hexagon · area · state, its id, seats, centre, links) folds to one line,
+ *  "H8 hexagon in Gandhi Nagar", folded at first; the reader's choice is kept for the visit. */
+function hexFold(root) {
+  if (!root) return;
+  const KEY = 'indiahex.pochid';
+  const open = () => { try { return sessionStorage.getItem(KEY) === 'open'; } catch { return false; } };
+  const fix = () => {
+    // this fold replaces the card fold of the place panel (js/ui/panels.js), whose button is hidden here
+    for (const band of root.querySelectorAll('section.band.folded')) band.classList.remove('folded');
+    for (const band of root.querySelectorAll('section.band:not([data-hf])')) {
+      band.dataset.hf = '';
+      const kick = [...band.querySelectorAll(':scope > .kicker')].find((k) => /^H\d+ hexagon/.test(k.textContent.trim()));
+      const acts = band.querySelector(':scope > .acts');
+      if (!kick || !acts) continue;
+      const body = document.createElement('div');
+      body.className = 'poc-hid-body';
+      body.id = 'pocHidBody';
+      kick.before(body);
+      for (let x = kick; x;) { const next = x.nextElementSibling; body.appendChild(x); if (x === acts) break; x = next; }
+      const ac = band.querySelector('.meta [data-sel^="ac:"]')?.textContent.trim();
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'poc-hid';
+      b.setAttribute('aria-controls', body.id);
+      b.innerHTML = '<span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+      b.firstChild.textContent = `H${/^H(\d+)/.exec(kick.textContent.trim())[1]} hexagon${ac ? ` in ${ac}` : ''}`;
+      const set = (on) => { b.setAttribute('aria-expanded', String(on)); body.hidden = !on; };
+      b.addEventListener('click', () => {
+        set(body.hidden);
+        try { sessionStorage.setItem(KEY, body.hidden ? 'fold' : 'open'); } catch { /* storage off */ }
+      });
+      const row = document.createElement('div');
+      row.className = 'poc-hid-row';
+      body.before(row);
+      row.append(b);
+      const close = band.querySelector(':scope > .close');
+      if (close) row.append(close);
+      set(open());
+    }
+  };
+  new MutationObserver(fix).observe(root, { childList: true, subtree: true });
+  fix();
+}
+
 /** The figures' names in the place panel: the year after the name (" · 2025") in its own span, so it can take a softer tone. */
 function softYears(root) {
   if (!root) return;
@@ -160,7 +206,7 @@ function layout(ctx) {
   window.matchMedia(NARROW).addEventListener('change', place);
   place();
 
-  // the explorer: a small text button beside the search box (and the last line of the variable list in the bar)
+  // the explorer: a grid icon at the right end inside the search box (and the last line of the variable list in the bar)
   const search = document.getElementById('search');
   if (search) search.placeholder = 'Search a place, variable or story';
   const all = document.createElement('button');
@@ -169,8 +215,9 @@ function layout(ctx) {
   all.id = 'pocAllBtn';
   all.dataset.exToggle = '';
   all.setAttribute('aria-haspopup', 'dialog');
-  all.title = 'Every variable, as a tree or in columns (/)';
-  all.innerHTML = `${GRID}<span>All variables</span>`;
+  all.title = 'All variables';
+  all.setAttribute('aria-label', 'All variables');
+  all.innerHTML = GRID;
   all.addEventListener('click', () => { toggleExplorer(); all.setAttribute('aria-expanded', String(isExplorerOpen())); });
   search?.after(all);
 
