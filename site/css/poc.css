@@ -535,3 +535,26 @@ html.poc-ui .pr-hist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .poc-ztip kbd { font: inherit; font-weight: 600; padding: 0 6px; border: 1px solid var(--hair-2); border-radius: 6px; white-space: nowrap; }
 .poc-ztip button { flex: none; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--hair-2); font-weight: 600; }
 .poc-ztip button:hover { border-color: var(--accent); background: var(--accent-wash); }
+
+/* ---- data register (menu: Data register) ---- */
+.rg-back { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, .55); display: grid; place-items: center; padding: 3vh 3vw; }
+.rg { width: min(1180px, 100%); max-height: 94vh; overflow: auto; border-radius: 16px; border: 1px solid var(--hair-2); background: var(--paper); color: var(--ink); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.rg-body { padding: 0 24px 24px; font-size: 14px; }
+.rg-h { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 0 12px; background: var(--paper); border-bottom: 1px solid var(--hair-2); }
+.rg-h h2 { margin: 0; font-family: var(--display); font-size: 26px; font-weight: 400; }
+.rg-h p { margin: 4px 0 0; color: var(--ink-3); }
+.rg-acts { display: flex; gap: 8px; align-items: center; }
+.rg-acts button { padding: 8px 14px; border-radius: 10px; border: 1px solid var(--hair-2); font-weight: 600; }
+.rg-acts button:hover { border-color: var(--accent); background: var(--accent-wash); }
+.rg-acts .rg-x { padding: 4px 12px; font-size: 20px; line-height: 1; }
+.rg h3 { margin: 22px 0 10px; font-size: 15px; font-weight: 600; }
+.rg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rg-chip { padding: 4px 10px; border: 1px solid var(--hair-2); border-radius: 999px; color: var(--ink-2); }
+.rg-chip b { color: var(--ink); margin-left: 4px; }
+.rg-q { width: min(420px, 100%); margin-bottom: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--hair-2); background: transparent; color: var(--ink); font: inherit; }
+.rg-tw { max-height: 60vh; overflow: auto; border: 1px solid var(--hair-2); border-radius: 10px; }
+.rg-t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rg-t th { position: sticky; top: 0; background: var(--paper); text-align: left; font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--hair-2); white-space: nowrap; }
+.rg-t td { padding: 7px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.rg-vars td:nth-child(7) { min-width: 220px; }
+.rg-note { padding: 24px 0; color: var(--ink-3); }
