@@ -4,15 +4,20 @@
 //                centre outside but over half inside
 //   Area share   every hexagon touching the seat, shaded by the share of it inside (40% inside counts 0.40)
 // A one-line readout counts them; hovering a border hexagon shows its split between seats.
+// It also works out the seat's value of the variable on the map from its H8 hexagons under the rule chosen, beside
+// the seat's own figure: counts (agg "sum") are added up (area share: value × share inside); averages and rates are
+// an area-weighted average (no config weighting exists for them). Shown in Layers and in the politics seat view.
 // Data (POC build, encrypted): data/seathex/ac/<ac_no>.json {res, whole, split, centre}, data/seathex/splits.json.
 import { xfetch } from '../data/shards.js';
-import { unit, units } from '../data/units.js';
-import { escName } from '../scales.js';
+import { unit, units, rawUnitValues } from '../data/units.js';
+import { cellSet, values } from '../data/hexstore.js';
+import { lensOf, seriesById } from '../lens.js';
+import { esc, escName, compact, fmtValue } from '../scales.js';
 import { layersHook, renderLens } from '../ui/controls.js';
 
 let CTX = null;
 let mode = 'off';
-let cur = null; // {no, counts}
+let cur = null; // {no, counts, calc}
 let splits = null;
 const files = new Map();
 const IDS = ['poc-shx-fill', 'poc-shx-line', 'poc-shx-dash'];
@@ -30,9 +35,10 @@ export function initSeatHex(ctx) {
   });
   ctx.S.on(['sel'], () => draw());
   ctx.S.on(['var', 'year', 'res', 'mode', 'threeD'], () => setTimeout(toTop, 80));
+  ctx.S.on(['var', 'year', 'mode', 'from'], () => { if (mode !== 'off' && cur?.cells) work(); });
   ctx.view.map.on('mousemove', hover);
   ctx.poc.splitOf = splitOf;
-  ctx.poc.seatHex = { set: setMode, get: () => mode };
+  ctx.poc.seatHex = { set: setMode, get: () => mode, line: () => calcLine(), calc: () => cur?.calc || null };
   renderLens();
 }
 
@@ -65,6 +71,8 @@ function row(st) {
         : `${c.sum.toLocaleString('en-IN', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} hexagons: ${c.whole.toLocaleString('en-IN')} whole, ${c.split.toLocaleString('en-IN')} split · shading shows the share inside`;
     } else read = 'Loading…';
   }
+  const line = calcLine();
+  if (line) read += `<span class="shx-calc" id="shxCalc">${line}</span>`;
   return `<div class="stack-row poc-shx"><div class="lab">Hexagons in the selected seat</div>
     <div class="seg sm" role="group" aria-label="Hexagons in the selected seat">${MODES.map(([k, l]) => `<button data-shx="${k}" class="${mode === k ? 'on' : ''}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
     ${read ? `<div class="shx-read" id="shxRead">${read}</div>` : ''}</div>`;
@@ -85,7 +93,7 @@ async function draw() {
   const t = ++drawTok;
   const st = CTX.S.get();
   const u = st.sel?.level === 'ac' ? unit(st.sel) : null;
-  if (mode === 'off' || !u) { cur = null; clear(); renderLens(); return; }
+  if (mode === 'off' || !u) { cur = null; clear(); renderLens(); paintCalc(); return; }
   if (cur?.no !== u.no) cur = { no: u.no, counts: null };
   renderLens();
   const d = await json(`ac/${u.no}.json`);
@@ -105,9 +113,120 @@ async function draw() {
     share.forEach((s, c) => { if (!ctr.has(c) && s >= 0.5) { out++; add(c, 'out', 0); } });
   }
   const sum = whole.length + (d.split || []).reduce((a, [, pm]) => a + pm / 1000, 0);
-  cur = { no: u.no, counts: { ctr: ctr.size, warn, out, sum, whole: whole.length, split: (d.split || []).length } };
+  cur = { no: u.no, uid: u.id, bbox: u.bbox, counts: { ctr: ctr.size, warn, out, sum, whole: whole.length, split: (d.split || []).length }, cells: { share, ctr }, calc: null };
   paint({ type: 'FeatureCollection', features: feats });
   renderLens();
+  work();
+}
+
+// ---- the seat's value from its hexagons ---------------------------------------------------------------------
+const H8 = 8;
+let csCache = null; // {no, cs}
+let workTok = 0;
+
+/** The count a share or rate is a fraction of, when the data has it at H8: votes, electors or households. */
+function denominator(s) {
+  const id = s.id;
+  const el = /^(ae|ge)_(.+?)(_area_est)?$/.exec(id);
+  if (el) {
+    const [, p, base, sfx = ''] = el;
+    if (/^turnout/.test(base)) return { id: `${p}_electors_est${sfx}`, word: 'electors' };
+    if (/(share|margin_pct|margin_pp)$/.test(base)) return { id: `${p}_total_votes${sfx}`, word: 'votes' };
+    return null;
+  }
+  if (/^c2011_hh_pct_/.test(id)) return { id: 'c2011_households', word: 'households' };
+  if (/^c2011vd_(pct_hh_|power_hours|km_to)/.test(id)) return { id: 'c2011vd_households', word: 'rural households' };
+  if (/^ma2020_pct_hh_/.test(id)) return { id: 'ma2020_households', word: 'rural households' };
+  return null;
+}
+
+/** The year of the count closest to the year shown. */
+function nearYear(d, y) {
+  const ys = d.res_years?.[String(H8)] || d.years || [];
+  if (!ys.length || y == null || ys.includes(y)) return y;
+  return ys.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a));
+}
+
+/** Sum, or average weighted by the count it is a share of (else by area), of one series-year over the seat's hexagons, under both rules. */
+async function fromHexagons(s, year) {
+  const { share, ctr } = cur.cells;
+  if (csCache?.no !== cur.no) {
+    const [w, so, e, n] = cur.bbox;
+    csCache = { no: cur.no, cs: await cellSet(H8, [w - 0.01, so - 0.01, e + 0.01, n + 0.01]) };
+  }
+  const { cs } = csCache;
+  const add = s.agg === 'sum';
+  const dn = add ? null : denominator(s);
+  const ds = dn && seriesById(dn.id);
+  const [v, wv] = await Promise.all([values(cs, s, year), ds?.q?.[String(H8)] ? values(cs, ds, nearYear(ds, year)).catch(() => null) : null]);
+  if (!v) return null;
+  const at = new Map();
+  const wt = wv ? new Map() : null;
+  for (let i = 0; i < cs.n; i++) { at.set(cs.h[i], v[i]); if (wt) wt.set(cs.h[i], wv[i]); }
+  const wOf = (c) => (wt ? wt.get(c) : 1);
+  let cv = 0; let cw = 0; let sv = 0; let sw = 0;
+  for (const c of ctr) { const x = at.get(c); const k = add ? 1 : wOf(c); if (Number.isFinite(x) && Number.isFinite(k)) { cv += x * k; cw += k; } }
+  share.forEach((f, c) => { const x = at.get(c); const k = (add ? 1 : wOf(c)) * f; if (Number.isFinite(x) && Number.isFinite(k)) { sv += x * k; sw += k; } });
+  return {
+    ctr: cw > 0 ? (add ? cv : cv / cw) : null,
+    shr: sw > 0 ? (add ? sv : sv / sw) : null,
+    by: add ? '' : wt ? `weighted by ${dn.word}` : 'area-weighted average',
+  };
+}
+
+async function work() {
+  const t = ++workTok;
+  if (!cur?.cells) return;
+  const lens = lensOf(CTX.S.get());
+  const s = lens.none ? null : lens.series;
+  let calc = null;
+  if (!s) calc = null;
+  else if (lens.categorical || !['sum', 'mean', 'median', 'wmean'].includes(s.agg)) calc = { s, skip: 'not a number to add up' };
+  else if (!s.q?.[String(H8)] || (s.res_years?.[String(H8)] && lens.year != null && !s.res_years[String(H8)].includes(lens.year))) calc = { s, skip: 'not available at H8' };
+  else {
+    cur.calc = { s, wait: true };
+    paintCalc();
+    try {
+      const ch = lens.mode === 'change' && lens.from != null;
+      const [a, b] = await Promise.all([fromHexagons(s, lens.year), ch ? fromHexagons(s, lens.from) : null]);
+      const [ua, ub] = await Promise.all([rawUnitValues(s.id, 'ac', lens.year).catch(() => null), ch ? rawUnitValues(s.id, 'ac', lens.from).catch(() => null) : null]);
+      if (t !== workTok) return;
+      const d = (x, y) => (x == null || !Number.isFinite(x) ? null : ch ? (y == null || !Number.isFinite(y) ? null : x - y) : x);
+      const seat = d(ua?.[cur.uid], ub?.[cur.uid]);
+      calc = a ? { s, lens, ctr: d(a.ctr, b?.ctr), shr: d(a.shr, b?.shr), seat, by: a.by } : { s, skip: 'not available at H8' };
+    } catch { calc = { s, skip: 'not available at H8' }; }
+  }
+  if (t !== workTok) return;
+  cur.calc = calc;
+  paintCalc();
+}
+
+const fmt = (v, c) => {
+  if (v == null) return '–';
+  const big = c.s.agg === 'sum' && Math.abs(v) >= 1e5;
+  const txt = big ? compact(Math.abs(v)) : fmtValue(Math.abs(v), c.lens, { short: true });
+  return `${v < 0 ? '−' : c.lens.mode === 'change' && v > 0 ? '+' : ''}${txt}`;
+};
+
+/** "Population · centre rule 2.41 lakh (412 hexagons) · seat figure 2.39 lakh" for the rule chosen. */
+function calcLine() {
+  const c = cur?.calc;
+  if (mode === 'off' || !c) return '';
+  const name = esc(c.s.label);
+  if (c.skip) return `${name} · ${c.skip}`;
+  if (c.wait) return `${name} · working it out…`;
+  const k = cur.counts;
+  const n = mode === 'ctr' ? `${k.ctr.toLocaleString('en-IN')} hexagons` : `${k.sum.toLocaleString('en-IN', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} hexagons`;
+  const how = c.by ? `, ${c.by}` : '';
+  return `${name} · ${mode === 'ctr' ? 'centre rule' : 'area share'} <b>${fmt(mode === 'ctr' ? c.ctr : c.shr, c)}</b> (${n}${how}) · seat figure <b>${fmt(c.seat, c)}</b>`;
+}
+
+function paintCalc() {
+  const html = calcLine();
+  const a = document.getElementById('shxCalc');
+  if (a) a.innerHTML = html; else renderLens();
+  const b = document.getElementById('pocShxLine');
+  if (b) { b.innerHTML = html; b.hidden = !html; }
 }
 
 function paint(data) {

@@ -68,7 +68,7 @@ export function buildModel(cfg) {
   for (const e of list) for (const p of e.official.keys()) add(p);
   parties.sort((a, b) => (a === OTHERS) - (b === OTHERS));
 
-  M = { cfg, list, parties, prefix, hexShare, houseOfId, topics: topics(cfg) };
+  M = { cfg, list, parties, prefix, hexShare, houseOfId, topics: firstTopics(topics(cfg)) };
   return M;
 }
 
@@ -140,6 +140,11 @@ function topics(cfg) {
   }
   for (const t of out) t.n = groupSize(t);
   return out;
+}
+/** Elections, People and Economy first, the others in their own order (topic cards and the map bar's list alike). */
+function firstTopics(ts) {
+  const rank = (x) => (x.elections ? 0 : /^people$/i.test(x.title || x.group || '') ? 1 : /^economy$/i.test(x.title || x.group || '') ? 2 : 3);
+  return ts.map((x, i) => [x, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([x]) => x);
 }
 function groupSize(t) {
   if (t.elections) return allSeries().filter((s) => isElection(s) && !s.results).length;

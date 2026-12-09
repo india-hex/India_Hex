@@ -23,6 +23,8 @@ export function initPoc(ctx, { view = false } = {}) {
   ctx.poc = ctx.poc || {};
   buildModel(ctx.cfg);
   layout(ctx);
+  softYears(document.getElementById('side'));
+  autoLayers();
   initBar(ctx);
   initPolitics(ctx);
   initTopics(ctx);
@@ -36,14 +38,85 @@ export function initPoc(ctx, { view = false } = {}) {
     const bar = document.getElementById('pocBar');
     const lens = document.getElementById('lens');
     // keep clear of an open Layers panel only while that still leaves the map a useful width
-    const lw = lens.classList.contains('closed') ? 60 : lens.offsetLeft + lens.offsetWidth + 30;
-    const left = document.getElementById('stage').offsetWidth - lw - 90 >= 150 ? lw : 60;
-    return { top: (document.getElementById('lensbar')?.offsetHeight || 52) + 30, bottom: (bar ? bar.offsetHeight : 170) + 86, left, right: 90 };
+    const lw = lens.classList.contains('closed') ? 40 : lens.offsetLeft + lens.offsetWidth + 30;
+    const left = document.getElementById('stage').offsetWidth - lw - 70 >= 150 ? lw : 40;
+    return { top: 60, bottom: (bar ? bar.offsetHeight : 110) + 78, left, right: 70 };
   };
   // guide content arriving after the boot (tests): topics and stories again
   ctx.poc.setGuide = (g) => { ctx.cfg.guide = g; buildModel(ctx.cfg); initStories(ctx); renderPanel(); renderBar(); };
   window.indiaHex.poc = ctx.poc; // test hook (tools/)
   if (!ctx.S.get().sel && !view) ctx.fit(ctx.cfg.bbox || [74, 11.5, 78.6, 18.5], { duration: 0, maxZoom: 7 });
+}
+
+/**
+ * Layers hides itself on a desktop with a mouse: it starts open, folds to its button when the pointer has been away
+ * for 1.2 s (not while a field in it has the keyboard, a slider is held or a story plays) and opens again when the
+ * pointer comes back to where it was (plus 24 px) for 150 ms. A click on its button pins it open or closed; a second
+ * click lets it hide itself again. The map does not move.
+ */
+function autoLayers() {
+  const lens = document.getElementById('lens');
+  const btn = document.getElementById('lensToggle');
+  if (!lens || !btn || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  let pinned = false; let auto = false; let armed = false; let box = null; let tOut = 0; let tIn = 0; let held = false; let raf = 0; let px = -1; let py = -1;
+  const isOpen = () => !lens.classList.contains('closed');
+  const set = (open) => { lens.classList.toggle('closed', !open); btn.setAttribute('aria-expanded', String(open)); };
+  const clear = () => { clearTimeout(tOut); clearTimeout(tIn); tOut = 0; tIn = 0; };
+  const story = () => document.documentElement.classList.contains('poc-storying');
+  const busy = () => held || !!lens.querySelector(':focus-visible, select:focus, input[type="text"]:focus, input[type="search"]:focus, [aria-expanded="true"]:not(#lensToggle)');
+  const within = (r, m) => px >= r.left - m && px <= r.right + m && py >= r.top - m && py <= r.bottom + m;
+  const fold = () => {
+    tOut = 0;
+    if (pinned || story() || !isOpen()) return;
+    if (busy() || within(lens.getBoundingClientRect(), 0)) { tOut = setTimeout(fold, 600); return; }
+    box = lens.getBoundingClientRect();
+    auto = true;
+    armed = !within(box, 24); // it opens again only once the pointer has been away from its area
+    set(false);
+  };
+  const look = () => {
+    raf = 0;
+    if (pinned || story()) { clear(); return; }
+    if (isOpen()) {
+      auto = false;
+      box = lens.getBoundingClientRect();
+      if (within(box, 0)) { clearTimeout(tOut); tOut = 0; } else if (!tOut) tOut = setTimeout(fold, 1200);
+    } else if (auto && box) {
+      if (!within(box, 24)) { armed = true; clearTimeout(tIn); tIn = 0; } else if (armed && !tIn) tIn = setTimeout(() => { tIn = 0; if (!pinned && !story() && within(box, 24)) set(true); }, 150);
+    }
+  };
+  document.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; px = e.clientX; py = e.clientY; if (!raf) raf = requestAnimationFrame(look); }, { passive: true });
+  lens.addEventListener('pointerdown', () => { held = true; });
+  window.addEventListener('pointerup', () => { held = false; });
+  btn.addEventListener('click', () => { // after India's own handler has folded or opened it
+    pinned = !pinned;
+    auto = false;
+    clear();
+    lens.classList.toggle('poc-pin', pinned);
+    btn.setAttribute('aria-pressed', String(pinned));
+    btn.title = pinned ? (isOpen() ? 'Layers kept open: click to let it hide itself' : 'Layers kept closed: click to let it hide itself') : 'Layers';
+    if (!pinned && !isOpen()) { auto = !!box; armed = false; }
+  });
+}
+
+/** The figures' names in the place panel: the year after the name (" · 2025") in its own span, so it can take a softer tone. */
+function softYears(root) {
+  if (!root) return;
+  const fix = () => {
+    for (const fl of root.querySelectorAll('.fl:not([data-w])')) {
+      fl.dataset.w = '';
+      const t = [...fl.childNodes].find((x) => x.nodeType === 3 && x.data.includes(' · '));
+      if (!t) continue;
+      const i = t.data.indexOf(' · ');
+      const w = document.createElement('span');
+      w.className = 'fl-w';
+      w.textContent = t.data.slice(i);
+      t.data = t.data.slice(0, i);
+      t.after(w);
+    }
+  };
+  new MutationObserver(fix).observe(root, { childList: true, subtree: true });
+  fix();
 }
 
 function layout(ctx) {
@@ -86,59 +159,68 @@ function layout(ctx) {
   window.matchMedia(NARROW).addEventListener('change', place);
   place();
 
-  // the explorer, always one labelled tap away on the map
+  // the explorer: a small text button beside the search box (and the last line of the variable list in the bar)
+  const search = document.getElementById('search');
+  if (search) search.placeholder = 'Search a place, variable or story';
   const all = document.createElement('button');
-  all.className = 'poc-allvars';
-  all.id = 'pocAllVars';
+  all.type = 'button';
+  all.className = 'poc-allbtn';
+  all.id = 'pocAllBtn';
   all.dataset.exToggle = '';
   all.setAttribute('aria-haspopup', 'dialog');
   all.title = 'Every variable, as a tree or in columns (/)';
   all.innerHTML = `${GRID}<span>All variables</span>`;
   all.addEventListener('click', () => { toggleExplorer(); all.setAttribute('aria-expanded', String(isExplorerOpen())); });
-  document.getElementById('stage').appendChild(all);
+  search?.after(all);
 
-  const search = document.getElementById('search');
-  if (search) search.placeholder = 'Search a place, variable or story';
-
-  edges(ctx, app);
-  strip();
+  edges(ctx, app, right);
 }
 
-/** Desktop: a labelled tab on each side panel's inner edge folds it, and at the screen edge brings it back;
- *  the right panel's inner edge is a grip that resizes it (kept on this device; double-click resets). The left
- *  panel keeps India's own fold and resize logic (js/ui/panels.js); only its controls look different here. */
-function edges(ctx, app) {
+/** Desktop. Each side panel hides from a round arrow in its own header row; folded, a slim labelled tab flush at
+ *  the top of the screen edge brings it back. The right panel starts folded on screens under 1500 px and opens
+ *  when a seat, district or Lok Sabha seat is chosen; once the reader folds or opens it, that wins for the visit.
+ *  Its inner edge is a grip that resizes it (kept on this device; double-click resets). The left panel keeps
+ *  India's own fold and resize logic (js/ui/panels.js); only its controls look different here. */
+function edges(ctx, app, right) {
   const root = document.documentElement;
   const stage = document.getElementById('stage');
   const resize = () => { requestAnimationFrame(() => ctx.view.map.resize()); setTimeout(() => ctx.view.map.resize(), 320); };
-  const tab = (side) => {
+  const tab = (side, name, open) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `poc-edge poc-edge-${side}`;
     b.id = side === 'l' ? 'pocLTab' : 'pocRTab';
+    b.title = `Show the ${name.toLowerCase()} panel`;
+    b.innerHTML = `${chev(side === 'l' ? 'r' : 'l')}<span>${name}</span>`;
+    b.addEventListener('click', open);
     stage.appendChild(b);
-    return b;
   };
-  const paint = (b, off, side, name) => {
-    b.innerHTML = `${chev(off === (side === 'l') ? 'r' : 'l')}<span>${off ? name : 'Hide'}</span>`;
-    b.title = `${off ? 'Show' : 'Hide'} the ${name.toLowerCase()} panel`;
-    b.setAttribute('aria-expanded', String(!off));
-    b.classList.toggle('off', off);
-  };
-  const lt = tab('l');
-  const paintL = () => paint(lt, app.classList.contains('side-off'), 'l', 'Place');
-  lt.addEventListener('click', () => document.getElementById(app.classList.contains('side-off') ? 'sideTab' : 'sideFold')?.click());
-  new MutationObserver(paintL).observe(app, { attributes: true, attributeFilter: ['class'] });
-  paintL();
+  tab('l', 'Place', () => document.getElementById('sideTab')?.click());
 
-  const rt = tab('r');
-  const setR = (off, remember = true) => {
+  const KEY = 'indiahex.pocr';
+  const mine = () => { try { return sessionStorage.getItem(KEY); } catch { return null; } };
+  const setR = (off, byReader = false) => {
     root.classList.toggle('poc-r-off', off);
-    paint(rt, off, 'r', 'Politics');
-    if (remember) { keep('indiahex.fold.pocr', off ? '1' : null); resize(); }
+    if (byReader) { try { sessionStorage.setItem(KEY, off ? 'off' : 'open'); } catch { /* storage off */ } }
+    resize();
   };
-  rt.addEventListener('click', () => setR(!root.classList.contains('poc-r-off')));
-  setR(kept('indiahex.fold.pocr') === '1', false);
+  tab('r', 'Politics', () => setR(false, true));
+  const hide = document.createElement('button');
+  hide.type = 'button';
+  hide.className = 'poc-rhide';
+  hide.id = 'pocRHide';
+  hide.title = 'Hide the politics panel';
+  hide.setAttribute('aria-label', 'Hide the politics panel');
+  hide.innerHTML = chev('r');
+  hide.addEventListener('click', () => setR(true, true));
+  right.prepend(hide);
+  const was = mine();
+  const seat = (st) => st.sel && ['ac', 'pc', 'district'].includes(st.sel.level);
+  // a link that already names a seat opens with its politics showing
+  setR(was ? was === 'off' : window.innerWidth < 1500 && !seat(ctx.S.get()));
+  ctx.S.on(['sel'], (st) => {
+    if (!mine() && seat(st) && root.classList.contains('poc-r-off')) setR(false);
+  });
 
   const grip = document.createElement('div');
   grip.className = 'poc-rgrip';
@@ -179,31 +261,4 @@ function edges(ctx, app) {
   grip.addEventListener('dblclick', () => { setW(null, true); resize(); });
   const w = +kept('indiahex.pocrw');
   if (w) setW(w);
-}
-
-/** Desktop: "Map shows" is one slim strip (name, badge, legend); its round button opens the scale, notes and years.
- *  Its own remembered state, so India's legend keeps its own. Phones keep India's behaviour. */
-function strip() {
-  const lb = document.getElementById('lensbar');
-  const fb = document.getElementById('barFold');
-  if (!lb || !fb) return;
-  const paint = () => {
-    const f = lb.classList.contains('folded');
-    fb.innerHTML = chev('l');
-    fb.title = f ? 'Show the scale, notes and years' : 'Back to one line';
-    fb.setAttribute('aria-label', f ? 'Show the scale, notes and years' : 'Back to one line');
-    fb.setAttribute('aria-expanded', String(!f));
-  };
-  if (!isPhone()) lb.classList.toggle('folded', kept('indiahex.pocbar') !== 'open');
-  fb.addEventListener('click', (e) => {
-    if (isPhone()) { setTimeout(paint); return; }
-    e.stopImmediatePropagation();
-    const f = lb.classList.toggle('folded');
-    keep('indiahex.pocbar', f ? null : 'open');
-    paint();
-  }, true);
-  window.matchMedia(PHONE).addEventListener('change', paint);
-  paint();
-  // "All variables" and Layers sit just under the strip's one-line height
-  if (window.ResizeObserver) new ResizeObserver(() => { if (lb.classList.contains('folded') || isPhone()) document.documentElement.style.setProperty('--lb-h', `${lb.offsetHeight}px`); }).observe(lb);
 }

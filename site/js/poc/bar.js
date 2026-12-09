@@ -1,12 +1,17 @@
-// The map bar (Karnataka POC): one compact tile on the map that adapts to what the map shows.
-//   Elections        ‹ Assembly 2023 › over every election in order, a party chooser, Seats | Vote share | Swing
-//   any other topic  the topic, a measure chooser (its main variables), ‹ year › over the variable's own years,
-//                    Value | Change (the legend's Change mode)
+// "Map shows" (Karnataka POC): the one control for what the map shows, bottom centre of the map.
+//   the variable   a button with its name and audit badge; its list is grouped by topic, has a search box at the
+//                  top and "All variables…" (the tree / columns explorer) as its last line
+//   the legend     India's own legend element (#legend), moved in here
+//   the years      large steps: every election in order, or the variable's own years
+//   the view       Seats | Vote share | Swing and a party (elections), else Value | Change
+// Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
 // and writes to it the same way the explorer does.
 import { lensOf, seriesById } from '../lens.js';
-import { esc, periodLabel } from '../scales.js';
-import { model, seriesFor, partiesIn, readLens, topicOf } from './model.js';
+import { esc, escName, periodLabel } from '../scales.js';
+import { auditBadge } from '../data/env.js';
+import { openExplorer } from '../ui/explorer.js';
+import { model, seriesFor, partiesIn, readLens, HOUSE_NAME } from './model.js';
 
 let CTX = null;
 let el = null;
@@ -29,17 +34,36 @@ export function initBar(ctx) {
   el.className = 'poc-bar';
   el.id = 'pocBar';
   el.setAttribute('aria-label', 'What the map shows');
+  el.innerHTML = '<div class="pb-top"></div><div class="pb-mid"><div class="pb-years"></div></div>';
+  const lg = document.getElementById('legend');
+  if (lg) el.querySelector('.pb-mid').appendChild(lg); // India's legend, kept up to date by its own code, shown here
   document.getElementById('stage').appendChild(el);
   // the stories card sits just above the bar, whatever its height
-  if (window.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--pb-h', `${el.offsetHeight}px`)).observe(el);
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { fit(); document.documentElement.style.setProperty('--pb-h', `${el.offsetHeight}px`); }).observe(el);
+    new ResizeObserver(() => fit()).observe(document.getElementById('stage'));
+  }
   el.addEventListener('click', onClick);
-  el.addEventListener('change', onChange);
+  document.addEventListener('pointerdown', (e) => { if (POP && !POP.contains(e.target) && !e.target.closest?.('[data-pp-open]')) closePop(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && POP) { e.stopPropagation(); closePop(); } }, true);
+  window.addEventListener('resize', () => closePop());
   ctx.S.on(['var', 'year', 'mode', 'from'], () => render());
   ctx.poc.bar = { apply, setElection, pref };
+  // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
+  // does the work)
+  const bm = document.createElement('button');
+  bm.type = 'button';
+  bm.className = 'poc-bm';
+  bm.id = 'pocBm';
+  bm.setAttribute('data-pp-open', '');
+  bm.setAttribute('aria-haspopup', 'listbox');
+  bm.setAttribute('aria-expanded', 'false');
+  document.getElementById('stage').appendChild(bm);
+  bm.addEventListener('click', () => (POP?.dataset.kind === 'bm' ? closePop() : bmList(bm)));
+  ctx.S.on(['basemap', 'overlays'], () => requestAnimationFrame(bmLabel));
+  bmLabel();
   render();
 }
-
-const electionsTopic = () => model().topics.find((t) => t.elections) || null;
 
 /** Put an election on the map: a party in a view, falling back swing → share → seats where a view has no series. */
 export async function apply(e, party = pref.party, view = pref.view || 'seats') {
@@ -86,45 +110,160 @@ function onClick(e) {
   const M = model();
   const k = b.dataset.pb;
   const lens = lensOf(CTX.S.get());
-  if (k === 'eprev' || k === 'enext') {
+  if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else varList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
     setElection(M.list[Math.max(0, Math.min(M.list.length - 1, i + (k === 'enext' ? 1 : -1)))]);
   } else if (k === 'etick') setElection(M.list[+b.dataset.i]);
   else if (k === 'view') apply(pref.e, pref.party, b.dataset.v);
+  else if (k === 'year') CTX.S.set({ year: +b.dataset.y });
   else if (k === 'yprev' || k === 'ynext') {
     const ys = lens.years || [];
     const i = ys.indexOf(lens.year) + (k === 'ynext' ? 1 : -1);
     if (ys[i] != null) CTX.S.set({ year: ys[i] });
   } else if (k === 'mode') CTX.S.set({ mode: b.dataset.v });
-  else if (k === 'all') CTX.poc.openExplorer?.();
 }
 
-function onChange(e) {
-  const t = e.target;
-  const { S, act } = CTX;
-  if (t.dataset.pb === 'party') {
-    pref.party = t.value;
-    const r = readLens(lensOf(S.get()));
-    apply(pref.e, t.value, r?.view === 'seats' ? 'share' : r?.view || 'share');
-  } else if (t.dataset.pb === 'topic') {
-    const topic = model().topics[+t.value];
-    if (!topic) return;
-    if (topic.elections) apply(pref.e, pref.party, pref.view || 'seats');
-    else if (topic.vars[0]) act.pickVar(topic.vars[0]);
-  } else if (t.dataset.pb === 'measure') {
-    const change = S.get().mode === 'change';
-    act.pickVar(t.value);
-    const s = seriesById(t.value);
-    if (change && (s?.years || []).length >= 2 && s.type !== 'categorical') S.set({ mode: 'change' });
-  }
+// ---- the map style chooser ----------------------------------------------------------------------------------
+const bmState = () => {
+  const b = document.getElementById('bases');
+  const styles = [...(b?.querySelectorAll('[data-bm]') || [])].map((x) => ({ id: x.dataset.bm, label: x.textContent.trim(), on: x.classList.contains('on') }));
+  const labels = [...(b?.querySelectorAll('input[data-ov]') || [])].map((x) => ({ id: x.dataset.ov, label: x.closest('label')?.textContent.trim() || x.dataset.ov, on: x.checked, off: x.disabled }));
+  return { styles, labels };
+};
+function bmLabel() {
+  const bm = document.getElementById('pocBm');
+  if (!bm) return;
+  const { styles, labels } = bmState();
+  const k = labels.filter((x) => x.on && !x.off).length;
+  bm.innerHTML = `${esc(styles.find((x) => x.on)?.label || 'Map')}${CARET}`;
+  bm.title = `Map style and labels${k ? ` (${k} label layer${k > 1 ? 's' : ''} on)` : ''}`;
+}
+function bmList(anchor) {
+  const html = () => {
+    const { styles, labels } = bmState();
+    return `<div class="pp-list" role="listbox"><div class="pp-h">Map style</div>${styles.map((x) => `<button class="pp-i${x.on ? ' on' : ''}" data-bmx="${esc(x.id)}" role="option" aria-selected="${x.on}">${esc(x.label)}</button>`).join('')}
+      ${labels.length ? `<div class="pp-h">Labels</div>${labels.map((x) => `<button class="pp-i pp-tog${x.on && !x.off ? ' on' : ''}" data-ovx="${esc(x.id)}"${x.off ? ' disabled title="Already part of this map style"' : ''}>${esc(x.label)}</button>`).join('')}` : ''}</div>`;
+  };
+  const p = openPop(anchor, 'bm', html());
+  p.addEventListener('click', (e) => {
+    const s = e.target.closest('[data-bmx]');
+    const o = e.target.closest('[data-ovx]');
+    if (s) { document.querySelector(`#bases [data-bm="${s.dataset.bmx}"]`)?.click(); closePop(); return; }
+    if (o && !o.disabled) { document.querySelector(`#bases input[data-ov="${o.dataset.ovx}"]`)?.click(); requestAnimationFrame(() => { if (POP === p) p.innerHTML = html(); }); }
+  });
 }
 
-const select = (k, label, opts) => `<label class="pb-sel pb-${k}"><span class="pb-k">${label}</span><select data-pb="${k}" aria-label="${label}">${opts}</select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></label>`;
+// ---- lists: one fixed layer above everything, opening upward from their button -----------------------------
+let POP = null;
+function closePop() {
+  if (!POP) return;
+  POP.remove();
+  POP = null;
+  document.querySelectorAll('[data-pp-open]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+}
+function openPop(anchor, kind, html) {
+  closePop();
+  const p = document.createElement('div');
+  p.className = `poc-pop poc-pop-${kind}`;
+  p.id = 'pocPop';
+  p.dataset.kind = kind;
+  p.innerHTML = html;
+  document.body.appendChild(p);
+  POP = p;
+  anchor.setAttribute('aria-expanded', 'true');
+  const r = anchor.getBoundingClientRect();
+  p.style.maxHeight = `${Math.max(160, Math.min(window.innerHeight * 0.6, r.top - 14))}px`;
+  p.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
+  p.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - p.offsetWidth - 8, kind === 'party' ? r.right - p.offsetWidth : r.left)))}px`;
+  return p;
+}
 
-function topicSelect(cur) {
-  const ts = model().topics;
-  const i = ts.indexOf(cur);
-  return select('topic', 'Topic', `${i < 0 ? '<option value="" selected>Choose a topic</option>' : ''}${ts.map((t, j) => `<option value="${j}"${j === i ? ' selected' : ''}>${esc(t.title)}</option>`).join('')}`);
+const varRow = (s, cur, sub = '') => `<button class="pp-i${s.id === cur ? ' on' : ''}" data-pv="${esc(s.id)}" role="option" aria-selected="${s.id === cur}"><span class="pp-n">${escName(s.label)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`;
+const ALL = '<button class="pp-i pp-all" data-pall data-ex-toggle>All variables…</button>';
+
+function varList(anchor) {
+  const cur = CTX.S.get().var;
+  const M = model();
+  const shown = new Set(); // a variable once, under its first topic
+  const groups = M.topics.map((t) => {
+    const vs = t.vars.map(seriesById).filter((s) => s && !shown.has(s.id));
+    vs.forEach((s) => shown.add(s.id));
+    if (!vs.length) return '';
+    const rows = (xs) => xs.map((s) => varRow(s, cur)).join('');
+    if (!t.elections) return `<div class="pp-h">${esc(t.title)}</div>${rows(vs)}`;
+    // elections: the same measure exists for both houses, so each house under its own sub-header
+    const by = new Map();
+    for (const s of vs) { const h = M.houseOfId(s.id) || ''; if (!by.has(h)) by.set(h, []); by.get(h).push(s); }
+    return `<div class="pp-h">${esc(t.title)}</div>${[...by].map(([h, xs]) => `${HOUSE_NAME[h] ? `<div class="pp-sh">${esc(HOUSE_NAME[h])}</div>` : ''}${rows(xs)}`).join('')}`;
+  }).join('');
+  const p = openPop(anchor, 'var', `<div class="pp-q"><input type="text" id="pocVarQ" placeholder="Search variables" autocomplete="off" spellcheck="false" aria-label="Search variables" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other"></div><div class="pp-list" role="listbox">${groups}${ALL}</div>`);
+  const list = p.querySelector('.pp-list');
+  const q = p.querySelector('#pocVarQ');
+  q.addEventListener('input', () => {
+    const t = q.value.trim().toLowerCase();
+    if (!t) { list.innerHTML = groups + ALL; return; }
+    const words = t.split(/\s+/);
+    const hits = CTX.cfg.variables.filter((s) => { const hay = `${s.label} ${(s.aka || []).join(' ')} ${s.group}`.toLowerCase(); return words.every((w) => hay.includes(w)); }).slice(0, 60);
+    list.innerHTML = (hits.length ? hits.map((s) => varRow(s, cur, s.group)).join('') : '<div class="pp-none">No variable matches</div>') + ALL;
+  });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') list.querySelector('[data-pv]')?.click(); });
+  p.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-pv], [data-pall]');
+    if (!r) return;
+    closePop();
+    if (r.dataset.pall != null) openExplorer();
+    else if (r.dataset.pv !== CTX.S.get().var) CTX.act.pickVar(r.dataset.pv);
+  });
+  if (window.matchMedia('(pointer: fine)').matches) q.focus();
+  p.querySelector('.pp-i.on')?.scrollIntoView({ block: 'center' });
+}
+
+function partyList(anchor) {
+  const M = model();
+  const ps = pref.e ? partiesIn(pref.e) : [];
+  const p = openPop(anchor, 'party', `<div class="pp-list" role="listbox">${M.parties.map((x) => `<button class="pp-i${x === pref.party ? ' on' : ''}" data-pp="${esc(x)}" role="option" aria-selected="${x === pref.party}"${ps.includes(x) ? '' : ' disabled'}><span class="pp-n">${esc(x)}</span></button>`).join('')}</div>`);
+  p.addEventListener('click', (e) => {
+    const r = e.target.closest('[data-pp]');
+    if (!r || r.disabled) return;
+    closePop();
+    pref.party = r.dataset.pp;
+    const v = readLens(lensOf(CTX.S.get()))?.view;
+    apply(pref.e, pref.party, v === 'seats' || !v ? 'share' : v);
+  });
+}
+
+// ---- the bar ------------------------------------------------------------------------------------------------
+const CARET = '<svg class="pb-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+
+/** Keep the bar short: name and view switch on one line, the year steps on one row (when they and the legend do not fit
+ *  side by side, the legend goes under them). */
+function fit() {
+  if (!el) return;
+  el.classList.remove('pb-stack', 'pb-tight', 'pb-raise');
+  if (window.innerWidth <= 820) return;
+  requestAnimationFrame(raise);
+  // name and view switch on one line: on a narrow map the small "Map shows" and "Party" labels give way
+  const top = el.querySelector('.pb-var');
+  const view = el.querySelector('.pb-view');
+  if (top && view?.childElementCount && view.offsetTop > top.offsetTop + 4) el.classList.add('pb-tight');
+  const steps = el.querySelector('.pb-steps');
+  const a = steps?.firstElementChild;
+  const b = steps?.lastElementChild;
+  const wrapped = () => a && b && b.offsetTop > a.offsetTop + 4;
+  if (!wrapped()) return;
+  el.classList.add('pb-stack');
+  if (wrapped()) el.classList.remove('pb-stack'); // too narrow even alone: the legend stays beside them
+}
+
+/** The bar shares the bottom line with the map style chooser (left) and the scale (right); where they would meet,
+ *  it sits just above them. */
+function raise() {
+  if (!el || window.innerWidth <= 820) return;
+  const b = el.getBoundingClientRect();
+  const l = document.getElementById('pocBm')?.getBoundingClientRect();
+  const sb = document.getElementById('statusbar');
+  const r = sb && !sb.hidden ? sb.getBoundingClientRect() : null;
+  el.classList.toggle('pb-raise', !!((l && l.width && b.left < l.right + 8) || (r && r.width && b.right > r.left - 8)));
 }
 
 export function render() {
@@ -135,43 +274,39 @@ export function render() {
   const r = readLens(lens);
   if (r) { pref.e = r.e; if (r.party) pref.party = r.party; pref.view = r.view || null; }
   if (r?.view === 'swing' && !CTX.poc.swingReady?.(r.e, r.party)) CTX.poc.prepareSwing?.(r.e, r.party).then(() => CTX.repaint());
-  const topic = lens.none ? electionsTopic() : r ? electionsTopic() : topicOf(lens.id);
-  const elections = lens.none || !!r || !!topic?.elections;
+  const s = lens.none ? null : lens.series;
+  const elections = lens.none || !!r;
   el.classList.toggle('is-el', elections);
+  el.classList.toggle('is-none', lens.none);
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}</div>`;
+  let views = '';
+  let years = '';
   if (elections) {
     const e = pref.e;
-    const ps = e ? partiesIn(e) : [];
     const on = r?.view || null;
-    const party = `${M.parties.map((p) => `<option value="${esc(p)}"${p === pref.party ? ' selected' : ''}${ps.includes(p) ? '' : ' disabled'}>${esc(p)}</option>`).join('')}`;
-    const views = VIEWS.map(([v, l]) => {
+    views = `<div class="seg pb-views" role="group" aria-label="View">${VIEWS.map(([v, l]) => {
       const ok = !!seriesFor(e, pref.party, v);
       const tip = !ok && v === 'swing' ? ` title="${esc(`No ${e?.prev ? e.prev.label : 'earlier election'} figures to compare with`)}"` : '';
       return `<button data-pb="view" data-v="${v}" class="${on === v ? 'on' : ''}"${ok ? '' : ' disabled'}${tip} aria-pressed="${on === v}">${l}</button>`;
-    }).join('');
-    const i = e ? e.i : -1;
-    const ticks = M.list.map((x) => `<button data-pb="etick" data-i="${x.i}" class="pb-tick ${x.house}${x === e ? ' on' : ''}" title="${esc(x.label)}" aria-label="${esc(x.label)}"><i></i><span>${x.year}</span></button>`).join('');
-    el.innerHTML = `<div class="pb-row">${topicSelect(electionsTopic())}${select('party', 'Party', party)}</div>
-      <div class="pb-step"><button data-pb="eprev" aria-label="Earlier election"${i <= 0 ? ' disabled' : ''}>${CHEV_L}</button>
-        <div class="pb-cur"><span class="pb-house">${esc(e ? (e.house === 'ae' ? 'Assembly' : 'Lok Sabha') : '')}</span> <b>${e ? e.year : ''}</b></div>
-        <button data-pb="enext" aria-label="Later election"${i >= M.list.length - 1 ? ' disabled' : ''}>${CHEV_R}</button></div>
-      <div class="pb-ticks" role="group" aria-label="Elections">${ticks}</div>
-      <div class="seg sm pb-views" role="group" aria-label="View">${views}</div>`;
-    return;
+    }).join('')}</div><button class="pb-party" data-pb="party" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Party"><span class="pb-k">Party</span><span class="pb-pn">${esc(pref.party || '')}</span>${CARET}</button>`;
+    years = `<div class="pb-steps" role="group" aria-label="Elections">${M.list.map((x) => `<button data-pb="etick" data-i="${x.i}" class="pb-y ${x.house}${x === e ? ' on' : ''}" title="${esc(x.label)}" aria-pressed="${x === e}"><small>${x.house === 'ae' ? 'AS' : 'LS'}</small><b>${x.year}</b></button>`).join('')}</div>`;
+  } else {
+    const ys = lens.years || [];
+    const per = s.period;
+    const canChange = ys.length >= 2 && !lens.categorical && CTX.cfg.features.change_mode;
+    const ch = lens.mode === 'change';
+    if (canChange) views = `<div class="seg pb-views" role="group" aria-label="Value or change">${[['value', 'Value'], ['change', 'Change']].map(([v, l]) => `<button data-pb="mode" data-v="${v}" class="${lens.mode === v ? 'on' : ''}" aria-pressed="${lens.mode === v}">${l}</button>`).join('')}</div>`;
+    const since = ch ? `<span class="pb-since">since ${esc(periodLabel(lens.from, false, per))}</span>` : '';
+    if (ys.length >= 2 && ys.length <= 9) {
+      years = `<div class="pb-steps" role="group" aria-label="Years">${ys.map((y) => `<button data-pb="year" data-y="${y}" class="pb-y${y === lens.year ? ' on' : ''}" aria-pressed="${y === lens.year}"${ch && y <= lens.from ? ' disabled' : ''}><b>${esc(periodLabel(y, false, per))}</b></button>`).join('')}${since}</div>`;
+    } else if (ys.length > 9) {
+      const i = ys.indexOf(lens.year);
+      years = `<div class="pb-steps pb-stepper"><button data-pb="yprev" class="pb-arrow" aria-label="Earlier year"${i <= 0 || (ch && ys[i - 1] <= lens.from) ? ' disabled' : ''}>${CHEV_L}</button><span class="pb-y on"><b>${esc(periodLabel(lens.year, false, per))}</b></span><button data-pb="ynext" class="pb-arrow" aria-label="Later year"${i >= ys.length - 1 ? ' disabled' : ''}>${CHEV_R}</button>${since}</div>`;
+    } else if (lens.year != null) years = `<div class="pb-steps"><span class="pb-y on pb-only"><b>${esc(periodLabel(lens.year, false, per))}</b></span></div>`;
   }
-  // another topic: its measures, the variable's years, value or change
-  const s = lens.series;
-  const vars = topic ? [...topic.vars] : [];
-  if (!vars.includes(s.id)) vars.unshift(s.id);
-  const measure = vars.map((id) => { const x = seriesById(id); return x ? `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${esc(x.label)}</option>` : ''; }).join('');
-  const ys = lens.years || [];
-  const i = ys.indexOf(lens.year);
-  const canChange = ys.length >= 2 && !lens.categorical && CTX.cfg.features.change_mode;
-  const per = s.period;
-  const cur = lens.mode === 'change' ? `${periodLabel(lens.from, false, per)}–${periodLabel(lens.year, false, per)}` : periodLabel(lens.year, false, per);
-  const step = ys.length >= 2 ? `<div class="pb-step"><button data-pb="yprev" aria-label="Earlier year"${i <= 0 || (lens.mode === 'change' && ys[i - 1] <= lens.from) ? ' disabled' : ''}>${CHEV_L}</button>
-      <div class="pb-cur"><b>${esc(cur)}</b></div><button data-pb="ynext" aria-label="Later year"${i >= ys.length - 1 ? ' disabled' : ''}>${CHEV_R}</button></div>` : (lens.year != null ? `<div class="pb-cur pb-one"><b>${esc(cur)}</b></div>` : '');
-  const modes = canChange ? `<div class="seg sm pb-views" role="group" aria-label="Value or change">${[['value', 'Value'], ['change', 'Change']].map(([v, l]) => `<button data-pb="mode" data-v="${v}" class="${lens.mode === v ? 'on' : ''}" aria-pressed="${lens.mode === v}">${l}</button>`).join('')}</div>` : '';
-  el.innerHTML = `<div class="pb-row">${topicSelect(topic)}${select('measure', 'Measure', measure)}</div>
-    <div class="pb-row pb-row2">${step}${modes}</div>`;
-  el.querySelector('.pb-measure select').title = s.label;
+  el.querySelector('.pb-top').innerHTML = `${chooser}<div class="pb-view">${views}</div>`;
+  el.querySelector('.pb-years').innerHTML = years;
+  el.querySelector('.pb-years').hidden = !years;
+  fit();
+  if (POP?.dataset.kind === 'party') closePop();
 }

@@ -2,12 +2,12 @@
 //   state / district   seats won by party with the change since the house's previous election, vote share,
 //                      turnout, the closest contests, by-polls
 //   seat (AC or PC)    its winners election by election, the official result card (ui/results.js), by-poll row
-//   hexagon            the party shares estimated for it, and how it splits between seats
+//   hexagon            the party shares estimated for it, how it splits between seats, then its seat's cards
 // Also: by-poll rings on the map, and the seats a party did not contest in both elections of a swing (grey).
 import { units, unit } from '../data/units.js';
 import { findCell, values as hexRaw } from '../data/hexstore.js';
 import { lensOf, seriesById } from '../lens.js';
-import { esc, escName } from '../scales.js';
+import { esc, escName, compact } from '../scales.js';
 import { load, resultsBlock } from '../ui/results.js';
 import { model, seriesFor, partiesIn, readLens, HOUSE_NAME } from './model.js';
 import { barPref } from './bar.js';
@@ -33,7 +33,7 @@ const fmtDate = (d) => { const t = new Date(`${d}T00:00:00`); return Number.isFi
 export function initPolitics(ctx) {
   CTX = ctx;
   const aside = document.getElementById('pocRight');
-  aside.innerHTML = '<div class="pr-body" id="pocPolitics"></div>';
+  aside.insertAdjacentHTML('beforeend', '<div class="pr-body" id="pocPolitics"></div>');
   box = aside.querySelector('#pocPolitics');
   aside.addEventListener('click', onClick);
   ctx.S.on(['sel', 'hex', 'var', 'year', 'mode', 'from', 'booth'], () => { rings(); render(); });
@@ -115,25 +115,47 @@ async function tally(e, level, ids) {
   return { f, seats, votes, tv, turnout: e0 ? (100 * vp) / e0 : null, n: ids.length, got };
 }
 
+/** The previous election of the same house on the same seat map, for changes. */
+const prevOf = (e) => (e.prev && e.prev.el?.seat_map === e.el?.seat_map ? e.prev : null);
+
+/** Parties with votes last time (1% or more) and none this time: one quiet line, never a 0.0% row. */
+function absentLine(t, t0, e) {
+  if (!t0 || !t0.tv || !t.votes.size) return '';
+  const gone = [...t0.votes].filter(([p, v]) => p !== 'Others' && p !== 'IND' && (100 * v) / t0.tv >= 1 && !(t.votes.get(p) > 0)).map(([p]) => pname(p));
+  return gone.length ? `<p class="pr-absent">Did not contest: ${gone.map(esc).join(', ')} (contested ${esc(e.prev.label)})</p>` : '';
+}
+
+/** One party table: seats, seat share, votes and vote share (votes only where the data has party votes), with the
+ *  change since the previous election of the same house; sorted by seats, then votes. */
 async function tallyBlock(e, level, ids, what) {
-  const [t, t0] = await Promise.all([tally(e, level, ids), e.prev && e.prev.el?.seat_map === e.el?.seat_map ? tally(e.prev, level, ids) : null]);
+  const p0 = prevOf(e);
+  const [t, t0] = await Promise.all([tally(e, level, ids), p0 ? tally(p0, level, ids) : null]);
   if (!t || !t.got) return '';
-  const sh = (x, p) => (x && x.tv ? (100 * (x.votes.get(p) || 0)) / x.tv : null);
-  const order = [...t.seats.entries()].sort((a, b) => b[1] - a[1]);
+  const hasV = t.votes.size > 0 && t.tv > 0;
+  const vsh = (x, p) => (x && x.tv ? (100 * (x.votes.get(p) || 0)) / x.tv : null);
+  const names = new Set([...t.seats.keys(), ...(hasV ? [...t.votes].filter(([, v]) => v > 0).map(([p]) => p) : [])]);
+  const main = [...names].filter((p) => p !== 'Others' && ((t.seats.get(p) || 0) > 0 || (hasV && vsh(t, p) >= 1)));
+  main.sort((a, b) => (t.seats.get(b) || 0) - (t.seats.get(a) || 0) || (t.votes.get(b) || 0) - (t.votes.get(a) || 0));
+  const restP = [...names].filter((p) => !main.includes(p));
+  const sum = (m, ps) => ps.reduce((s, p) => s + (m.get(p) || 0), 0);
+  const d = (x, k = 0, unit = '') => (x == null || !Number.isFinite(x) ? '' : `<small class="pr-d ${x > 0 ? 'up' : x < 0 ? 'down' : ''}">${x ? `${sgn(x)}${Math.abs(x).toFixed(k)}${unit}` : '±0'}</small>`);
+  const row = (label, k, v, k0, sh, sh0, cls = '') => `<div class="pr-tr${cls}"><span class="pr-tp">${label}</span>
+    <span class="pr-tn"><b>${k}</b>${t0 ? d(k0 == null ? null : k - k0) : ''}</span><span class="pr-tn">${pct((100 * k) / t.got)}</span>
+    ${hasV ? `<span class="pr-tn">${v >= 1e5 ? compact(v) : n(v)}</span><span class="pr-tn"><b>${pct(sh)}</b>${t0 && sh0 != null ? d(sh - sh0, 1) : ''}</span>` : ''}</div>`;
+  const rows = main.map((p) => {
+    const had = t0 && (t0.votes.get(p) > 0 || t0.seats.has(p));
+    return row(tag(t.f, p), t.seats.get(p) || 0, t.votes.get(p) || 0, t0 ? (had ? t0.seats.get(p) || 0 : null) : null, vsh(t, p), had && t0?.tv ? vsh(t0, p) : null);
+  });
+  if (restP.length) {
+    const r0 = t0 ? [...new Set([...t0.seats.keys(), ...t0.votes.keys()])].filter((p) => !main.includes(p)) : [];
+    rows.push(row('Others', sum(t.seats, restP), sum(t.votes, restP), t0 ? sum(t0.seats, r0) : null, hasV ? (100 * sum(t.votes, restP)) / t.tv : null, t0?.tv ? (100 * sum(t0.votes, r0)) / t0.tv : null, ' pr-tr-o'));
+  }
+  const order = main.map((p) => [p, t.seats.get(p) || 0]).filter(([, k]) => k > 0);
   const stack = `<div class="pr-stack">${order.map(([p, k]) => `<i style="flex:${k};background:${colourOf(t.f, p)}" title="${esc(pname(p))}: ${k}"></i>`).join('')}</div>`;
-  const rows = order.map(([p, k]) => {
-    const d = t0 ? k - (t0.seats.get(p) || 0) : null;
-    return `<div class="pr-seat">${tag(t.f, p)}<b>${k}</b>${d != null ? `<span class="pr-d ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d ? `${sgn(d)}${Math.abs(d)}` : '±0'}</span>` : '<span></span>'}</div>`;
-  }).join('');
-  const main = model().parties.filter((p) => p !== 'Others' && (sh(t, p) >= 1 || (t0 && sh(t0, p) >= 1)));
-  const rest = 100 - main.reduce((a, p) => a + sh(t, p), 0);
-  const rest0 = t0 ? 100 - main.reduce((a, p) => a + (sh(t0, p) || 0), 0) : null;
-  const dpp = (a, b) => (b == null ? '' : `<span class="pr-d ${a - b >= 0 ? 'up' : 'down'}">${sgn(a - b)}${Math.abs(a - b).toFixed(1)}</span>`);
-  const share = main.map((p) => bar(tag(t.f, p), sh(t, p), colourOf(t.f, p), null, dpp(sh(t, p), t0 ? sh(t0, p) : null))).join('')
-    + bar('Others', rest, 'var(--ink-3)', null, dpp(rest, rest0));
-  return `<section class="pr-card"><div class="pr-h"><span>${esc(what)}</span><small>${t.got} of ${t.n}</small></div>${stack}<div class="pr-seats">${rows}</div>
-    ${t0 ? `<div class="pr-since">change since ${esc(e.prev.label)}</div>` : ''}
-    <div class="pr-h pr-h2"><span>Vote share</span>${t0 ? '<small>pp change</small>' : ''}</div><div class="pr-bars">${share}</div>
+  const headRow = `<div class="pr-tr pr-th"><span>Party</span><span>Seats</span><span>Seat share</span>${hasV ? '<span>Votes</span><span>Vote share</span>' : ''}</div>`;
+  return `<section class="pr-card"><div class="pr-h"><span>${esc(what)}</span><small>${t.got} of ${t.n}</small></div>${stack}
+    <div class="pr-table${hasV ? '' : ' pr-table-nv'}">${headRow}${rows.join('')}</div>
+    ${t0 ? `<div class="pr-since">Small figures: change since ${esc(p0.label)} (seats, and vote share in points)</div>` : ''}${absentLine(t, t0, e)}
     ${t.turnout != null ? `<div class="pr-kv">Turnout <b>${pct(t.turnout)}</b></div>` : ''}</section>`;
 }
 
@@ -181,23 +203,77 @@ async function hexCard(h3id, e) {
   return `<section class="pr-card pr-hexc"><div class="pr-h"><span>This hexagon</span><small>H${c.res}${a ? ` · ${escName(a.name)}` : ''}</small></div>${body}${sp}</section>`;
 }
 
+/** An Assembly seat with a Lok Sabha election on the bar: the Lok Sabha seat it lies in. */
+function seatFor(sel, e) {
+  if (sel.level !== 'ac' || e.house !== 'ge') return sel;
+  const a = U().ac[sel.id];
+  return a && a.pc != null && a.pc >= 0 ? { level: 'pc', id: a.pc, from: a } : sel;
+}
+
+/** The seat a hexagon belongs to: the one holding most of it (else its main seat), for the election's house. */
+async function hexSeat(h3id, e) {
+  const c = await findCell(h3id).catch(() => null);
+  if (!c) return null;
+  let a = c.a >= 0 ? U().ac[c.a] : null;
+  try {
+    const split = c.res === 8 ? await CTX.poc.splitOf?.(h3id) : null;
+    if (split?.length) { const [no] = split.reduce((x, y) => (y[1] > x[1] ? y : x)); a = U().ac.find((x) => x.no === no) || a; }
+  } catch { /* keep the main seat */ }
+  return a ? seatFor({ level: 'ac', id: a.id }, e) : null;
+}
+
+/** A seat's cards, as the seat view shows them. */
+function seatParts(sel, st, e, withShx) {
+  const parts = [];
+  if (withShx && sel.level === 'ac') { const line = CTX.poc.seatHex?.line?.() || ''; parts.push(Promise.resolve(`<div class="pr-shx" id="pocShxLine"${line ? '' : ' hidden'}>${line}</div>`)); }
+  parts.push(history(sel));
+  const s1 = { ...st, sel: { level: sel.level, id: sel.id } };
+  const lens = lensOf({ ...s1, var: e.seats || st.var, year: e.year, mode: 'value' });
+  parts.push(e.seats ? resultsBlock({ ...s1, var: e.seats }, lens) : Promise.resolve(''));
+  if (sel.level === 'pc') parts.push(tallyBlock(e, 'ac', U().ac.filter((a) => a.pc === sel.id).map((a) => a.id), e.house === 'ae' ? 'Assembly seats in this constituency' : 'Assembly segments led'));
+  const p0 = prevOf(e);
+  if (p0) parts.push(Promise.all([tally(e, sel.level, [sel.id]), tally(p0, sel.level, [sel.id])]).then(([x, x0]) => (x && x0 ? absentLine(x, x0, e) : '')));
+  const u = unit(s1.sel);
+  const bs = bypolls().filter((b) => b.level === sel.level && unitOfBypoll(b) === u);
+  if (bs.length) parts.push(fileOf(e, sel.level).then((f) => bs.map((b) => bypollRow(b, f)).join('')));
+  return parts;
+}
+
 export async function render() {
   if (!box) return;
   const t = ++tok;
   const st = CTX.S.get();
   const e = barPref().e;
   if (!e) { box.innerHTML = ''; return; }
+  const one = (l) => CTX.cfg.boundaries.levels[l]?.one || '';
+  // what the panel is about: a hexagon's seat, a seat (an Assembly seat in a Lok Sabha election: its Lok Sabha seat),
+  // a district, or the state
+  let seat = null;
+  let place = '';
+  const mkHead = (pl) => `<header class="pr-head"><div class="pr-k">Politics</div><h2 class="pr-title">${esc(HOUSE_NAME[e.house])} <em>${e.year}</em></h2>
+    <div class="pr-place">${pl}</div></header>`;
+  if (st.hex) {
+    box.innerHTML = `${mkHead('This hexagon')}<div class="pr-loading">Loading…</div>`;
+    seat = await hexSeat(st.hex, e);
+    if (t !== tok) return;
+    if (seat) place = `Hexagon in ${escName(unit(seat).name)}<small>${esc(one(seat.level))}</small>`;
+  } else if (st.sel && ['ac', 'pc'].includes(st.sel.level)) {
+    seat = seatFor(st.sel, e);
+    place = `${escName(unit(seat).name)}<small>${esc(seat.from ? `Lok Sabha seat that ${seat.from.name} lies in` : one(seat.level))}</small>`;
+  }
   const sel = st.sel;
-  const u = sel ? unit(sel) : null;
-  const where = sel ? u.name : U().state[0]?.name || '';
-  const kind = !sel || sel.level === 'state' ? 'Whole state' : CTX.cfg.boundaries.levels[sel.level]?.one || '';
-  const head = `<header class="pr-head"><div class="pr-k">Politics</div><h2 class="pr-title">${esc(HOUSE_NAME[e.house])} <em>${e.year}</em></h2>
-    <div class="pr-place">${escName(where)}<small>${esc(kind)}</small></div></header>`;
+  if (!place) {
+    const where = sel && !st.hex ? unit(sel).name : U().state[0]?.name || '';
+    place = `${escName(where)}<small>${esc(!sel || st.hex || sel.level === 'state' ? 'Whole state' : one(sel.level))}</small>`;
+  }
+  const head = mkHead(place);
   const parts = [];
   if (st.hex) parts.push(hexCard(st.hex, e));
   const lvl = fileLevel(e);
   const all = U()[lvl].map((x) => x.id);
-  if (!sel || sel.level === 'state') {
+  if (seat) parts.push(...seatParts(seat, st, e, !st.hex && !seat.from));
+  else if (st.hex) { /* a hexagon outside every seat: its own card only */ }
+  else if (!sel || sel.level === 'state') {
     parts.push(tallyBlock(e, lvl, all, 'Seats won'));
     parts.push(closest(e, lvl, all));
     const bs = bypolls().filter((b) => b.house === e.house);
@@ -206,13 +282,6 @@ export async function render() {
     const acs = U().ac.filter((a) => a.d === sel.id).map((a) => a.id);
     parts.push(tallyBlock(e, 'ac', acs, e.house === 'ae' ? 'Seats won' : 'Assembly segments led'));
     parts.push(closest(e, 'ac', acs));
-  } else {
-    parts.push(history(sel));
-    const lens = lensOf({ ...st, var: e.seats || st.var, year: e.year, mode: 'value' });
-    parts.push(e.seats ? resultsBlock({ ...st, var: e.seats }, lens) : Promise.resolve(''));
-    if (sel.level === 'pc' && e.house === 'ae') parts.push(tallyBlock(e, 'ac', U().ac.filter((a) => a.pc === sel.id).map((a) => a.id), 'Assembly seats in this constituency'));
-    const bs = bypolls().filter((b) => b.level === sel.level && unitOfBypoll(b) === u);
-    if (bs.length) parts.push(fileOf(e, sel.level).then((f) => bs.map((b) => bypollRow(b, f)).join('')));
   }
   box.innerHTML = `${head}<div class="pr-loading">Loading…</div>`;
   const html = await Promise.all(parts.map((p) => p.catch((x) => { console.error(x); return ''; })));
