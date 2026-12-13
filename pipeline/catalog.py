@@ -201,7 +201,8 @@ OVERRIDE_KEYS = {"label", "unit", "note", "ramp", "format", "agg", "density", "d
 DATASET_KEYS = {"file", "group", "pivot", "segments", "period", "ignore", "fill_missing", "auto", "root", "prefix",
                 "states", "sparse", "units_table", "exclude", "h8", "lead", "caveat", "na_label", "menu", "shard",
                 "na_cells", "after",   # after: <dataset id> = list this dataset's featured series right after that one's
-                "coverage"}   # {year: {warn, message}}, or a manifest path with {year} (wide KA/BR layout): bcexport.coverage_from
+                "coverage",   # {year: {warn, message}}, or a manifest path with {year} (wide KA/BR layout): bcexport.coverage_from
+                "drop_years"}   # [year, ...]: years of a wide-layout dataset withheld from the website
 
 
 def _check_keys(where, d, allowed):
@@ -288,6 +289,11 @@ def discover(cfg, verbose=False):
                         print(f"  [catalog] {ds_id}: several rows per cell and no `pivot:` set; skipped")
                     continue
             groups = _group_years(cols)
+            # drop_years (owner, 13 Dec 2026): years withheld from the website, e.g. Karnataka Assembly 2018's booth
+            # counts while its booth pins are withheld (booths.exclude). A series left with no year is dropped.
+            drop = set(ds.get("drop_years") or [])
+            if drop:
+                groups = {b: m for b, m in ((b, {y: c for y, c in m.items() if y not in drop}) for b, m in groups.items()) if m}
             if ds.get("lead"):
                 lead = _lead_series(ds, groups)
         found = []

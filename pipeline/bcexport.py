@@ -115,6 +115,9 @@ class Election:
         self.key = e["key"]
         self.withhold = sorted(e.get("withhold") or [])   # columns not published for this election (provisional at the producer)
         self.has_booths = e.get("has_booths") is True   # results/elections.json: true only once the build is complete
+        # india_hex.yaml booths.exclude (owner, 13 Dec 2026): booth pins, cards and counts withheld while the booth data
+        # is wrong in some seats; the hexagons stay (the producer greys those seats)
+        self.booths_withheld = e.get("booths_withheld") is True
         self.fold = e.get("fold")   # india_hex.yaml bcexport.fold: joins a wide-layout dataset instead of its own (`_fold`)
         self.root = Path(root)
         self.st = self.key[:2].upper()
@@ -451,7 +454,7 @@ def booths_complete(e):
     manifest lists every part of its schema as present, and every file the site copies is on disk. A 1.x election
     whose catchment files were moved away (the 12 Dec switch) waits for its 2.x re-export."""
     parts, v = e.manifest.get("parts") or {}, e.schema[:1]
-    return e.has_booths and all((parts.get(p) or {}).get("present") for p in BOOTH_PARTS[v]) \
+    return not e.booths_withheld and e.has_booths and all((parts.get(p) or {}).get("present") for p in BOOTH_PARTS[v]) \
         and all((e.dir / f.format(key=e.key)).exists() for f in BOOTH_FILES[v])
 
 
@@ -854,10 +857,11 @@ _MEMO = {}
 NO_IHEX_KEY = {"AS_2023"}
 
 
-def discover(b):
+def discover(b, booths_excl=()):
     """Election entries to read: every election of results/elections.json with layers_layout "bcexport" and
     has_hexes, except `exclude` keys and seat maps India Hex has no key for. `overrides: {key: {...}}` adds
-    per-election settings (e.g. state_key). Returns ([entry], [(key, reason skipped)])."""
+    per-election settings (e.g. state_key). `booths_excl` (india_hex.yaml booths.exclude): elections whose booth
+    layers are withheld. Returns ([entry], [(key, reason skipped)])."""
     root = Path(b["root"])
     listed = json.loads((root / "results" / "elections.json").read_text(encoding="utf-8"))
     excl, over, fold = set(b.get("exclude") or []), b.get("overrides") or {}, b.get("fold") or {}
@@ -871,7 +875,8 @@ def discover(b):
         if why:
             skipped.append((k, why))
             continue
-        out.append({"key": k, "layers": e.get("layers"), "has_booths": e.get("has_booths") is True, **(over.get(k) or {}),
+        out.append({"key": k, "layers": e.get("layers"), "has_booths": e.get("has_booths") is True,
+                    "booths_withheld": k in booths_excl, **(over.get(k) or {}),
                     **({"fold": fold[k]} if k in fold else {})})
     return out, skipped
 
@@ -881,9 +886,10 @@ def _discover_all(cfg):
     b = cfg.get("bcexport")
     if not b or not b.get("root"):
         return [], []
-    key = json.dumps(b, sort_keys=True, default=str)
+    bx = sorted((cfg.get("booths") or {}).get("exclude") or [])
+    key = json.dumps([b, bx], sort_keys=True, default=str)
     if key not in _MEMO:
-        entries, skipped = discover(b)
+        entries, skipped = discover(b, set(bx))
         for k, why in skipped:
             log(f"bcexport: {k} skipped ({why})")
         groups, folded = {}, []
@@ -1007,6 +1013,9 @@ def booth_sources(cfg):
         parts = e.manifest.get("parts") or {}
         if booths_complete(e):
             out.append({"path": str(e.dir), "layout": "bcexport", "key": e.key, "shard": f"data-{e.st.lower()}"})
+        elif e.booths_withheld and e.key not in _WARNED:
+            _WARNED.add(e.key)
+            log(f"bcexport: {e.key}: booth pins and counts withheld (india_hex.yaml booths.exclude); hexagons published")
         elif (parts.get("booths") or {}).get("present") and e.key not in _WARNED:
             _WARNED.add(e.key)
             log(f"bcexport: {e.key}: booth layers not complete yet (elections.json has_booths / manifest parts); not published")

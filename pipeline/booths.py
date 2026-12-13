@@ -64,8 +64,11 @@ def split_dir(el, src):
 
 def elections(cfg):
     """[(id, source folder, booth_layers.json content, shard)] for every election under booths.sources.
-    For a bcexport election the source folder is <election>/booths (same file names as the legacy layout)."""
-    out = []
+    For a bcexport election the source folder is <election>/booths (same file names as the legacy layout).
+    booths.exclude (owner, 13 Dec 2026): elections whose booth pins and cards are withheld while their booth data is
+    wrong in some seats; their hexagons stay (the producer greys those seats). See tools/seatshare_check.py. A bcexport
+    election in it never reaches here (bcexport.booths_complete closes its gate, which withholds its counts too)."""
+    out, excl = [], set((cfg.get("booths") or {}).get("exclude") or [])
     for src in source_list(cfg):
         if src.get("layout") == "bcexport":
             d = Path(src["path"])
@@ -74,8 +77,10 @@ def elections(cfg):
             out.append((src["key"], d / "booths", json.loads(meta.read_text(encoding="utf-8")), src.get("shard")))
             continue
         for meta in sorted(Path(src["path"]).glob("*_booth_layers.json")):
-            out.append((meta.name[: -len("_booth_layers.json")], Path(src["path"]), json.loads(meta.read_text(encoding="utf-8")),
-                        src.get("shard")))
+            el = meta.name[: -len("_booth_layers.json")]
+            if el in excl:
+                continue
+            out.append((el, Path(src["path"]), json.loads(meta.read_text(encoding="utf-8")), src.get("shard")))
     return out
 
 
