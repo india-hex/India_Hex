@@ -281,13 +281,23 @@ function boothLegend(lens, sc) {
   return `<div class="lbooth"><b>Booths</b> · ${esc(el.state_name)} ${esc(el.label)}${z < minz ? ` · <span class="zh">zoom in to see them</span>` : ''}${sw}</div>`;
 }
 
+/** The booth-catchment producer's plain "votes on the map" message for an election map, for the year or years on
+ * the map (owner, 12 Dec 2026: every coverage gap visible; notice and strong levels drawn more strongly). */
+function coverageNote(lens) {
+  const c = lens?.series?.coverage;
+  if (!c) return '';
+  const ys = lens.mode === 'change' ? [lens.from, lens.year] : [lens.year];
+  return ys.map((y) => [y, c[String(y)]]).filter(([, x]) => x)
+    .map(([y, x]) => `<div class="lnote lcov ${x.warn === 'strong' || x.warn === 'notice' ? x.warn : 'none'}">${ys.length > 1 ? `${esc(String(y))}: ` : ''}${esc(x.message)}</div>`).join('');
+}
+
 export function legendHTML() {
   const lg = CTX.rt.legend;
   if (!lg) return '';
   if (lg.lens.none) return boothLegend(null, null);
   const cov = lg.coverage;
   const { lens } = lg;
-  const caveat = boothLegend(lens, lg.sc);
+  const caveat = coverageNote(lens) + boothLegend(lens, lg.sc);
   if (cov && lg.scopeName && !cov.n) return `<div class="lnote nodata">${esc(lens.label)} covers ${esc(lg.scopeName)} only: zoom there, or choose it from the state list.</div>${caveat}`;
   if (cov && cov.n && !cov.fin) return `<div class="lnote nodata">No ${esc(lens.label.toLowerCase())} data for these ${cov.n.toLocaleString('en-IN')} cells.</div>${caveat}`;
   const ul = lens.series?.unit_levels;

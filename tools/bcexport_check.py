@@ -123,9 +123,9 @@ def hex_checks(dsets):
                 mp = e.margin_pair()
                 if mp:
                     exp[f"{pre}{mp[0]}_{mp[1]}_margin_pp"] = (src_num(t, mp[5]) - src_num(t, mp[6])) / 10
-                exp[f"{pre}turnout_share"] = src_num(t, "turnout") / 1000
                 exp[f"{pre}votes"] = src_num(t, "votes")
-                exp[f"{pre}electors"] = src_num(t, "electors")
+                for gone in ("turnout_share", "electors"):   # owner, 12 Dec 2026: no hexagon turnout or electors
+                    check(f"{pre}{gone}" not in VARS, f"{e.key}: {pre}{gone} is published (turnout and electors are off)")
                 for c in e.withhold:   # provisional at the producer: must not be published for this year
                     exp.pop(f"{pre}{c}")
                     check(f"{pre}{c}" not in VARS or y not in VARS[f"{pre}{c}"]["years"], f"{e.key}: withheld {c} is published")
@@ -522,9 +522,9 @@ def fold_checks():
             mp = e.margin_pair()
             if mp:
                 exp[nm(f"{mp[0]}_{mp[1]}_margin_pp")] = (src_num(t, mp[5]) - src_num(t, mp[6])) / 10
-            exp[nm("turnout_share")] = src_num(t, "turnout") / 1000
             exp[nm("votes")] = src_num(t, "votes")
-            exp[nm("electors")] = src_num(t, "electors")
+            for gone in ("turnout_share", "electors"):   # owner, 12 Dec 2026: no hexagon turnout or electors
+                check(nm(gone) not in VARS, f"fold {e.key}: {nm(gone)} is published (turnout and electors are off)")
             for sid, sv in exp.items():
                 s = VARS.get(sid)
                 if not check(s is not None and y in s["res_years"].get(str(res), []), f"fold h{res} {sid} {y}: not published"):

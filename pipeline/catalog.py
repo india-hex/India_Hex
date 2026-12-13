@@ -64,12 +64,15 @@ class Series:
     # unit-only series (pipeline/results.py): no hexagon files, values for these levels only
     unit_levels: list | None = None
     results: str | None = None      # results-store election key (AC/PC results series)
+    # booth-catchment elections: {year: {warn: none | notice | strong, message}}, the producer's plain "votes on the map"
+    # note, shown under the legend for that year (dataset `coverage`; bcexport.coverage_note)
+    coverage: dict | None = None
 
     SERVER_ONLY = ("cols", "file", "pivot", "fill_missing", "dataset", "period", "root", "prefix", "units_table",
                    "weight", "official_col", "na_cells")
     # new fields are written to config.json only when set, so existing entries stay as they were
     CLIENT_IF_SET = ("states", "sparse", "type", "categories", "breaks", "diverging", "scale", "featured", "caveat", "na_label", "menu", "shard",
-                     "unit_levels", "results")
+                     "unit_levels", "results", "coverage")
 
     @property
     def years(self):
@@ -197,7 +200,8 @@ OVERRIDE_KEYS = {"label", "unit", "note", "ramp", "format", "agg", "density", "d
                  "official_col", "type", "categories", "breaks", "diverging", "scale", "featured"}
 DATASET_KEYS = {"file", "group", "pivot", "segments", "period", "ignore", "fill_missing", "auto", "root", "prefix",
                 "states", "sparse", "units_table", "exclude", "h8", "lead", "caveat", "na_label", "menu", "shard",
-                "na_cells", "after"}   # after: <dataset id> = list this dataset's featured series right after that one's
+                "na_cells", "after",   # after: <dataset id> = list this dataset's featured series right after that one's
+                "coverage"}   # {year: {warn, message}}, or a manifest path with {year} (wide KA/BR layout): bcexport.coverage_from
 
 
 def _check_keys(where, d, allowed):
@@ -293,6 +297,9 @@ def discover(cfg, verbose=False):
             found.append((base, colmap, None))
         if lead and lead[0]:
             found.append((ds["lead"].get("name", "lead"), lead[0], lead[1]))
+        cov = ds.get("coverage")
+        if isinstance(cov, str):   # the delivery-layout manifest of each year (KA/BR wide layout)
+            cov = bcexport.coverage_from(cov, sorted({y for _, cm, _ in found for y in cm if y is not None}))
         ds_series = []
         for base, colmap, categories in found:
             sid = prefix + base   # prefix after year grouping; inference runs on the bare name
@@ -302,7 +309,7 @@ def discover(cfg, verbose=False):
                        pivot=pivot, period=period, fill_missing=ds.get("fill_missing"), root=root, prefix=prefix,
                        states=ds.get("states"), sparse=bool(ds.get("sparse")), units_table=ds.get("units_table"),
                        caveat=ds.get("caveat", ""), na_label=ds.get("na_label", ""), menu=ds.get("menu"),
-                       shard=ds.get("shard"), na_cells=ds.get("na_cells"))
+                       shard=ds.get("shard"), na_cells=ds.get("na_cells"), coverage=cov or None)
             if categories is not None:
                 s.type, s.categories, s.dtype, s.format, s.agg, s.density, s.ramp = "categorical", categories, "u8", "cat", "lead", False, "cat"
                 s.label, s.note = ds["lead"].get("label", "Leading party"), ds["lead"].get("note", "")

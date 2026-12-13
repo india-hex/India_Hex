@@ -24,6 +24,21 @@ Elections in the booth-catchment delivery layout (`layout: bcexport`, LAYOUT.md 
   counts    `<prefix>booths`: every published cell = the election's counts/h{R} file (NA cells included), sum +
             pins outside the site index = pins; AC / located / unlocated = counts/units; PC (seat map) /
             district / state = sums of their ACs, with the ACs left out; AC sums + NA ACs' rows = all booths
+
+Pins-only elections (owner, 12 Dec 2026: catchment outlines are no longer published; pipeline.booths.has_catchments
+is false: india_hex.yaml `booths.catchments: false`, or bcexport schema 2.x `catchments_published: false`):
+  tiles     pins only: every pin check above (uids = parquet rows, 200 random booths, ties, no-vote booths; bcexport:
+            every occurrence, leads, 15 m) on booths.pmtiles; no catchment pieces and no catchments parquet read
+  locs      not checked (no catchments); the lead_code / tie / no-vote checks stay
+  details   bcexport: the published file = the source file re-serialised compactly, with no area_fields / areas
+            (they came from the catchments), byte for byte; every booth and location row = the parquet as above,
+            except the location point, whose reference was the catchments parquet: it must lie inside the
+            election's bbox; `catchment_withheld` true in every AC when the producer withholds all
+  files     both layouts: booths.pmtiles byte-identical to the source, no catchments.pmtiles and no split/; published
+            folder = booths.pmtiles + ac_NNN.json, nothing else (KA/BR layout: the AC files = the source re-serialised,
+            no areas); config.json: `catchments: false`, fields.catchments and no_catchments empty, no `split`, counts
+            booths / booths_located_pins (2.x: `pins`) / booths_unlocated = booth_layers.json
+  counts    unchanged (pins: `booths_located_pins`, or `pins` in schema 2.x)
 python tools/booths_check.py [election ...] [counts]    (run in the site folder after a build; no argument: everything)
   An election id runs its tile checks (and, for a bcexport election, its counts); `counts` runs the counts of
   the KA/BR datasets (and of every bcexport election when no election id is given).
@@ -47,7 +62,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pipeline import bcexport  # noqa: E402
-from pipeline.booths import _BCEXPORT, _areas, elections  # noqa: E402
+from pipeline.booths import _BCEXPORT, _areas, details_dir, elections, has_catchments  # noqa: E402
 from pipeline.build import _decode_index  # noqa: E402
 from pipeline.config import DATA, data_dir, find_data, load_config  # noqa: E402
 from pipeline.hexes import decode  # noqa: E402
@@ -63,6 +78,21 @@ ORDERS = {}
 CTX = ["-"]                    # what the checks are about now: (part, election id)
 FAILS_BY = defaultdict(list)   # (part, election id) -> failure messages
 SKIPPED = {}                   # election id -> why it was not checked
+PINS_ONLY = set()              # elections published without catchment outlines
+
+
+def _pins(c):
+    """Located booths with a pin from booth_layers.json counts: `booths_located_pins`, or `pins` (schema 2.x)."""
+    return c["booths_located_pins"] if "booths_located_pins" in c else c.get("pins")
+
+
+def _published_detail(j, areas=None):
+    """What the build writes for a source AC file (pipeline/booths.py sync), as (content, bytes): compact JSON, plus
+    each location's populated / empty area when the election has catchments (areas: {ac_no: rows}; None: pins only,
+    the source as it is)."""
+    if areas is not None:
+        j = {**j, "area_fields": ["loc", "populated_ha", "empty_ha"], "areas": areas.get(int(j["ac_no"]), [])}
+    return j, json.dumps(j, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def check(ok, msg):
@@ -221,11 +251,18 @@ def tile_lonlat(z, x, y, px, py, extent):
 def tile_checks(el, src, meta, bc=None, shard=None):
     """bc: the election folder of a bcexport election (None: legacy KA/BR layout)."""
     d = find_data(f"booths/{el}")
-    print(f"== {el}")
+    # catchment outlines published? The build's own rule (pipeline.booths.has_catchments); config.json must agree
+    outlines = has_catchments(cfg, meta)
+    print(f"== {el}{'' if outlines else '   (pins only: catchment outlines not published)'}")
+    if not outlines:
+        PINS_ONLY.add(el)
+    if el in CC_EL:
+        check((CC_EL[el].get("catchments") is not False) == outlines,
+              f"{el}: config.json catchments {CC_EL[el].get('catchments')}, the build publishes {'catchments' if outlines else 'pins only'}")
     pins, catch = {}, {}
     occ = {"booths": [], "catchments": []}   # bcexport: every (uid, attributes) in every tile
     maxtile = maxraw = 0
-    for kind, store in (("booths", pins), ("catchments", catch)):
+    for kind, store in (("booths", pins), ("catchments", catch))[:2 if outlines else 1]:
         for z, x, y, raw, stored in pmtiles_tiles(d / f"{kind}.pmtiles"):
             maxtile, maxraw = max(maxtile, stored), max(maxraw, len(raw))
             check(z == 10, f"{el} {kind}: tile at z{z}")
@@ -238,15 +275,19 @@ def tile_checks(el, src, meta, bc=None, shard=None):
                 elif fid not in store:
                     store[fid] = (props, None)
     bp = duckdb.sql(f"SELECT *, ST_X(geometry) AS lon, ST_Y(geometry) AS lat FROM '{src / f'{el}_booths.parquet'}'").df()
-    if bc:   # every field: the tile attributes are compared with all of them
+    cp = None   # pins only: no catchments parquet (the producer moved it away)
+    if outlines and bc:   # every field: the tile attributes are compared with all of them
         cp = duckdb.sql(f"SELECT * EXCLUDE (geometry) FROM '{src / f'{el}_catchments.parquet'}'").df()
-    else:
+    elif outlines:
         cp = duckdb.sql(f"SELECT uid, loc_id, ac_no, pop, lead_code, votes FROM '{src / f'{el}_catchments.parquet'}'").df()
     check(len(pins) == len(bp), f"{el}: {len(pins)} pins in the tiles, {len(bp)} booth rows")
-    check(len(catch) == len(cp), f"{el}: {len(catch)} catchment pieces in the tiles, {len(cp)} rows")
+    if outlines:
+        check(len(catch) == len(cp), f"{el}: {len(catch)} catchment pieces in the tiles, {len(cp)} rows")
     check(set(pins) == set(bp.uid), f"{el}: pin uids differ from the parquet")
-    check(set(catch) == set(cp.uid), f"{el}: catchment uids differ from the parquet")
-    print(f"   pins {len(pins):,} = parquet {len(bp):,}; catchment pieces {len(catch):,} = {len(cp):,}; largest tile {maxtile / 1e3:.0f} KB transferred ({maxraw / 1e3:.0f} KB unzipped)")
+    if outlines:
+        check(set(catch) == set(cp.uid), f"{el}: catchment uids differ from the parquet")
+    pieces = f"catchment pieces {len(catch):,} = {len(cp):,}" if outlines else "no catchment pieces (pins only)"
+    print(f"   pins {len(pins):,} = parquet {len(bp):,}; {pieces}; largest tile {maxtile / 1e3:.0f} KB transferred ({maxraw / 1e3:.0f} KB unzipped)")
     TILES[el] = maxtile
     # 200 random booths: tile fields, detail rows and position
     rng = random.Random(7)
@@ -295,33 +336,39 @@ def tile_checks(el, src, meta, bc=None, shard=None):
             bad += 1
             print(f"   detail {int(r.uid)} loc / booth: {row['loc']} {row['booth']} != {int(r.loc_id)} {r.booth_id}")
     check(bad == 0, f"{el}: {bad} mismatches in 200 random booths")
-    # every pin's location has a catchment, except booths at locations without votes and pins in ACs whose
-    # catchments the producer withholds (bcexport: spread / unpublishable ACs, decision P4)
-    wh = meta.get("catchments_withheld") or {}
-    # bcexport: spread_acs / excluded_acs; the KA/BR layout: acs (e.g. Bengaluru ACs 150-177, boundary not publishable)
-    withheld = set(wh.get("spread_acs") or []) | set(wh.get("excluded_acs") or []) | set(wh.get("acs") or [])
-    locs_with_catch = set(cp.loc_id)
-    loc_votes = bp.groupby("loc_id").votes.sum()
-    no_catch = bp[~bp.loc_id.isin(locs_with_catch)]
-    in_withheld = no_catch.ac_no.isin(withheld) if "ac_no" in no_catch else pd.Series(False, index=no_catch.index)
-    check(not len(withheld) or set(cp.ac_no) .isdisjoint(withheld), f"{el}: catchments published in withheld ACs")
-    rest = no_catch[~in_withheld]
-    check((loc_votes.loc[rest.loc_id.unique()] == 0).all() if len(rest) else True, f"{el}: pins without a catchment at locations with votes")
-    if len(withheld):
-        print(f"   pins in withheld ACs {int(in_withheld.sum())} (ACs {sorted(withheld)}: no catchments by design)")
-    no_catch = rest
+    if outlines:
+        # every pin's location has a catchment, except booths at locations without votes and pins in ACs whose
+        # catchments the producer withholds (bcexport: spread / unpublishable ACs, decision P4)
+        wh = meta.get("catchments_withheld") or {}
+        # bcexport: spread_acs / excluded_acs; the KA/BR layout: acs (e.g. Bengaluru ACs 150-177, boundary not publishable)
+        withheld = set(wh.get("spread_acs") or []) | set(wh.get("excluded_acs") or []) | set(wh.get("acs") or [])
+        locs_with_catch = set(cp.loc_id)
+        loc_votes = bp.groupby("loc_id").votes.sum()
+        no_catch = bp[~bp.loc_id.isin(locs_with_catch)]
+        in_withheld = no_catch.ac_no.isin(withheld) if "ac_no" in no_catch else pd.Series(False, index=no_catch.index)
+        check(not len(withheld) or set(cp.ac_no) .isdisjoint(withheld), f"{el}: catchments published in withheld ACs")
+        rest = no_catch[~in_withheld]
+        check((loc_votes.loc[rest.loc_id.unique()] == 0).all() if len(rest) else True, f"{el}: pins without a catchment at locations with votes")
+        if len(withheld):
+            print(f"   pins in withheld ACs {int(in_withheld.sum())} (ACs {sorted(withheld)}: no catchments by design)")
+        no_catch = rest
+        locs = f"pins without catchment {len(no_catch)} (all at no-vote locations)"
+    else:   # pins only: there are no catchments for a pin's location to have
+        locs = "pins only (no location-has-a-catchment check)"
     # ties and no-vote booths
     ties = int((bp.lead_code == 9).sum())
     tie_tiles = sum(1 for p, _ in pins.values() if p.get("lead_code") == 9)
     novote = bp[bp.votes == 0]
     check(ties == tie_tiles, f"{el}: ties {tie_tiles} in tiles, {ties} in the parquet")
     check(all("lead_code" not in pins[int(u)][0] for u in novote.uid), f"{el}: a no-vote booth carries a lead_code")
-    print(f"   200 random booths ok; pins without catchment {len(no_catch)} (all at no-vote locations); ties {ties}; no-vote booths {len(novote)}")
+    print(f"   200 random booths ok; {locs}; ties {ties}; no-vote booths {len(novote)}")
     if bc:
-        bc_tile_checks(el, meta, bp, cp, pins, occ)
+        bc_tile_checks(el, meta, bp, cp, pins, occ, outlines)
         del occ
-        bc_detail_checks(el, src, meta, bc, d, bp, cp)
-        bc_file_checks(el, src, meta, bc, shard, d, cp)
+        bc_detail_checks(el, src, meta, bc, d, bp, cp, outlines)
+        file_checks(el, src, meta, shard, d, cp, outlines, bc)
+    elif not outlines:   # KA/BR layout, pins only: what is published (and what no longer is)
+        file_checks(el, src, meta, shard, d, cp, outlines)
 
 
 # ---- bcexport elections (LAYOUT.md sections 4-7) ---------------------------------------------------
@@ -372,11 +419,12 @@ def _expected_lead(df, cats):
     return np.where(df.votes.to_numpy(float) <= 0, np.nan, out)
 
 
-def bc_tile_checks(el, meta, bp, cp, pins, occ):
+def bc_tile_checks(el, meta, bp, cp, pins, occ, outlines=True):
+    """outlines False: pins only (no catchments layer published; cp is None)."""
     n0 = len(fails)
     lay = meta["layers"]
     has_bloc = bool((meta.get("bloc_lead") or {}).get("categories"))
-    for kind, df in (("booths", bp), ("catchments", cp)):
+    for kind, df in (("booths", bp), ("catchments", cp))[:2 if outlines else 1]:
         tf = [f["name"] for f in lay[kind]["tile_fields"]]
         # the size-level ladder (LAYOUT, decision B6c), per layer: 0 every share; 1 without parties under 5% of the
         # state's votes and NOTA; 2 also without bloc shares; 3 the four largest parties only; 4 no shares.
@@ -441,36 +489,42 @@ def bc_tile_checks(el, meta, bp, cp, pins, occ):
                     (ll[:, 1] - bp.lat.to_numpy()) * 110540)
     check((dist <= 15).all(), f"{el}: {int((dist > 15).sum())} pins more than 15 m from the booth point (max {dist.max():.1f} m)")
     bt = int((bp["bloc_lead_code"] == 9).sum()) if "bloc_lead_code" in bp else 0
-    report(n0, "tiles", f"every feature = parquet: {len(occ['booths']):,} pin and {len(occ['catchments']):,} piece occurrences "
-          f"(size levels {lay['booths'].get('size_level')}/{lay['catchments'].get('size_level')}, "
-          f"{len(lay['booths']['tile_fields'])}/{len(lay['catchments']['tile_fields'])} tile fields); "
+    if outlines:
+        what = (f"{len(occ['booths']):,} pin and {len(occ['catchments']):,} piece occurrences "
+                f"(size levels {lay['booths'].get('size_level')}/{lay['catchments'].get('size_level')}, "
+                f"{len(lay['booths']['tile_fields'])}/{len(lay['catchments']['tile_fields'])} tile fields)")
+    else:
+        what = (f"{len(occ['booths']):,} pin occurrences, pins only (size level {lay['booths'].get('size_level')}, "
+                f"{len(lay['booths']['tile_fields'])} tile fields)")
+    report(n0, "tiles", f"every feature = parquet: {what}; "
           f"lead_code{' and bloc_lead_code' if has_bloc else ''} = vote columns"
           f"{f' (bloc ties {bt})' if has_bloc else ''}; every pin within 15 m (max {dist.max():.1f} m)")
 
 
-def bc_detail_checks(el, src, meta, bc, d, bp, cp):
+def bc_detail_checks(el, src, meta, bc, d, bp, cp, outlines=True):
+    """outlines False: pins only (no areas in the AC files; cp is None)."""
     n0 = len(fails)
     sfiles = sorted((bc / "details").glob("ac_*.json"))
     pnames = sorted(p.name for p in d.glob("ac_*.json"))
     check([p.name for p in sfiles] == pnames, f"{el}: published AC files differ from the source ({len(pnames)} / {len(sfiles)})")
-    areas = _areas(src, el)
+    # what the build adds: each location's populated / empty area, read from the catchments (pins only: nothing)
+    areas = _areas(src, el) if outlines else None
+    plus = "source + areas" if outlines else "source re-serialised (no areas)"
     wh = meta.get("catchments_withheld") or {}
     withheld = set(wh.get("spread_acs") or []) | set(wh.get("excluded_acs") or [])
+    all_withheld = bool(wh.get("all_acs"))   # schema 2.x pins only: the producer withholds every AC's catchments
     brows, lrows, per_ac, bits = [], [], {}, {}
     nbytes = 0
     for p in sfiles:
-        j = json.loads(p.read_text(encoding="utf-8"))
-        # what the build writes (pipeline/booths.py sync): the source plus each location's populated / empty area
-        j["area_fields"] = ["loc", "populated_ha", "empty_ha"]
-        j["areas"] = areas.get(int(j["ac_no"]), [])
-        want = json.dumps(j, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        # what the build writes (pipeline/booths.py sync): the source, compact, plus the areas when it has catchments
+        j, want = _published_detail(json.loads(p.read_text(encoding="utf-8")), areas)
         pp = d / p.name
         if not pp.exists():
             continue
         got = pp.read_bytes()
         if got != want:
             gj = json.loads(got.decode("utf-8"))
-            print(f"   {p.name}: published file differs from source + areas in {sorted(k for k in set(j) | set(gj) if j.get(k) != gj.get(k))}")
+            print(f"   {p.name}: published file differs from {plus} in {sorted(k for k in set(j) | set(gj) if j.get(k) != gj.get(k))}")
             nbytes += 1
         else:
             gj = j
@@ -478,8 +532,9 @@ def bc_detail_checks(el, src, meta, bc, d, bp, cp):
         ac = int(gj["ac_no"])
         check(gj.get("key") == el, f"{el} {p.name}: key {gj.get('key')}")
         check(p.name == f"ac_{ac:03d}.json", f"{el} {p.name}: ac_no {ac}")
-        check(bool(gj.get("catchment_withheld")) == (ac in withheld),
-              f"{el} {p.name}: catchment_withheld {gj.get('catchment_withheld')}, AC withheld {ac in withheld}")
+        ac_wh = all_withheld or ac in withheld
+        check(bool(gj.get("catchment_withheld")) == ac_wh,
+              f"{el} {p.name}: catchment_withheld {gj.get('catchment_withheld')}, AC withheld {ac_wh}")
         b = pd.DataFrame(gj["booths"], columns=gj["booth_fields"])
         b["ac_no"] = ac
         b["method"] = [gj["methods"][i] for i in b["method"]]
@@ -493,7 +548,7 @@ def bc_detail_checks(el, src, meta, bc, d, bp, cp):
         if len(loc):
             lrows.append(loc)
         per_ac[ac] = (len(b), int((gj.get("unlocated") or {}).get("n", 0)))
-    check(nbytes == 0, f"{el}: {nbytes} published AC files differ from the source + the build's areas")
+    check(nbytes == 0, f"{el}: {nbytes} published AC files differ from the {plus}")
     if not brows:
         check(False, f"{el}: no AC detail files")
         return
@@ -565,12 +620,22 @@ def bc_detail_checks(el, src, meta, bc, d, bp, cp):
         n = sum(1 for x, y in zip(L["booths"], nums.reindex(key)) if sorted(str(x).split()) != y)
         if n:
             lbad["booths"] = n
-        pt = cp.groupby("loc_id")[["lon", "lat"]].first()
-        q = L[L["loc"].isin(pt.index)]
-        if len(q):
-            off = np.abs(q[["lon", "lat"]].to_numpy(float) - pt.loc[q["loc"]].to_numpy(float)).max()
-            if off > 6e-6:   # 5 decimals
-                lbad["point"] = f"{off:.6f} deg"
+        if outlines:
+            pt = cp.groupby("loc_id")[["lon", "lat"]].first()
+            q = L[L["loc"].isin(pt.index)]
+            if len(q):
+                off = np.abs(q[["lon", "lat"]].to_numpy(float) - pt.loc[q["loc"]].to_numpy(float)).max()
+                if off > 6e-6:   # 5 decimals
+                    lbad["point"] = f"{off:.6f} deg"
+        elif len(L):
+            # pins only: the reference point was the catchments parquet's, which is not published (and the booth
+            # points of a location's booths are spread around it, up to ~100 m): a number inside the election's bbox
+            xy = L[["lon", "lat"]].to_numpy(float)
+            w, s, e, n = (float(v) for v in meta["bbox"])
+            ok = np.isfinite(xy).all(axis=1) & (xy[:, 0] >= w - 1e-5) & (xy[:, 0] <= e + 1e-5) \
+                & (xy[:, 1] >= s - 1e-5) & (xy[:, 1] <= n + 1e-5)
+            if not ok.all():
+                lbad["point"] = f"{int((~ok).sum())} missing or outside the bbox {meta['bbox']}"
     for k, v in lbad.items():
         print(f"   location rows {k}: {v} differ")
     check(not lbad, f"{el}: detail location rows differ from the parquet in {lbad}")
@@ -590,27 +655,48 @@ def bc_detail_checks(el, src, meta, bc, d, bp, cp):
     check(set(per_ac) <= set(int(x) for x in u.ac_no), f"{el}: detail files of ACs not in counts/units")
     c = meta["counts"]
     n_rows, n_unl = sum(a for a, _ in per_ac.values()), sum(b for _, b in per_ac.values())
-    check(n_rows == c["booths_located_pins"] and n_unl == c["booths_unlocated"],
-          f"{el}: detail rows {n_rows} / unlocated {n_unl} != booth_layers counts {c['booths_located_pins']} / {c['booths_unlocated']}")
+    check(n_rows == _pins(c) and n_unl == c["booths_unlocated"],
+          f"{el}: detail rows {n_rows} / unlocated {n_unl} != booth_layers counts {_pins(c)} / {c['booths_unlocated']}")
     tot = int(u[f"booths_{y}"].fillna(0).sum())
     check(tot + na_rows == c["booths"], f"{el}: AC counts {tot} + rows of NA ACs {na_rows} != booths {c['booths']}")
-    report(n0, "details", f"{len(pnames)} AC files = source + the build's areas, byte for byte; {len(B):,} booth rows "
-          f"({len(vcols)} vote columns, booth, loc, method, source, flags, relocated) and {len(L):,} location rows = parquet; "
+    pt_note = "" if outlines else " (location points: inside the bbox only; their reference, the catchments parquet, is not published)"
+    same_as = "source + the build's areas" if outlines else plus
+    report(n0, "details", f"{len(pnames)} AC files = {same_as}, byte for byte; "
+          f"{len(B):,} booth rows ({len(vcols)} vote columns, booth, loc, method, source, flags, relocated) and {len(L):,} "
+          f"location rows = parquet{pt_note}; "
           f"rows + unlocated = counts/units (AC sum {tot:,} + NA ACs {na_rows:,} = {c['booths']:,} booths)")
 
 
-def bc_file_checks(el, src, meta, bc, shard, d, cp):
+def file_checks(el, src, meta, shard, d, cp, outlines, bc=None):
+    """What is published for an election, against its source. bcexport elections (bc: the election folder) always;
+    KA/BR-layout elections when pins only (outlines False: no catchment outlines in any form, cp is None)."""
     n0 = len(fails)
     cc = CC_EL.get(el)
     check(cc is not None, f"{el}: published but not in config.json booths")
     check(d == data_dir(shard) / "booths" / el, f"{el}: published at {d}, not in its data repository {shard}")
-    expected = {"booths.pmtiles", "catchments.pmtiles"} | {p.name for p in (bc / "details").glob("ac_*.json")}
+    sdet = sorted(details_dir(el, src).glob("ac_*.json"))
+    kinds = ("booths", "catchments") if outlines else ("booths",)
+    expected = {f"{k}.pmtiles" for k in kinds} | {p.name for p in sdet}
     same = 0
-    for kind in ("booths", "catchments"):
+    for kind in kinds:
         same += bool(check((d / f"{kind}.pmtiles").read_bytes() == (src / f"{el}_{kind}.pmtiles").read_bytes(),
                            f"{el}: published {kind}.pmtiles differs from the source"))
     nsplit = 0
-    if cc and cc.get("split"):
+    if not outlines:   # pins only (owner, 12 Dec 2026): no catchment tiles, no split footprints
+        check(not (d / "catchments.pmtiles").exists(), f"{el}: catchments.pmtiles published for a pins-only election")
+        check(not (d / "split").exists(), f"{el}: split/ published for a pins-only election")
+        if not bc:   # KA/BR layout: the AC files = the source re-serialised, no areas (bcexport: bc_detail_checks)
+            nb = []
+            for p in sdet:
+                pp = d / p.name
+                j, want = _published_detail(json.loads(p.read_text(encoding="utf-8")))
+                if pp.exists() and pp.read_bytes() != want:
+                    gj = json.loads(pp.read_bytes().decode("utf-8"))
+                    nb.append((p.name, sorted(k for k in set(j) | set(gj) if j.get(k) != gj.get(k))))
+            for name, keys in nb[:3]:
+                print(f"   {name}: published file differs from the source re-serialised (no areas) in {keys}")
+            check(not nb, f"{el}: {len(nb)} published AC files differ from the source re-serialised (no areas)")
+    elif cc and cc.get("split"):
         sd = bc / "split"
         sfiles = sorted(sd.glob("ac_*.bin.gz")) + ([sd / "index.json"] if (sd / "index.json").exists() else [])
         expected |= {f"split/{f.name}" for f in sfiles}
@@ -625,14 +711,29 @@ def bc_file_checks(el, src, meta, bc, shard, d, cp):
         check(sacs <= cacs, f"{el}: split files of ACs without catchments {sorted(sacs - cacs)}")
     actual = {f.relative_to(d).as_posix() for f in d.rglob("*") if f.is_file()}
     check(actual == expected, f"{el}: published files differ from the source set: extra {sorted(actual - expected)[:5]}, missing {sorted(expected - actual)[:5]}")
-    if cc:   # what the browser is told
+    if cc and outlines:   # what the browser is told
         for k in ("booths", "booths_located_pins", "booths_unlocated", "locations_with_catchment"):
             check(cc["counts"].get(k) == meta["counts"].get(k), f"{el}: config.json counts.{k} {cc['counts'].get(k)} != {meta['counts'].get(k)}")
         for k in ("booths", "catchments"):
             check(cc["fields"][k] == [f["name"] for f in meta["layers"][k]["tile_fields"]], f"{el}: config.json fields.{k} != tile_fields")
         check(cc.get("shard") == shard, f"{el}: config.json shard {cc.get('shard')} != {shard}")
-    report(n0, "files", f"{same}/2 PMTiles and {nsplit} split files byte-identical to the source; published folder = the "
-          f"{len(expected)} expected files, nothing else; config.json counts, fields and shard agree")
+    elif cc:   # pins only: the counts booth_layers.json still has (2.x: `pins` for booths_located_pins), no catchments
+        mc = meta["counts"]
+        for k, v in (("booths", mc.get("booths")), ("booths_located_pins", _pins(mc)), ("booths_unlocated", mc.get("booths_unlocated"))):
+            check(v is not None and cc["counts"].get(k) == v, f"{el}: config.json counts.{k} {cc['counts'].get(k)} != booth_layers {v}")
+        check(cc["fields"]["booths"] == [f["name"] for f in meta["layers"]["booths"]["tile_fields"]], f"{el}: config.json fields.booths != tile_fields")
+        check(cc.get("catchments") is False, f"{el}: config.json catchments {cc.get('catchments')}, not false")
+        check(cc["fields"].get("catchments") == [], f"{el}: config.json fields.catchments {cc['fields'].get('catchments')} (pins only: [])")
+        check(cc.get("no_catchments") == [], f"{el}: config.json no_catchments not empty for a pins-only election")
+        check("split" not in cc, f"{el}: config.json split {cc.get('split')} for a pins-only election")
+        check(cc.get("shard") == shard, f"{el}: config.json shard {cc.get('shard')} != {shard}")
+    if outlines:
+        report(n0, "files", f"{same}/2 PMTiles and {nsplit} split files byte-identical to the source; published folder = the "
+              f"{len(expected)} expected files, nothing else; config.json counts, fields and shard agree")
+    else:
+        report(n0, "files", f"pins only: booths.pmtiles byte-identical to the source{'' if bc else ', AC files = the source re-serialised (no areas)'}; "
+              f"no catchments.pmtiles, no split/; published folder = the {len(expected)} expected files, nothing else; "
+              f"config.json catchments false, counts, fields (no catchments) and shard agree")
 
 
 def count_checks():
@@ -742,8 +843,9 @@ def bc_count_checks(keys):
             print(f"   {sid} {y}: not published (no counts files)")
             continue
         meta = json.loads((e.dir / "booths" / f"{key}_booth_layers.json").read_text(encoding="utf-8"))
-        pins = cc["counts"]["booths_located_pins"]
-        check(pins == meta["counts"]["booths_located_pins"], f"{sid} {y}: config.json pins {pins} != booth_layers {meta['counts']['booths_located_pins']}")
+        pins = _pins(meta["counts"])   # `booths_located_pins`, or `pins` (schema 2.x)
+        check(cc["counts"].get("booths_located_pins") == pins,
+              f"{sid} {y}: config.json pins {cc['counts'].get('booths_located_pins')} != booth_layers {pins}")
         chunks = (CC.get("chunks") or {}).get(s["sparse"]) if s.get("sparse") else None
         dropped, cells, na_n = {}, {}, {}
         for res in (8, 7, 6):
@@ -845,8 +947,8 @@ def summary(ran, counts_ran, bc_counts):
         elif (kind == "legacy" or el in {e.key for e in bcexport.folded(cfg)}) and counts_ran:   # folded: wide-layout counts
             parts.append(("counts", ("counts", el)))
         txt = "; ".join(f"{name} {'PASS' if not FAILS_BY[k] else f'FAIL ({len(FAILS_BY[k])})'}" for name, k in parts)
-        what = "tiles, leads, details, files" if kind == "bcexport" else "tiles, details"
-        print(f"   {el:<10} {kind:<8} {txt}   [{what}]")
+        what = "tiles, leads, details, files" if kind == "bcexport" else "tiles, details" + (", files" if el in PINS_ONLY else "")
+        print(f"   {el:<10} {kind:<8} {txt}   [{what}{'; pins only' if el in PINS_ONLY else ''}]")
     other = [k for k in FAILS_BY if k == "-" and FAILS_BY[k]]
     if other:
         print(f"   other    FAIL ({len(FAILS_BY['-'])})")

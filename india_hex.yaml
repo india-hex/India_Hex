@@ -263,7 +263,9 @@ variables:
       states: [KARNATAKA]
       sparse: true
       h8: all
-      exclude: ["*bjp_inc_margin_pp*", "*lead_margin_pp*", "*is_lead_*"]
+      # owner 12 Dec 2026: hexagon turnout and electors are off the website (the files still carry them)
+      exclude: ["*bjp_inc_margin_pp*", "*lead_margin_pp*", "*is_lead_*", turnout_share, electors]
+      coverage: D:/booth_catchment/KA/outputs/maps/elections/ka_ae{year}/manifest.json   # the producer's "votes on the map" message
       units_table: &ka_table
         path: D:/booth_catchment/KA/outputs/maps/units/karnataka_ae{year}_ac_official.parquet
         state: KARNATAKA
@@ -282,7 +284,7 @@ variables:
           inc_jds: {label: INC+JD(S), color: "#0072B2"}
           jds:     {label: JD(S), color: "#009E73"}
           oth:     {label: Others, color: "#999999"}
-      caveat: &ka_caveat "Modelled from booth results spread over where voters live (method: booth catchments on the 100 m population grid). Shares of valid votes incl. NOTA, EVM + postal. Grey: AC booth data incomplete."
+      caveat: &ka_caveat "Modelled from booth results spread over where voters live (method: each 100 m population cell goes to its nearest polling location). Shares of valid votes incl. NOTA, EVM + postal. Grey: AC booth data incomplete."
       na_label: &ka_na AC booth data incomplete
     karnataka_ge:
       shard: data-ka
@@ -294,7 +296,8 @@ variables:
       states: [KARNATAKA]
       sparse: true
       h8: all
-      exclude: ["*bjp_inc_margin_pp*", "*lead_margin_pp*", "*party_lead_margin_pp*", "*is_lead_*"]
+      exclude: ["*bjp_inc_margin_pp*", "*lead_margin_pp*", "*party_lead_margin_pp*", "*is_lead_*", turnout_share, electors]
+      coverage: D:/booth_catchment/KA/outputs/maps/elections/ka_ge{year}/manifest.json
       units_table:
         <<: *ka_table
         path: D:/booth_catchment/KA/outputs/maps/units/karnataka_ge{year}_ac_official.parquet
@@ -311,7 +314,8 @@ variables:
       states: [BIHAR]
       sparse: true
       h8: all
-      exclude: ["*is_lead_*"]
+      exclude: ["*is_lead_*", turnout_share, electors]
+      coverage: D:/booth_catchment/BR/outputs/maps/elections/br_ae{year}/manifest.json
       units_table:
         path: D:/booth_catchment/BR/outputs/maps/units/bihar_ae2025_ac_official.parquet
         state: BIHAR
@@ -327,7 +331,7 @@ variables:
           mgb:    {label: Mahagathbandhan, color: "#0072B2"}
           jsp:    {label: Jan Suraaj, color: "#CC79A7"}
           others: {label: Others, color: "#999999"}
-      caveat: "Modelled from booth results spread over where voters live (method: booth catchments on the 100 m population grid). Shares of valid votes incl. NOTA, EVM + postal; turnout is EVM votes / electors."
+      caveat: "Modelled from booth results spread over where voters live (method: each 100 m population cell goes to its nearest polling location). Shares of valid votes incl. NOTA, EVM + postal."
     # ---- Booth counts per election (pins counted in the cell they lie in). Unit values come from the
     # AC tables: an AC without complete booth data has none, and a PC / district / state sums its other
     # ACs and says how many it leaves out.
@@ -492,9 +496,7 @@ variables:
     ka_ae_jds_share:      &ka_jds {label: JD(S) vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: bugn, featured: true, note: *ka_note}
     ka_ae_oth_share:      &ka_oth {label: Others vote share (incl. NOTA), format: pct, agg: wmean, weight: "votes_{year}", ramp: greys, note: *ka_note}
     ka_ae_bloc_margin_pp: &ka_margin {label: "Margin, BJP side − INC side", unit: pp, format: pp, agg: wmean, weight: "votes_{year}", density: false, ramp: buor, diverging: true, breaks: [-20, -10, -5, -2, 2, 5, 10, 20], featured: true, note: "Percentage points of valid votes; positive = BJP side ahead (2024: BJP+JD(S)), negative = INC side ahead (2019: INC+JD(S)). Unit values are the official ECI results"}
-    ka_ae_turnout_share:  &ka_turnout {label: Turnout (valid votes / electors), format: pct, agg: wmean, weight: "electors_{year}", ramp: viridis, note: *ka_note}
     ka_ae_votes:          &ka_votes {label: Valid votes, unit: votes, format: int, agg: sum, ramp: ylorrd, note: *ka_note}
-    ka_ae_electors:       &ka_electors {label: Electors, unit: electors, format: int, agg: sum, ramp: ylorrd, note: "Hexagon electors are modelled; unit values are the official ECI electors"}
     ka_ae_lead:           {featured: true}
     ka_ge_bjp_share:      *ka_bjp
     ka_ge_inc_share:      *ka_inc
@@ -503,9 +505,7 @@ variables:
     ka_ge_inc_jds_share:  {label: INC+JD(S) vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: blues, featured: true, note: *ka_note}
     ka_ge_bjp_jds_share:  {label: BJP+JD(S) vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: oranges, featured: true, note: *ka_note}
     ka_ge_bloc_margin_pp: *ka_margin
-    ka_ge_turnout_share:  *ka_turnout
     ka_ge_votes:          *ka_votes
-    ka_ge_electors:       *ka_electors
     ka_ge_lead:           {featured: true}
     br_ae_nda_share:      {label: NDA vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: oranges, featured: true, note: &br_note "Unit values are the official ECI results; hexagons are modelled"}
     br_ae_mgb_share:      {label: Mahagathbandhan vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: blues, featured: true, note: *br_note}
@@ -513,9 +513,7 @@ variables:
     br_ae_others_share:   {label: Others vote share, format: pct, agg: wmean, weight: "votes_{year}", ramp: greys, note: *br_note}
     br_ae_nota_share:     {label: NOTA share, format: pct, agg: wmean, weight: "votes_{year}", ramp: greys, note: *br_note}
     br_ae_nda_mgb_margin_pp: {label: "Margin, NDA − MGB", unit: pp, format: pp, agg: wmean, weight: "votes_{year}", density: false, ramp: buor, diverging: true, breaks: [-20, -10, -5, -2, 2, 5, 10, 20], featured: true, note: "Percentage points of valid votes; positive = NDA ahead, negative = Mahagathbandhan ahead. Unit values are the official ECI results"}
-    br_ae_turnout_share:  {label: Turnout (EVM votes / electors), format: pct, agg: wmean, weight: "electors_{year}", ramp: viridis, official_col: "turnout_evm_share_{year}", note: *br_note}
     br_ae_votes:          {label: Valid votes, unit: votes, format: int, agg: sum, ramp: ylorrd, official_col: "valid_votes_{year}", note: *br_note}
-    br_ae_electors:       {label: Electors, unit: electors, format: int, agg: sum, ramp: ylorrd, note: "Hexagon electors are modelled; unit values are the official ECI electors"}
     br_ae_lead:           {featured: true}
     ka_ae_booths:         &booths {label: Booths (polling stations), unit: booths, format: int, agg: sum, dtype: u16, density: true, ramp: purples, note: "Polling stations with coordinates, counted in the hexagon their pin lies in; units count every booth of their ACs"}
     ka_ge_booths:         *booths
@@ -525,15 +523,17 @@ variables:
 # Features: switch any off to remove it from the UI entirely.
 # --------------------------------------------------------------------------------------------
 # --------------------------------------------------------------------------------------------
-# Booth pins and catchments: per election, PMTiles (one zoom, z10) plus per-AC detail files,
-# copied into site/data/booths/ by the build. Each source folder holds <st>_<tag>_booth_layers.json.
+# Booth pins: per election, PMTiles (one zoom, z10) plus per-AC detail files, copied into site/data/booths/ by the
+# build. Each source folder holds <st>_<tag>_booth_layers.json.
 # --------------------------------------------------------------------------------------------
 booths:
   sources:                   # each election's files go to its state's data repository (shards)
     - {path: D:/booth_catchment/KA/outputs/maps/booths, shard: data-ka}
     - {path: D:/booth_catchment/BR/outputs/maps/booths, shard: data-br}
-  minzoom: 10                # pins and catchments from this zoom; hexagons serve lower zooms
-  split: true                # footprints: each 100 m cell's split between polling locations (on click)
+  minzoom: 10                # pins from this zoom; hexagons serve lower zooms
+  # owner 12 Dec 2026: catchment outlines are no longer published (the producer moved the files to
+  # <ST>/outputs/maps_catchments_archive). Pins and AC details only; no catchments.pmtiles, no split footprints.
+  catchments: false
 
 # AC/PC election results (booth-catchment results store, read only): every election's unit card files and
 # unit-only map series (Winner, Winning margin, main vote shares; no hexagons) under site/data/results/ and
@@ -589,13 +589,18 @@ publish:
 # --------------------------------------------------------------------------------------------
 bcexport:
   root: D:/booth_catchment
-  exclude: []
+  # 12 Dec 2026: the producer now also delivers KA 2018/2019/2023/2024 and BR 2025 in this layout (elections/<key>/,
+  # schema 2.x). The website keeps reading them from the wide layout (variables.datasets karnataka_ae, karnataka_ge,
+  # bihar_ae2025; same nearest-location data) until the owner decides to switch: switching changes their series
+  # (parties >= 1%, NOTA apart, margins) and would clash with those datasets' ka_ae_ / ka_ge_ / br_ae_ prefixes.
+  # Odisha and Gujarat (12 Dec) would need new data repositories (data-od, data-gj): left out until the owner approves.
+  exclude: [ka_ae2018, ka_ae2023, ka_ge2019, ka_ge2024, br_ae2025,
+            od_ge2014, od_ge2019, od_ge2024, od_ae2014, od_ae2019, od_ae2024, gj_ge2014, gj_ge2019, gj_ae2017, gj_ae2022]
   # owner 6 Dec: KA LS 2014 (25 m, this layout) switches with KA's other elections at 25 m. It joins the KA Lok Sabha
   # datasets of the wide layout (2019, 2024) under their names: JD(S) as jds, NOTA inside Others, the BJP − INC margin
   # as the bloc margin (no alliances in 2014). Its booth layers publish as usual.
   fold:
     ka_ge2014: {into: karnataka_ge, booths_into: karnataka_ge_booths, nota_into_oth: true,
                 rename: {jd_s_share: jds_share, is_lead_jd_s: is_lead_jds, bjp_inc_margin_pp: bloc_margin_pp}}
-  overrides:                    # owner 26 Nov: WB 2026 hexagon electors (modelled from votes) shown; turnout stays off
-    wb_ae2026: {withhold: [turnout_share]}
+  overrides: {}                 # per-election settings (state_key, withhold); WB 2026's turnout withhold ended 12 Dec (no turnout at all)
   colours: {IUML: "#117733"}    # party / bloc colours over parties.json and the election palette

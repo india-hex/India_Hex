@@ -10,6 +10,9 @@ booth-catchment project's reference decoder, in a headless browser running the s
              exact total equal the reference within 0.01%
 
 python tools/elections_site_check.py [--port 8001]   (serve the site first; footprints are in the main app)
+
+Catchment outlines are off since 12 Dec 2026 (owner): no election publishes split files (config.json booths: no
+`split`), so the check says so and passes without starting the browser.
 """
 import gzip
 import importlib.util
@@ -23,7 +26,6 @@ import focus  # noqa: E402  which elections this run checks fully (tools/focus.p
 sys.dont_write_bytecode = True   # the reference module lives in a read-only folder
 import duckdb  # noqa: E402
 import numpy as np  # noqa: E402
-from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 REF = Path("D:/booth_catchment/maps/booth_layers/split_catchments.py")
@@ -34,10 +36,14 @@ from pipeline.config import SITE, find_data  # noqa: E402   (split files: site/d
 P = 1_000_000_007
 rng = random.Random(20261102)
 fails = []
+ref = None   # the reference decoder (split_catchments), loaded only when there are split files to check
 
-spec = importlib.util.spec_from_file_location("split_catchments", REF)
-ref = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ref)
+
+def load_ref():
+    global ref
+    spec = importlib.util.spec_from_file_location("split_catchments", REF)
+    ref = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ref)
 
 
 def check(ok, msg):
@@ -115,7 +121,16 @@ def metres(a, b):
 
 def main():
     cfg = json.loads((SITE / "config.json").read_text(encoding="utf-8"))
-    els = [e["id"] for e in cfg["booths"]["elections"] if e.get("split") and focus.want(e["id"])]
+    published = (cfg.get("booths") or {}).get("elections") or []
+    if not any(e.get("split") for e in published):
+        # owner, 12 Dec 2026: catchment outlines (and so their split footprints) are no longer published
+        print(f"no split files published (catchment outlines off since 12 Dec 2026): nothing to check "
+              f"({len(published)} booth elections in config.json, all without split)")
+        print("\nALL PASS")
+        sys.exit(0)
+    els = [e["id"] for e in published if e.get("split") and focus.want(e["id"])]
+    load_ref()
+    from playwright.sync_api import sync_playwright
     timings = []
     geo_cells = []
     with sync_playwright() as p:

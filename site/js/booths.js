@@ -132,7 +132,9 @@ export function boothColour(el, lens, sc) {
   if (bare === 'turnout_share') field = el.fields.booths.includes('turnout_pm') ? 'turnout_pm' : null;
   else if (bare.endsWith('_share')) field = `${bare.slice(0, -6)}_pm`;
   else if (lens.series.diverging && bare.endsWith('_margin_pp')) { field = 'margin_pm'; factor = 10; }
-  const has = (f) => el.fields.booths.includes(f) && el.fields.catchments.includes(f);
+  // pins only (no catchment layer since 12 Dec 2026): the pins alone need the field; team environments' pins
+  // (pin_src) keep their lead colours, as before
+  const has = (f) => el.fields.booths.includes(f) && (el.fields.catchments.includes(f) || (el.catchments === false && !el.pin_src));
   // a layer may spell a party's stem otherwise than the series (jd_s_pm for ka_ge_jds_share): match without underscores
   if (field && !has(field)) field = el.fields.booths.find((f) => f.replace(/_/g, '') === field.replace(/_/g, '') && has(f)) || field;
   if (!field || !has(field)) return lead;

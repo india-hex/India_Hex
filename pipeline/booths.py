@@ -13,6 +13,11 @@ each 100 m cell's electors and their split between polling locations (served as-
 (never linked: the drives differ and git would store links) when their sources' signature changes, and
 anything else under data/booths/ is removed. config.json "booths" describes each election for the browser.
 
+Catchment outlines (owner, 12 Dec 2026: no longer published): `booths.catchments: false` turns them off for every
+election, and an election whose booth_layers.json says `catchments_published: false` (bcexport schema 2.x) has none.
+Such an election publishes pins and AC details only: no catchments.pmtiles, no areas, no split files, and config.json
+marks it `catchments: false` (the browser then shows pins only, as in the team environments).
+
 A source with `layout: bcexport` is one election folder of the booth-catchment delivery layout (LAYOUT.md
 sections 4-7): booths/<key>_*.pmtiles|parquet|_booth_layers.json, details/ac_NNN.json, split/. Such sources are
 added by pipeline/bcexport.py once an election's manifest says its booth layers are present.
@@ -74,9 +79,15 @@ def elections(cfg):
     return out
 
 
-def _source_sig(el, src, meta):
-    files = [src / f"{el}_booths.pmtiles", src / f"{el}_catchments.pmtiles", src / f"{el}_catchments.parquet",
-             src / f"{el}_booth_layers.json"]
+def has_catchments(cfg, meta):
+    """Publish this election's catchment outlines? Not when india_hex.yaml `booths.catchments` is false, nor when its
+    booth layers are pins only (`catchments_published: false`)."""
+    return (cfg.get("booths") or {}).get("catchments", True) is not False and meta.get("catchments_published", True) is not False
+
+
+def _source_sig(el, src, catch=True):
+    files = [src / f"{el}_booths.pmtiles"] + ([src / f"{el}_catchments.pmtiles", src / f"{el}_catchments.parquet"] if catch else []) \
+        + [src / f"{el}_booth_layers.json"]
     det = details_dir(el, src)
     return obj_sig([file_sig(f) for f in files], sorted((p.name, file_sig(p)) for p in det.glob("ac_*.json")))
 
@@ -102,7 +113,8 @@ def sync(cfg, st):
     for el, src, meta, shard in elections(cfg):
         d = data_dir(shard) / "booths" / el
         tag = f"{shard or ''}|"
-        if split:   # the actual (fractional) catchments: copied as they are, by signature
+        catch = has_catchments(cfg, meta)
+        if split and catch:   # the actual (fractional) catchments: copied as they are, by signature
             sd = split_dir(el, src)
             sfiles = sorted(sd.glob("ac_*.bin.gz")) + ([sd / "index.json"] if (sd / "index.json").exists() else [])
             snames = [f"split/{f.name}" for f in sfiles]
@@ -114,21 +126,23 @@ def sync(cfg, st):
                 for f, n in zip(sfiles, snames):
                     shutil.copyfile(f, d / n)
                 st["booth_split"][el] = ssig
-        sig = _source_sig(el, src, meta)
-        names = ["booths.pmtiles", "catchments.pmtiles"] + [p.name for p in sorted(details_dir(el, src).glob("ac_*.json"))]
+        sig = _source_sig(el, src, catch) if catch else obj_sig(_source_sig(el, src, catch), "pins only, no areas")
+        tiles = ["booths.pmtiles"] + (["catchments.pmtiles"] if catch else [])
+        names = tiles + [p.name for p in sorted(details_dir(el, src).glob("ac_*.json"))]
         expected |= {f"{tag}{el}/{n}" for n in names}
         if st["booths"].get(el) == sig and all((d / n).exists() for n in names):
             continue
-        log(f"booths: {el}: copying tiles and {len(names) - 2} AC detail files")
+        log(f"booths: {el}: copying {'tiles' if catch else 'pins (no catchments)'} and {len(names) - len(tiles)} AC detail files")
         d.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / f"{el}_booths.pmtiles", d / "booths.pmtiles")
-        shutil.copyfile(src / f"{el}_catchments.pmtiles", d / "catchments.pmtiles")
-        areas = _areas(src, el)
+        if catch:
+            shutil.copyfile(src / f"{el}_catchments.pmtiles", d / "catchments.pmtiles")
+        areas = _areas(src, el) if catch else {}
         for p in sorted(details_dir(el, src).glob("ac_*.json")):
             j = json.loads(p.read_text(encoding="utf-8"))
-            # each location's populated and empty area (catchment card: share of empty land)
-            j["area_fields"] = ["loc", "populated_ha", "empty_ha"]
-            j["areas"] = areas.get(int(j["ac_no"]), [])
+            if catch:   # each location's populated and empty area (catchment card: share of empty land)
+                j["area_fields"] = ["loc", "populated_ha", "empty_ha"]
+                j["areas"] = areas.get(int(j["ac_no"]), [])
             (d / p.name).write_text(json.dumps(j, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         st["booths"][el] = sig
     removed = 0
@@ -147,7 +161,8 @@ def sync(cfg, st):
                 os.chmod(dd, stat.S_IWRITE)   # OneDrive folders are read-only, which blocks rmdir
                 dd.rmdir()
     st["booths"] = {k: v for k, v in st["booths"].items() if any(e.split("|", 1)[1].startswith(f"{k}/") for e in expected)}
-    st["booth_split"] = {k: v for k, v in st["booth_split"].items() if split and k in st["booths"]}
+    st["booth_split"] = {k: v for k, v in st["booth_split"].items() if split and k in st["booths"]
+                         and any(e.split("|", 1)[1].startswith(f"{k}/split/") for e in expected)}
     if not st["booth_split"]:
         st.pop("booth_split")
     if removed:
@@ -168,7 +183,9 @@ def client_config(cfg, st, series):
         menu = ["Elections", meta["state_name"], house]
         prefix = next((ds.get("prefix") for ds in datasets.values() if ds.get("menu") == menu and ds.get("lead")), None)             or next((s.prefix for s in series if s.menu == menu and s.type == "categorical"), None)
         lay = meta["layers"]
-        fields = {k: [f["name"] for f in lay[k]["tile_fields"]] for k in ("booths", "catchments")}
+        catch = has_catchments(cfg, meta)
+        fields = {k: [f["name"] for f in lay[k]["tile_fields"]] if k in lay and (k == "booths" or catch) else []
+                  for k in ("booths", "catchments")}
         det = meta["details"]
         # parties of the detail rows: the field dictionary's own list (bcexport), else the KA/BR palette
         plist = [{"id": p["name"], "label": p["label"], "color": p["colour"]} for p in meta.get("parties") or []]
@@ -183,9 +200,13 @@ def client_config(cfg, st, series):
             "margin": meta["margin"]["definition"],
             "electors": "electors" in det["booth_fields"],   # Bihar: roll electors and turnout
             "flag_bits": det.get("flag_bits", {}),
-            "counts": {k: meta["counts"].get(k) for k in ("booths", "booths_located_pins", "booths_unlocated", "locations_with_catchment")},
-            "no_catchments": meta["counts"].get("acs_without_catchments", []),
+            # schema 2.x booth layers name the located pins `pins`
+            "counts": {k: meta["counts"].get(k, meta["counts"].get("pins") if k == "booths_located_pins" else None)
+                       for k in ("booths", "booths_located_pins", "booths_unlocated", "locations_with_catchment")},
+            "no_catchments": meta["counts"].get("acs_without_catchments", []) if catch else [],
         })
+        if not catch:
+            out[-1]["catchments"] = False   # pins only: no catchment layer, no footprints
         if (meta.get("bloc_lead") or {}).get("categories") and "bloc_lead_code" in fields["booths"]:
             # tile alliance codes -> the hexagon series' category ids (bloc_udf -> udf); pins follow its colours
             out[-1]["bloc_lead"] = [{"code": c["code"], "id": c["value"][5:] if c["value"].startswith("bloc_") else c["value"],
@@ -202,7 +223,7 @@ def client_config(cfg, st, series):
                     item["color"] = c
         if shard:
             out[-1]["shard"] = shard   # files under the data repository's data/booths/<id>/
-        if split:   # split files: their own signature joins the version, and the browser knows they exist
+        if split and catch:   # split files: their own signature joins the version, and the browser knows they exist
             out[-1]["v"] = obj_sig(out[-1]["v"], (st.get("booth_split") or {}).get(el, ""))
             out[-1]["split"] = True
         for a in meta.get("attribution") or []:   # the credits the map must show when this layer's pins are on

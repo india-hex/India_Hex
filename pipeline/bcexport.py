@@ -1,4 +1,4 @@
-"""Election layers in the booth-catchment delivery layout (bcexport schema 1.x), read by one generic adapter.
+"""Election layers in the booth-catchment delivery layout (bcexport schema 1.x and 2.x), read by one generic adapter.
 
 india_hex.yaml:
   bcexport:
@@ -25,7 +25,8 @@ source file or this adapter changes), with the columns the existing dataset mach
                            files lack it: manifest gap `booth_nota_missing`)
   <bloc>_bloc_share_<Y>    bloc share, for blocs that are more than one party with its own column
   <a>_<b>_margin_pp_<Y>    signed two-way margin in percentage points (two largest blocs statewide, else parties)
-  turnout_share_<Y>, votes_<Y>, electors_<Y>
+  votes_<Y>                votes polled (the weight of the shares). No turnout and no electors (owner, 12 Dec 2026:
+                           hexagon turnout and electors are off the website; schema 2.x files carry neither)
   is_lead_<cat>_<Y>        0/1 from `lead_party` (a folded party's lead counts as `oth`)
   na_<Y>                   1 where the cell is NA (`na` true): every value of the cell is NULL, drawn grey
 
@@ -54,7 +55,7 @@ import pyarrow.parquet as pq
 from .config import ROOT
 from .util import log
 
-ADAPTER_VERSION = 5
+ADAPTER_VERSION = 6        # 6: schema 2.x read; no turnout or electors columns, in the hexagons or the unit tables
 COMPANION_VERSION = 3      # <id>_bloc and <id>_booths caches
 CACHE = ROOT / ".cache" / "bcexport"
 HOUSE = {"VS": ("ae", "Assembly"), "LS": ("ge", "Lok Sabha")}
@@ -123,8 +124,9 @@ class Election:
             raise FileNotFoundError(f"bcexport: {self.key}: no manifest at {mpath}")
         self.manifest = json.loads(mpath.read_text(encoding="utf-8"))
         m = self.manifest
-        if not str(m.get("schema_version", "")).startswith("1."):
-            raise ValueError(f"bcexport: {self.key}: schema {m.get('schema_version')} (adapter reads 1.x)")
+        self.schema = str(m.get("schema_version", ""))
+        if not self.schema.startswith(("1.", "2.")):
+            raise ValueError(f"bcexport: {self.key}: schema {m.get('schema_version')} (adapter reads 1.x and 2.x)")
         self.year, self.house, self.state_name = int(m["year"]), m["house"], m["state_name"]
         self.state_key = e.get("state_key") or self.state_name.upper()
         self.seat_map = m["seat_map"]
@@ -252,9 +254,7 @@ def _hex_frame(el, res):
     if mp:
         a, b, _, _, _, ca, cb = mp
         out[f"{a}_{b}_margin_pp_{y}"] = (num(ca) - num(cb)) / 10     # 0.1 pp units -> pp; NULL stays NULL
-    out[f"turnout_share_{y}"] = num("turnout") / 1000
     out[f"votes_{y}"] = num("votes")
-    out[f"electors_{y}"] = num("electors")
     for c in el.withhold:
         if out.pop(f"{c}_{y}", None) is None:
             raise ValueError(f"bcexport: {el.key}: withhold {c}: no such column")
@@ -270,14 +270,13 @@ def _hex_frame(el, res):
         raise ValueError(f"bcexport: {el.key} h{res}: lead code outside the code table")
     for i, c in enumerate(cats):
         out[f"is_lead_{c}_{y}"] = np.where(np.isnan(idx), np.nan, (idx == i).astype("float64"))
-    cat = idx
     out[f"na_{y}"] = na.astype("float64")
     df = pd.DataFrame(out, index=pd.Index(t.column("h3_index").to_numpy(zero_copy_only=False), name="h3_index"))
     # an NA cell carries no value (LAYOUT 3.3); check rather than trust
     vals = df.drop(columns=[f"na_{y}"])
     if vals[na].notna().any().any():
         raise ValueError(f"bcexport: {el.key} h{res}: NA cells carry values")
-    return df, cat
+    return df
 
 
 _CAT_CACHE = {}
@@ -345,9 +344,7 @@ def _official(el, level):
         a, b, la, lb, kind, _, _ = mp
         va, vb = (bv[a], bv[b]) if kind == "bloc" else (votes_by("party", la), votes_by("party", lb))
         out[f"{a}_{b}_margin_pp_{y}"] = (va - vb) / tv * 100
-    out[f"turnout_share_{y}"] = u.turnout_pct.astype("float64") / 100
     out[f"votes_{y}"] = tv
-    out[f"electors_{y}"] = u.electors.astype("float64")
     own = {lab: stem for stem, lab, _ in el.parties()}
     out[f"lead_bucket_{y}"] = [own.get(w, "oth") if pd.notna(w) else None for w in u.winner_party]
     out[f"winner_party_{y}"] = u.winner_party.astype(object)
@@ -451,10 +448,33 @@ def _bloc_hex_frame(el, res, cats):
 
 def booths_complete(e):
     """Booth layers complete (the producer's rule, see `booth_sources`): elections.json has_booths is true, the
-    manifest lists every part as present, and every file the site copies is on disk."""
-    parts = e.manifest.get("parts") or {}
-    return e.has_booths and all((parts.get(p) or {}).get("present") for p in BOOTH_PARTS) \
-        and all((e.dir / f.format(key=e.key)).exists() for f in BOOTH_FILES)
+    manifest lists every part of its schema as present, and every file the site copies is on disk. A 1.x election
+    whose catchment files were moved away (the 12 Dec switch) waits for its 2.x re-export."""
+    parts, v = e.manifest.get("parts") or {}, e.schema[:1]
+    return e.has_booths and all((parts.get(p) or {}).get("present") for p in BOOTH_PARTS[v]) \
+        and all((e.dir / f.format(key=e.key)).exists() for f in BOOTH_FILES[v])
+
+
+def coverage_note(manifest):
+    """{warn, message} the website shows with an election's map, or None: the producer's plain message (manifest
+    `coverage`, schema 2.x; LAYOUT section 8). Shown for every election, `none` included (owner, 12 Dec 2026: every
+    coverage gap must be visible); `warn` sets how strongly it is drawn."""
+    c = (manifest or {}).get("coverage") or {}
+    msg, warn = (c.get("message") or "").strip(), c.get("warn") or "none"
+    return {"warn": warn, "message": msg} if msg else None
+
+
+def coverage_from(template, years):
+    """{year: {warn, message}} for a wide-layout dataset (india_hex.yaml `coverage`: a manifest path with {year}),
+    read from each year's delivery-layout manifest where it exists."""
+    out = {}
+    for y in years:
+        p = Path(str(template).format(year=y))
+        if p.exists():
+            c = coverage_note(json.loads(p.read_text(encoding="utf-8")))
+            if c:
+                out[str(y)] = c
+    return out
 
 
 def _count_frame(el, res):
@@ -518,7 +538,7 @@ class Dataset:
         for r in RESOLUTIONS:
             frames = []
             for e in self.els:
-                df, _ = _hex_frame(e, r)
+                df = _hex_frame(e, r)
                 frames.append(df)
                 folded = {c["code"] for c in e.meta["codes"]["lead_party"] if c["folded"]}
                 lead = pq.read_table(e.hex_files[r], columns=["lead_party"]).column("lead_party").to_pandas()
@@ -615,6 +635,8 @@ class Dataset:
         entry["lead"] = {"name": "bloc_lead", "from": "is_bloc_lead_", "label": "Leading alliance", "note": note,
                          "categories": {c: {"label": "Others" if c == "oth" else labels[c], "color": colours[c]} for c in order}}
         entry.update(caveat=ds["caveat"], na_label=ds["na_label"], after=self.id)
+        if ds.get("coverage"):
+            entry["coverage"] = ds["coverage"]   # the same hexagons: the same "votes on the map" message
         return cid, entry, {f"{self.id}_bloc_lead": {"featured": True}}
 
     def _parties_json(self):
@@ -767,6 +789,9 @@ class Dataset:
             "lead": {"from": "is_lead_", "label": "Leading party", "note": lead_note, "categories": cats},
             "caveat": caveat, "na_label": "NA: incomplete or spread booth data",
         }
+        cov = {str(e.year): c for e in self.els for c in [coverage_note(e.manifest)] if c}
+        if cov:
+            ds["coverage"] = cov
         share = lambda label, rmp, note, featured=True: {"label": label, "format": "pct", "agg": "wmean", "weight": "votes_{year}",
                                                           "ramp": rmp, "featured": featured, "note": note}
         ov = {}
@@ -802,14 +827,8 @@ class Dataset:
                                       "parties under 1% of the state's votes); NOTA is separate. " + unit_note, featured=False)
         if any(e.nota for e in self.els):
             ov[f"{pre}nota_share"] = share("NOTA share", "greys", unit_note, featured=False)
-        ov[f"{pre}turnout_share"] = {"label": "Turnout (votes polled / electors)", "format": "pct", "agg": "wmean",
-                                     "weight": "electors_{year}", "ramp": "viridis",
-                                     "note": "Hexagon electors are modelled from votes (booth electors scaled to the AC's "
-                                             "official electors), so hexagon turnout follows the AC's. " + unit_note}
         ov[f"{pre}votes"] = {"label": "Votes polled", "unit": "votes", "format": "int", "agg": "sum", "ramp": "ylorrd",
                              "note": "Valid votes incl. NOTA, EVM + postal. " + unit_note}
-        ov[f"{pre}electors"] = {"label": "Electors", "unit": "electors", "format": "int", "agg": "sum", "ramp": "ylorrd",
-                                "note": "Hexagon electors are modelled; unit values are the official ECI electors"}
         ov[f"{pre}lead"] = {"featured": True}
         return ds, ov
 
@@ -906,14 +925,14 @@ def _fold_hex(el, res):
     jds_share), NOTA inside Others (`nota_into_oth`: the wide layout's Others includes NOTA), and no NA column (the
     wide layout greys missing cells by the AC flag of its unit tables)."""
     spec, y = el.fold, el.year
-    df, _ = _hex_frame(el, res)
+    df = _hex_frame(el, res)
     if spec.get("nota_into_oth") and f"nota_share_{y}" in df:
         df[f"oth_share_{y}"] = df[f"oth_share_{y}"].add(df.pop(f"nota_share_{y}"), fill_value=0)
     ren, sfx = spec.get("rename") or {}, f"_{y}"
     df = df.rename(columns={c: ren[c[:-len(sfx)]] + sfx for c in df.columns if c.endswith(sfx) and c[:-len(sfx)] in ren})
     # float32 like the wide layout's own columns (the build reads float32), so the file holds what is published;
-    # votes and electors stay float64 (exact counts)
-    f32 = [c for c in df.columns if not c.startswith(("votes_", "electors_", "na_"))]
+    # votes stay float64 (exact counts)
+    f32 = [c for c in df.columns if not c.startswith(("votes_", "na_"))]
     df[f32] = df[f32].astype("float32")
     return df.drop(columns=[f"na_{y}"])
 
@@ -970,18 +989,19 @@ def _fold(cfg, el):
 
 
 _WARNED = set()
-BOOTH_FILES = ("booths/{key}_booth_layers.json", "booths/{key}_booths.pmtiles", "booths/{key}_catchments.pmtiles",
-               "booths/{key}_catchments.parquet")
-
-
-BOOTH_PARTS = ("hex", "booths", "details", "counts", "split")
+# Files and manifest parts the website needs before it publishes an election's booth layers. Schema 2.x is pins only
+# (owner, 12 Dec 2026: catchment outlines are not published): no catchment files and no split part.
+BOOTH_FILES = {"1": ("booths/{key}_booth_layers.json", "booths/{key}_booths.pmtiles", "booths/{key}_catchments.pmtiles",
+                     "booths/{key}_catchments.parquet"),
+               "2": ("booths/{key}_booth_layers.json", "booths/{key}_booths.pmtiles")}
+BOOTH_PARTS = {"1": ("hex", "booths", "details", "counts", "split"), "2": ("hex", "booths", "details", "counts")}
 
 
 def booth_sources(cfg):
     """booths.sources entries for elections whose booth layers are complete. Gate (the producer's rule):
-    results/elections.json has_booths is true (set only after the last build stage, split/checks.json), the
-    manifest lists every part (hex, booths, details, counts, split) as present, and every file the site copies
-    is on disk. booth_layers.json and the tiles alone are not enough: they are written before counts and split."""
+    results/elections.json has_booths is true (set only after the last build stage), the manifest lists every part
+    of its schema (1.x: hex, booths, details, counts, split; 2.x: no split) as present, and every file the site
+    copies is on disk. booth_layers.json and the tiles alone are not enough: they are written before counts."""
     out = []
     for e in [e for d in datasets(cfg) for e in d.els] + folded(cfg):
         parts = e.manifest.get("parts") or {}
