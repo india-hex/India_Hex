@@ -13,7 +13,8 @@ TOL percentage points or more for some party is put in one class:
   duplicate booths the booths carry more than 120% of the official votes. A data error.
   partial coverage the booths carry 25-80% of the official votes; a gap of this size can come from which booths have
                    a location. Not an error by itself (the legend's "votes on the map" note shows the coverage).
-Seats under 25% coverage are skipped.
+Seats under 25% coverage are skipped. An election whose AC numbers are not the site's (config booths entry
+`keyed: false`, Assam's 2023 seats) is compared with the official AC table the build caches for it instead.
 
 Found 13 Dec 2026: boothcard_check's per-AC margin correlation only fails when such errors are large or many
 (Odisha 2019); this check names each seat. It is fast, so every election is checked on every run. With --strict
@@ -36,6 +37,7 @@ import focus  # noqa: E402  which elections this run checks fully (tools/focus.p
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from pipeline.bcexport import CACHE  # noqa: E402
 from pipeline.booths import elections  # noqa: E402
 from pipeline.config import SITE, load_config  # noqa: E402
 
@@ -98,15 +100,30 @@ for el, src, _meta, _ in elections(load_config()):
         continue
     t = duckdb.sql(f"SELECT * EXCLUDE (geometry) FROM '{p}'").df()
     pre, yr = e["prefix"], e["year"]
-    st = next(u["id"] for u in UNITS["state"] if u["key"] == e["state"])
-    no = {u["no"]: (u["id"], u.get("name")) for u in UNITS["ac"] if u["st"] == st}
-    offv = series(f"{pre}votes", yr)
-    if not offv:
-        print(f"{el}: no official votes series {pre}votes for {yr}; skipped")
-        continue
-    parties = [c for c in t.columns if c not in ("votes", "oth", "nota") and not c.endswith("_pm") and not c.startswith("bloc")
-               and t[c].dtype.kind in "if" and series(f"{pre}{c}_share", yr) is not None]
-    offs = {c: series(f"{pre}{c}_share", yr) for c in parties}
+    num = lambda c: c not in ("votes", "oth", "nota") and not c.endswith("_pm") and not c.startswith("bloc") \
+        and t[c].dtype.kind in "if"
+    if e.get("keyed") is False:
+        # its AC numbers are another seat map's (Assam's 2023 seats), so the site has no AC series for that year:
+        # compare with the official AC table the build wrote for it (pipeline/bcexport.py Dataset.ac_table)
+        ot = CACHE / pre.rstrip("_") / "units" / f"{pre.rstrip('_')}_ac_{yr}.parquet"
+        if not ot.exists():
+            print(f"{el}: AC numbers not the site's and no official AC table {ot.name}; skipped")
+            continue
+        o = duckdb.sql(f"SELECT * FROM '{ot}'").df().set_index("ac_no")
+        names = t.groupby("ac_no")["ac_name"].first().to_dict() if "ac_name" in t.columns else {}
+        no = {int(a): (int(a), names.get(a)) for a in o.index}
+        offv = {int(a): v for a, v in o[f"votes_{yr}"].items()}
+        parties = [c for c in t.columns if num(c) and f"{c}_share_{yr}" in o.columns]
+        offs = {c: {int(a): (None if v != v else v) for a, v in o[f"{c}_share_{yr}"].items()} for c in parties}
+    else:
+        st = next(u["id"] for u in UNITS["state"] if u["key"] == e["state"])
+        no = {u["no"]: (u["id"], u.get("name")) for u in UNITS["ac"] if u["st"] == st}
+        offv = series(f"{pre}votes", yr)
+        if not offv:
+            print(f"{el}: no official votes series {pre}votes for {yr}; skipped")
+            continue
+        parties = [c for c in t.columns if num(c) and series(f"{pre}{c}_share", yr) is not None]
+        offs = {c: series(f"{pre}{c}_share", yr) for c in parties}
     g = t.groupby("ac_no")[["votes"] + parties].sum()
     n_err = n_part = 0
     for a, r in g.iterrows():

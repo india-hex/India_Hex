@@ -18,6 +18,15 @@
          values, located and unlocated = the counts table (empty where it is); PC (seat map), district and state =
          sums of their other ACs, with the number left out; config.json couples the election to the series
 
+State-only elections: an election whose seat map has no India Hex key at all (<MAP>_ihex_keys.csv without a single
+AC or PC key, e.g. Assam's 2023 seats; read here, not from the pipeline) must be one the pipeline reads as state only
+(bcexport.NO_IHEX_KEY), and the other way round. Its hexagons are checked as above; in its unit files every AC, PC
+and district value of its year is empty (also the located / unlocated extras), and only the state carries a value:
+  units  state = the PC rows (Lok Sabha; postal votes included) or the ACs (Assembly) of the results store, as above;
+         the state's leading party = the party (or Others) with the most votes in those rows
+  blocs  state = the alliance with the most votes in the PC rows (Lok Sabha) or the ACs (Assembly)
+  counts state = the sum of the counts table's ACs with a value, with the number left out
+
 python tools/bcexport_check.py            (after a build)
 """
 import json
@@ -212,6 +221,65 @@ def results_values(e, level):
     return out, u, tv
 
 
+_KEYLESS = {}
+
+
+def keyless(e):
+    """True when the election's seat map has no India Hex key at all (its <MAP>_ihex_keys.csv names no AC and no PC
+    key): its seats are not India Hex's units, so its unit files may carry the state value only. Read from the store,
+    and checked against the pipeline's own list (bcexport.NO_IHEX_KEY: the elections it reads as state only)."""
+    if e.seat_map not in _KEYLESS:
+        k = pd.read_csv(e.ihex_keys)
+        _KEYLESS[e.seat_map] = bool(len(k)) and k.ac_key.isna().all() and k.pc_key.isna().all()
+        check(_KEYLESS[e.seat_map] == (e.seat_map in bcexport.NO_IHEX_KEY),
+              f"seat map {e.seat_map}: {'no' if _KEYLESS[e.seat_map] else 'some'} India Hex keys in {e.ihex_keys.name}, "
+              f"but the pipeline reads it as {'state only' if e.seat_map in bcexport.NO_IHEX_KEY else 'joined by number'}")
+    return _KEYLESS[e.seat_map]
+
+
+def no_seat_values(sid, y):
+    """A state-only year: every AC, PC and district value of the year empty (and the AC extras)."""
+    for lvl in ("ac", "pc", "district"):
+        v = unit_file(sid, lvl, y)
+        check(not np.isfinite(v).any(), f"{sid} {y}: {int(np.isfinite(v).sum())} {lvl} values in a state-only year")
+    f = json.loads((DATA / "units" / "v" / sid / "ac.json").read_text())
+    j = f["y"].index(y)
+    for k, per in (f.get("e") or {}).items():
+        check(all(x is None for x in per[j]), f"{sid} {y}: AC {k} values in a state-only year")
+
+
+def state_only_units(d, e, st, pre):
+    """Unit files of a state-only election: no AC, PC or district value; the state's from the results store (Lok
+    Sabha: the PC rows, postal votes included; Assembly: the ACs)."""
+    y, ls = e.year, d.house == "LS"
+    rows, urows, tv = results_values(e, "pc" if ls else "ac")
+    n_ok = 0
+    for stem in list(rows) + ["lead"]:
+        sid = pre + stem
+        if sid not in VARS or y not in VARS[sid]["years"]:
+            continue
+        no_seat_values(sid, y)
+        got = unit_file(sid, "state", y)
+        inside = np.array([u["id"] == st["id"] for u in UNITS["state"]])
+        check(not np.isfinite(got[~inside]).any(), f"{sid} {y}: state values outside {d.state_key}")
+        if stem == "lead":
+            cats = [c["id"] for c in VARS[sid]["categories"] if y in c["years"]]
+            share = {c: (rows[f"{c}_share"] * tv).sum() / tv.sum() for c in cats}
+            want = max(cats, key=lambda c: share[c])
+            check(np.isfinite(got[st["id"]]) and VARS[sid]["categories"][int(got[st["id"]])]["id"] == want,
+                  f"{sid} {y}: state lead {got[st['id']]} != {want} (most votes in the {'PC' if ls else 'AC'} rows)")
+        else:
+            x = rows[stem].to_numpy()
+            w = (urows.electors if stem == "turnout_share" else tv).astype(float).to_numpy()
+            ok = np.isfinite(x) & np.isfinite(w)
+            want = x[ok].sum() if stem in ("votes", "electors") else (x * w)[ok].sum() / w[ok].sum()
+            check(close(got[st["id"]], want), f"{sid} {y}: state value {got[st['id']]} != {want}")
+        n_ok += 1
+    check(n_ok >= 2 and f"{pre}lead" in VARS and y in VARS[f"{pre}lead"]["years"], f"{e.key}: its year {y} is not published")
+    print(f"  {e.key}: state only (seat map {e.seat_map} has no India Hex key): {n_ok} series with the state value of "
+          f"the store's {len(urows)} {'PC' if ls else 'AC'} rows; no AC, PC or district value")
+
+
 def unit_checks(dsets):
     print("units: unit files vs the results store")
     for d in dsets:
@@ -221,6 +289,9 @@ def unit_checks(dsets):
         pcs = {p["no"]: p for p in UNITS["pc"] if p["st"] == st["id"]}
         for e in focus.pick(d.els):
             y = e.year
+            if keyless(e):
+                state_only_units(d, e, st, pre)
+                continue
             ac, uac, tva = results_values(e, "ac")
             pc, upc, tvp = results_values(e, "pc")
             sm = pd.read_csv(e.seatmap_csv)
@@ -390,6 +461,16 @@ def bloc_checks(dsets):
             vals = {lvl: unit_file(sid, lvl, y) for lvl in ("ac", "pc", "district", "state")}
             name = lambda x: None if not np.isfinite(x) else cats[int(x)]
             ca = c[c.level == "ac"]
+            pooled = lambda g: g.assign(k=[b if isinstance(b, str) and b in kept else "Others" for b in g.bloc]).groupby("k").votes.sum().reindex(kept + ["Others"]).fillna(0).idxmax()
+            if keyless(e):   # state only: no AC, PC or district alliance; the state's from the PC rows (LS) or the ACs
+                no_seat_values(sid, y)
+                state = pooled(c[c.level == "pc"] if d.house == "LS" else ca)
+                check(name(vals["state"][st]) == ids(state), f"{sid} {y}: state alliance {name(vals['state'][st])} != {state}")
+                inside = np.array([x["id"] == st for x in UNITS["state"]])
+                check(not np.isfinite(vals["state"][~inside]).any(), f"{sid} {y}: state values outside {d.state_key}")
+                print(f"  {e.key}: cells at H6/H7/H8 match; state only (seat map {e.seat_map} has no India Hex key): state "
+                      f"alliance {state}, no AC, PC or district value; {', '.join(x['label'] for x in var['categories'])}")
+                continue
             win = lambda lvl: {int(n): (w if isinstance(w, str) and w in kept else "Others")
                                for n, w in u[u.level == lvl].set_index("unit_no").winner_bloc.items()}
             ac = win("ac")   # owner, 25 Nov: an AC (and a Lok Sabha PC) shows the winner's alliance
@@ -399,7 +480,6 @@ def bloc_checks(dsets):
             check(set(ac) == set(acs), f"{sid} {y}: ACs differ")
             bad = [n for n in ac if name(vals["ac"][acs[n]]) != (None if n in novote else ids(ac[n]))]
             check(not bad, f"{sid} {y}: AC alliances differ from the results store: {bad[:10]}")
-            pooled = lambda g: g.assign(k=[b if isinstance(b, str) and b in kept else "Others" for b in g.bloc]).groupby("k").votes.sum().reindex(kept + ["Others"]).fillna(0).idxmax()
             if d.house == "LS":
                 cp = c[c.level == "pc"]
                 pc = win("pc")
@@ -461,6 +541,18 @@ def count_checks(dsets):
             check(np.nansum(col["located"]) + np.nansum(col["unlocated"]) == np.nansum(x), f"{sid} {y}: located + unlocated != booths")
             f = {lvl: json.loads((DATA / "units" / "v" / sid / f"{lvl}.json").read_text()) for lvl in ("ac", "pc", "district", "state")}
             j = f["ac"]["y"].index(y)
+            if keyless(e):   # state only: no AC (nor located / unlocated), PC or district count; the state = all ACs
+                no_seat_values(sid, y)
+                good = np.isfinite(x)
+                got = unit_file(sid, "state", y)
+                check(close(got[st], x[good].sum()), f"{sid} {y}: state {got[st]} != the sum of its ACs {x[good].sum():.0f}")
+                inside = np.array([u["id"] == st for u in UNITS["state"]])
+                check(not np.isfinite(got[~inside]).any(), f"{sid} {y}: state values outside {d.state_key}")
+                left = f["state"]["x"][j][st] if "x" in f["state"] else 0
+                check(left == int((~good).sum()), f"{sid} {y}: state left-out ACs {left} != {int((~good).sum())}")
+                print(f"  {e.key}: pins {pins:,} = cells + pins outside the index (H8/H7/H6: {dropped[8]}/{dropped[7]}/{dropped[6]}); "
+                      f"state only (seat map {e.seat_map}): {int(x[good].sum()):,} booths, {int((~good).sum())} ACs without a value")
+                continue
             at = np.array([acs[n] for n in no])
             exp = np.full(len(UNITS["ac"]), np.nan)
             exp[at] = x

@@ -5,9 +5,15 @@ india_hex.yaml:
     root: D:/booth_catchment                  results store at <root>/results; elections are DISCOVERED from
                                               <root>/results/elections.json: every one with layers_layout
                                               "bcexport" and has_hexes (folder `layers`), except
-    exclude: [ka_ge2014]                      these keys (and seat maps without an India Hex key: AS_2023)
+    exclude: [ka_ge2014]                      these keys
     overrides: {as_ae2016: {state_key: ASSAM}} per-election settings (optional)
     colours: {IUML: "#117733"}                party / bloc colour overrides (codes as in the files)
+
+An election on a seat map without an India Hex key (`NO_IHEX_KEY`: Assam's 2023 seats, whose AC and PC numbers are
+not the website's 1976 seats) is a "state only" year of its dataset: its hexagons and booth layers are published,
+but its unit files carry the state value only (from the official PC rows of a Lok Sabha election, else all its ACs);
+AC, PC and district values stay empty, because joining its seats by number would put them on other seats. The
+units_table lists such years in `state_only` (pipeline/official.py).
 
 Booth layers (LAYOUT sections 4-7) are added to booths.sources automatically once an election's manifest says
 they are present and the files are on disk (`booth_sources`).
@@ -133,6 +139,8 @@ class Election:
         self.year, self.house, self.state_name = int(m["year"]), m["house"], m["state_name"]
         self.state_key = e.get("state_key") or self.state_name.upper()
         self.seat_map = m["seat_map"]
+        # its seats are not India Hex's units (no India Hex key): hexagons and the state value only
+        self.state_only = self.seat_map in NO_IHEX_KEY
         self.hex_files = {r: self.dir / "hex" / f"{self.key}_h{r}.parquet" for r in RESOLUTIONS}
         for r, f in self.hex_files.items():
             if not f.exists():
@@ -602,6 +610,8 @@ class Dataset:
         cid = f"{self.id}_{kind}"
         units = {"path": str(folder / "units" / f"{cid}_ac_{{year}}.parquet"), "state": self.state_key, "key": "ac_no",
                  "pc_map": ds["units_table"]["pc_map"], "fallback": False}
+        if ds["units_table"].get("state_only"):
+            units["state_only"] = ds["units_table"]["state_only"]   # the same years: the state value only
         out = {k: ds[k] for k in ("shard", "group", "menu", "prefix", "states", "sparse", "h8", "na_cells")}
         return {**out, "root": str(folder), "file": f"h{{res}}_{cid}.parquet", "exclude": ["na"], "units_table": units}
 
@@ -777,13 +787,18 @@ class Dataset:
         unit_note = ("Unit values are the official ECI results; hexagons are modelled."
                      + (" AC values are assembly-segment leads (EVM votes only); PC and state values include postal votes."
                         if ls else " PCs combine their ACs by the delimitation seat map."))
-        seat_maps = {e.seat_map for e in self.els}
-        pc_map = str(self.els[0].seatmap_csv) if len(seat_maps) == 1 else str(self.ac_table())
+        # ACs into PCs by the seat map of the years joined to India Hex's units (a state-only year never uses it)
+        keyed = [e for e in self.els if not e.state_only] or self.els
+        seat_maps = {e.seat_map for e in keyed}
+        pc_map = str(keyed[0].seatmap_csv) if len(seat_maps) == 1 else str(self.ac_table())
         units_table = {"path": str(self.ac_table()), "state": self.state_key, "key": "ac_no",
                        "lead": {"column": "lead_bucket_{year}", "share": "{cat}_share_{year}"},
                        "pc_map": pc_map, "fallback": False}
         if ls:
             units_table["pc_table"] = {"path": str(self.pc_table()), "key": "pc_no"}
+        state_only = [e.year for e in self.els if e.state_only]
+        if state_only:   # seats without an India Hex key: no AC, PC or district values, the state's only
+            units_table["state_only"] = state_only
         ds = {
             "shard": f"data-{self.st.lower()}", "root": str(self.dir), "file": f"h{{res}}_{self.id}.parquet",
             "group": f"{self.state_name} {hl} ({yrs})", "menu": ["Elections", self.state_name, hl], "prefix": pre,
@@ -853,15 +868,16 @@ def _write(df, path):
 _MEMO = {}
 
 
-# seat maps without an India Hex key (BOOTH_EXPORT_RESULT section 5): joining them by number would misplace votes
+# seat maps without an India Hex key (BOOTH_EXPORT_RESULT section 5): joining them by number would misplace votes, so
+# their elections are state-only years (module docstring): hexagons, booth layers and the state value, no seat values
 NO_IHEX_KEY = {"AS_2023"}
 
 
 def discover(b, booths_excl=()):
     """Election entries to read: every election of results/elections.json with layers_layout "bcexport" and
-    has_hexes, except `exclude` keys and seat maps India Hex has no key for. `overrides: {key: {...}}` adds
-    per-election settings (e.g. state_key). `booths_excl` (india_hex.yaml booths.exclude): elections whose booth
-    layers are withheld. Returns ([entry], [(key, reason skipped)])."""
+    has_hexes, except `exclude` keys (an election on a seat map India Hex has no key for is read as a state-only
+    year). `overrides: {key: {...}}` adds per-election settings (e.g. state_key). `booths_excl` (india_hex.yaml
+    booths.exclude): elections whose booth layers are withheld. Returns ([entry], [(key, reason skipped)])."""
     root = Path(b["root"])
     listed = json.loads((root / "results" / "elections.json").read_text(encoding="utf-8"))
     excl, over, fold = set(b.get("exclude") or []), b.get("overrides") or {}, b.get("fold") or {}
@@ -870,8 +886,10 @@ def discover(b, booths_excl=()):
         if e.get("layers_layout") != "bcexport":
             continue                                   # legacy (KA/BR wide layout) stays on its own datasets
         k = e["key"]
-        why = ("excluded in india_hex.yaml" if k in excl else "no hexagons yet" if not e.get("has_hexes")
-               else f"seat map {e.get('seat_map')} has no India Hex key" if e.get("seat_map") in NO_IHEX_KEY else None)
+        why = "excluded in india_hex.yaml" if k in excl else "no hexagons yet" if not e.get("has_hexes") else None
+        if not why and k in fold and e.get("seat_map") in NO_IHEX_KEY:
+            # a fold joins the wide dataset's unit tables by AC number: not for seats without an India Hex key
+            raise ValueError(f"bcexport: fold {k}: seat map {e.get('seat_map')} has no India Hex key")
         if why:
             skipped.append((k, why))
             continue
@@ -895,6 +913,9 @@ def _discover_all(cfg):
         groups, folded = {}, []
         for entry in entries:
             el = Election(b["root"], entry)
+            if el.state_only:
+                log(f"bcexport: {el.key}: seat map {el.seat_map} has no India Hex key: hexagons, booth layers and the "
+                    f"state value only (no AC, PC or district values)")
             if el.fold:
                 folded.append(el)
                 continue

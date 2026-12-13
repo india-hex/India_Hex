@@ -39,6 +39,11 @@ is false: india_hex.yaml `booths.catchments: false`, or bcexport schema 2.x `cat
             no areas); config.json: `catchments: false`, fields.catchments and no_catchments empty, no `split`, counts
             booths / booths_located_pins (2.x: `pins`) / booths_unlocated = booth_layers.json
   counts    unchanged (pins: `booths_located_pins`, or `pins` in schema 2.x)
+
+Elections on seats without an India Hex key (<MAP>_ihex_keys.csv names no key at all, e.g. Assam's 2023 seats; the
+pipeline's bcexport.NO_IHEX_KEY must agree): tiles, details and files as above; config.json `seat_map` = the layer's and
+`keyed: false` (every other bcexport election: its seat map, no `keyed`); counts: cells as above, but every AC, PC and
+district value of the year empty (also located / unlocated), the state = the sum of the counts table's ACs with a value
 python tools/booths_check.py [election ...] [counts]    (run in the site folder after a build; no argument: everything)
   An election id runs its tile checks (and, for a bcexport election, its counts); `counts` runs the counts of
   the KA/BR datasets (and of every bcexport election when no election id is given).
@@ -711,6 +716,10 @@ def file_checks(el, src, meta, shard, d, cp, outlines, bc=None):
         check(sacs <= cacs, f"{el}: split files of ACs without catchments {sorted(sacs - cacs)}")
     actual = {f.relative_to(d).as_posix() for f in d.rglob("*") if f.is_file()}
     check(actual == expected, f"{el}: published files differ from the source set: extra {sorted(actual - expected)[:5]}, missing {sorted(expected - actual)[:5]}")
+    if cc:   # the seats of its AC numbers: the layer's seat map; keyed false exactly when they are not the site's ACs
+        check(cc.get("seat_map") == meta.get("seat_map"), f"{el}: config.json seat_map {cc.get('seat_map')} != booth_layers {meta.get('seat_map')}")
+        check((cc.get("keyed") is False) == (meta.get("seat_map") in bcexport.NO_IHEX_KEY) and cc.get("keyed") in (None, False),
+              f"{el}: config.json keyed {cc.get('keyed')} for seat map {meta.get('seat_map')}")
     if cc and outlines:   # what the browser is told
         for k in ("booths", "booths_located_pins", "booths_unlocated", "locations_with_catchment"):
             check(cc["counts"].get(k) == meta["counts"].get(k), f"{el}: config.json counts.{k} {cc['counts'].get(k)} != {meta['counts'].get(k)}")
@@ -821,6 +830,47 @@ def _positions(res, h3):
     return np.where(sorted_ids[i] == x, srt[i], -1)
 
 
+_KEYLESS = {}
+
+
+def keyless(e):
+    """The election's seat map has no India Hex key at all (<MAP>_ihex_keys.csv names no AC and no PC key; e.g.
+    Assam's 2023 seats): its AC numbers are not the site's ACs. Read from the store and checked against the pipeline's
+    list (bcexport.NO_IHEX_KEY) and against config.json (`keyed: false`)."""
+    if e.seat_map not in _KEYLESS:
+        k = pd.read_csv(e.ihex_keys)
+        _KEYLESS[e.seat_map] = bool(len(k)) and k.ac_key.isna().all() and k.pc_key.isna().all()
+        check(_KEYLESS[e.seat_map] == (e.seat_map in bcexport.NO_IHEX_KEY),
+              f"seat map {e.seat_map}: keys in {e.ihex_keys.name} disagree with the pipeline's state-only list")
+    return _KEYLESS[e.seat_map]
+
+
+def state_only_counts(n0, sid, y, e, tab, st_id, pins, cells, na_n, dropped):
+    """Booth counts of an election whose seats are not the site's (state only): every AC, PC and district value of
+    the year empty, so are the AC located / unlocated extras; the state = the sum of the counts table's ACs with a
+    value, with the number left out."""
+    f = {lvl: json.loads((DATA / "units" / "v" / sid / f"{lvl}.json").read_text()) for lvl in ("ac", "pc", "district", "state")}
+    j = f["ac"]["y"].index(y)
+    nul = lambda xs: np.array([np.nan if x is None else x for x in xs], float)
+    for lvl in ("ac", "pc", "district"):
+        v = nul(f[lvl]["v"][j])
+        check(not np.isfinite(v).any(), f"{sid} {y}: {int(np.isfinite(v).sum())} {lvl} values in a state-only year")
+    for name, per in (f["ac"].get("e") or {}).items():
+        check(all(x is None for x in per[j]), f"{sid} {y}: AC {name} values in a state-only year")
+    v = tab[f"booths_{y}"].astype("float64").to_numpy()
+    good = np.isfinite(v)
+    sv = nul(f["state"]["v"][j])
+    check(sv[st_id] == v[good].sum() and not np.isfinite(np.delete(sv, st_id)).any(),
+          f"{sid} {y}: state {sv[st_id]} != the sum of its ACs {v[good].sum():.0f} (or values outside the state)")
+    left = f["state"]["x"][j][st_id] if "x" in f["state"] else 0
+    check(left == int((~good).sum()), f"{sid} {y}: state left-out ACs {left} != {int((~good).sum())}")
+    check(CC_EL.get(e.key, {}).get("keyed") is False, f"{e.key}: config.json does not mark its seats as not the site's (keyed false)")
+    report(n0, f"{sid} {y}", f"every cell = counts/h{{8,7,6}} ({cells[8]:,}/{cells[7]:,}/{cells[6]:,} cells, NA {na_n[8]}/{na_n[7]}/{na_n[6]}); "
+           f"pins {pins:,} = cells + pins outside the site index (H8/H7/H6: {dropped[8]}/{dropped[7]}/{dropped[6]}); "
+           f"state only (seat map {e.seat_map} has no India Hex key): no AC, PC or district value; state {sv[st_id]:,.0f} "
+           f"excl. {int((~good).sum())} ACs")
+
+
 def bc_count_checks(keys):
     """Booth counts of bcexport elections (LAYOUT section 6): the published `<prefix>booths` series against the
     election's counts/ files, cell by cell and unit by unit."""
@@ -888,6 +938,9 @@ def bc_count_checks(keys):
         acs = {u["no"]: u["id"] for u in UNITS["ac"] if u["st"] == st_id}
         pcs = {u["no"]: u["id"] for u in UNITS["pc"] if u["st"] == st_id}
         tab = pd.read_parquet(files["units"])
+        if keyless(e):
+            state_only_counts(n0, sid, y, e, tab, st_id, pins, cells, na_n, dropped)
+            continue
         missing = [int(no) for no in tab.ac_no if int(no) not in acs]
         if not check(not missing, f"{sid} {y}: AC numbers not in the site's ACs {missing[:10]}"):
             continue

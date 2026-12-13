@@ -17,7 +17,7 @@ import { initPanel, renderPanel } from './ui/panel.js';
 import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareValue } from './ui/controls.js';
 import { initSearch } from './ui/search.js';
 import { initStatusBar } from './ui/statusbar.js';
-import { initBooths, boothView, boothColour, boothMinZoom, electionById, electionFor, detailFor } from './booths.js';
+import { initBooths, boothView, boothColour, boothMinZoom, electionById, electionFor, electionOfLens, electionsOf, detailFor } from './booths.js';
 import { initMeasure } from './ui/measure.js';
 import { initPanels } from './ui/panels.js';
 import { plainLatLng } from './ui/geo.js';
@@ -391,6 +391,18 @@ async function recolour() {
 // ---- booth pins and catchments ----------------------------------------------------------------------
 const AC_BY_NO = new Map(U.ac.map((a) => [`${U.state[a.st]?.key}|${a.no}`, a]));
 const acOf = (stateKey, no) => AC_BY_NO.get(`${stateKey}|${no}`) || null;
+/** An election whose AC numbers are the website's ACs (config booths: keyed false = another seat map, e.g. Assam's 2023 seats). */
+const keyedEl = (el) => !!el && el.keyed !== false;
+// AC names of elections on other seats, from their detail files: `${election}|${ac}` -> name (null while loading)
+const seatNames = new Map();
+function seatName(el, no) {
+  const k = `${el.id}|${no}`;
+  if (!seatNames.has(k)) {
+    seatNames.set(k, null);
+    detailFor(el, no).then((d) => seatNames.set(k, d?.ac_name || null));
+  }
+  return seatNames.get(k);
+}
 const curStateKey = () => (rt.curState >= 0 ? U.state[rt.curState]?.key : null);
 
 /** Pins and catchments on both maps, coloured like the hexagons (compare side: its own lens). */
@@ -435,7 +447,8 @@ let acdTimer;
 const updateAcDetailSoon = () => { clearTimeout(acdTimer); acdTimer = setTimeout(updateAcDetail, 300); };
 async function updateAcDetail() {
   const bv = rt.booth;
-  const on = bv && (bv.pins || bv.catchMode !== 'off') && view.map.getZoom() >= 11.5;
+  // not under the pins of an election on other seats: the website's AC outlines are not its ACs
+  const on = bv && keyedEl(bv.el) && (bv.pins || bv.catchMode !== 'off') && view.map.getZoom() >= 11.5;
   if (!on) { views().forEach((v) => v.setAcDetail([])); return; }
   const b = view.map.getBounds();
   const st = U.state.find((u) => u.key === bv.el.state);
@@ -455,7 +468,8 @@ function boothTip(kind, f) {
   const bv = rt.booth;
   const el = bv.el;
   const p = f.properties;
-  const ac = acOf(el.state, p.ac_no);
+  // the AC's name: the website's AC of that number, or (an election on other seats) its own from the detail file
+  const acName = keyedEl(el) ? acOf(el.state, p.ac_no)?.name : seatName(el, p.ac_no);
   const lens = lensOf(S.get());
   const col = boothColour(el, lens, rt.legend?.sc);
   let val = '';
@@ -470,8 +484,8 @@ function boothTip(kind, f) {
     val = c ? `Leading: <b>${esc(c.label)}</b>` : 'No votes';
   }
   const head = kind === 'pin'
-    ? `<div class="t1">Booth ${esc(p.booth)}</div><div class="t2">${ac ? esc(ac.name) : `AC ${p.ac_no}`} · ${p.n_booths > 1 ? `${p.n_booths} booths here` : 'one booth here'}</div>`
-    : `<div class="t1">Polling location${p.pop === 0 ? ' · empty land' : ''}</div><div class="t2">${ac ? esc(ac.name) : `AC ${p.ac_no}`} · area its booths serve</div>`;
+    ? `<div class="t1">Booth ${esc(p.booth)}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`} · ${p.n_booths > 1 ? `${p.n_booths} booths here` : 'one booth here'}</div>`
+    : `<div class="t1">Polling location${p.pop === 0 ? ' · empty land' : ''}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`} · area its booths serve</div>`;
   return `${head}<div class="t3">${val}</div><div class="t2">${esc(el.state_name)} ${esc(el.label)}</div>`;
 }
 
@@ -657,7 +671,14 @@ function effectiveOverlays(st, bmId) {
 // ---- actions used by UI modules ------------------------------------------------------------------
 ctx.act = {
   select, clearSelection, goToHex, hexInfo, toast, acOf,
-  electionHere: (stateId) => electionFor(U.state[stateId]?.key, S.get(), lensOf(S.get())),
+  // seats: for an AC's, PC's or district's own figures. An election on other seats (keyed false) has none, so unless
+  // it is on the map or chosen, the state's latest election on the website's seats stands in for it
+  electionHere: (stateId, seats = false) => {
+    const key = U.state[stateId]?.key; const st = S.get(); const lens = lensOf(st);
+    const el = electionFor(key, st, lens);
+    if (!seats || !el || keyedEl(el) || electionOfLens(lens)?.id === el.id || st.bel === el.id) return el;
+    return electionsOf(key).filter(keyedEl).pop() || el;
+  },
   /** Pick a variable; one of another state (elections) flies there. */
   pickVar(id) {
     const st = S.get();

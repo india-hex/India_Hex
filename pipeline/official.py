@@ -14,6 +14,10 @@ india_hex.yaml, per dataset:
                                                          allowed) instead of the PC holding most of the AC's cells
     pc_table: {path: ..._pc_{year}.parquet, key: pc_no}  official PC rows (Lok Sabha): PC values are the table's
                                                          own (postal votes included) and the state combines PCs
+    state_only: [2024]  years whose AC and PC numbers are on another seat map than the site's units (Assam's 2023
+                        seats; pipeline/bcexport.py): the state value only, from the PC rows (pc_table) or else all
+                        AC rows; AC, PC and district stay empty, as do the `extra` columns. Their rows are never
+                        matched to the site's units by number (that would put them on other seats)
 
 AC values are the table's own. PC, district and state values combine their ACs exactly: a share or
 margin weighted by the share denominator (valid votes) equals summed party votes over summed valid
@@ -65,14 +69,22 @@ def _read(path, cache={}):
     return cache[path]
 
 
+def state_only(spec, year):
+    """True for a year whose AC and PC numbers are not the site's units (units_table `state_only`)."""
+    return int(year) in {int(y) for y in (spec or {}).get("state_only") or []}
+
+
 def flagged_acs(spec, units, years):
-    """{year: [site AC ids]} whose `na_flag` column is true (e.g. incomplete booth data)."""
+    """{year: [site AC ids]} whose `na_flag` column is true (e.g. incomplete booth data); none in a state-only year."""
     if not spec or not spec.get("na_flag"):
         return None
     st = next(u["id"] for u in units["state"] if u["key"] == spec["state"])
     by_no = {u["no"]: u["id"] for u in units["ac"] if u["st"] == st}
     out = {}
     for y in years:
+        if state_only(spec, y):
+            out[str(y)] = []
+            continue
         df = _table(spec, y)
         out[str(y)] = sorted(by_no[k] for k, f in zip(df[spec["key"]], df[spec["na_flag"]]) if bool(f))
     return out
@@ -172,9 +184,44 @@ class Official:
             return self.ac_d[ac_ids]
         return np.full(len(ac_ids), self.state)
 
+    def state_values(self, series, year):
+        """values() of a state-only year: only the state's, combined from the official PC rows (pc_table) or else
+        from every AC row; no row is matched to a site AC or PC (their numbers are another seat map's)."""
+        df = _table(self.spec, year)
+        pt = self.spec.get("pc_table")
+        src = _read(pt["path"].format(year=year)) if pt else df   # Lok Sabha: PC rows, postal votes included
+        g = np.full(len(src), self.state)
+        out = {lvl: np.full(self.n[lvl], np.nan) for lvl in LEVELS}
+        left = {}
+        if series.type == "categorical":
+            lead = self.spec["lead"]
+            col = lead["column"].format(year=year)
+            codes = {c["id"]: i for i, c in enumerate(series.categories)}
+            cats = [c["id"] for c in series.categories if year in c["years"]]
+            for t, what in [(df, "AC")] + ([(src, "PC")] if pt else []):
+                bad = set(t[col].dropna()) - set(cats)
+                if bad:
+                    raise ValueError(f"{series.id} {year}: official {what} {col} has categories {bad} not in the series")
+            w = src[self._weight_col(series, year, lead_weight=True)].to_numpy(float)
+            shares = np.stack([_combine(src[lead["share"].format(cat=c, year=year)].to_numpy(float), w, g, self.n["state"], "wmean")[0]
+                               for c in cats])
+            have = ~np.all(np.isnan(shares), axis=0)
+            best = np.nanargmax(np.where(np.isnan(shares), -1, shares), axis=0)
+            out["state"][have] = np.array([codes[cats[b]] for b in best[have]], float)
+            return out, left
+        col = (series.official_col or series.cols[year]).format(year=year)
+        if col not in src:
+            raise ValueError(f"{series.id} {year}: column {col} not in the {'PC' if pt else 'AC'} table")
+        how = "sum" if series.agg == "sum" else "wmean"
+        w = src[self._weight_col(series, year)].to_numpy(float) if how == "wmean" else None
+        out["state"], left["state"] = _combine(src[col].to_numpy(float), w, g, self.n["state"], how)
+        return out, left
+
     def values(self, series, year):
         """({level: per-unit array}, {level: ACs left out per unit}) for one year; NaN for units
         without official values."""
+        if state_only(self.spec, year):
+            return self.state_values(series, year)
         df, ac_ids = self.rows(year)
         pdf, pc_ids = self.pc_rows(year)
         out, left = {}, {}
@@ -235,7 +282,10 @@ class Official:
         return out, left
 
     def extras(self, year):
-        """{name: per-AC array} of the table's `extra` columns (e.g. located / unlocated booths)."""
+        """{name: per-AC array} of the table's `extra` columns (e.g. located / unlocated booths); empty in a
+        state-only year (its ACs are not the site's)."""
+        if state_only(self.spec, year):
+            return {name: np.full(self.n["ac"], np.nan) for name in self.spec.get("extra") or {}}
         df, ac_ids = self.rows(year)
         out = {}
         for name, col in (self.spec.get("extra") or {}).items():

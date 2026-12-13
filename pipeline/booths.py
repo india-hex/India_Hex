@@ -176,7 +176,10 @@ def sync(cfg, st):
 
 
 def client_config(cfg, st, series):
-    """config.json "booths": one entry per election, coupled to its election series by prefix and year."""
+    """config.json "booths": one entry per election, coupled to its election series by prefix and year. `seat_map`:
+    the seat map of its AC numbers; `keyed: false` when those are not the website's ACs (pipeline/bcexport.py
+    NO_IHEX_KEY)."""
+    from . import bcexport
     bcfg = cfg.get("booths") or {}
     split = bool(bcfg.get("split"))
     datasets = cfg["variables"]["datasets"]
@@ -212,6 +215,12 @@ def client_config(cfg, st, series):
         })
         if not catch:
             out[-1]["catchments"] = False   # pins only: no catchment layer, no footprints
+        if meta.get("seat_map"):   # the seats its AC numbers belong to (bcexport layers; KA/BR wide-layout ones have none)
+            out[-1]["seat_map"] = meta["seat_map"]
+            if meta["seat_map"] in bcexport.NO_IHEX_KEY:
+                # its AC numbers are not the website's ACs (Assam's 2023 seats): the browser names the AC from the
+                # detail file, links no seat and draws no AC outlines under its pins
+                out[-1]["keyed"] = False
         if (meta.get("bloc_lead") or {}).get("categories") and "bloc_lead_code" in fields["booths"]:
             # tile alliance codes -> the hexagon series' category ids (bloc_udf -> udf); pins follow its colours
             out[-1]["bloc_lead"] = [{"code": c["code"], "id": c["value"][5:] if c["value"].startswith("bloc_") else c["value"],

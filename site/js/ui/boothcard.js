@@ -19,9 +19,10 @@ const n = (x) => (x == null ? '–' : Math.round(x).toLocaleString('en-IN'));
 const pct = (x) => (x == null || !Number.isFinite(x) ? '–' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
 const pp = (x) => (x == null ? '–' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} pp`);
 
-/** AC, PC and district links of a booth's AC (site units by state and number). */
+/** AC, PC and district links of a booth's AC (site units by state and number). An election on other seats (keyed
+ * false: Assam's 2023 seats) names its AC and PC from the detail file, without links: its numbers are not the site's. */
 function placeLinks(el, d) {
-  const ac = CTX.act.acOf(el.state, d.ac_no);
+  const ac = el.keyed === false ? null : CTX.act.acOf(el.state, d.ac_no);
   const pc = ac && ac.pc >= 0 ? U().pc[ac.pc] : null;
   const dist = ac && ac.d >= 0 ? U().district[ac.d] : null;
   const out = [];
@@ -114,8 +115,10 @@ export async function boothBand(st) {
 export async function electionFigs(sel) {
   if (!sel) return [];
   const u = U()[sel.level][sel.id];
-  const el = CTX.act.electionHere(sel.level === 'state' ? sel.id : u.st);
+  const el = CTX.act.electionHere(sel.level === 'state' ? sel.id : u.st, sel.level !== 'state');
   if (!el) return [];
+  // an election on other seats (Assam's 2023 seats) has no figures for the site's ACs, PCs and districts: state only
+  if (el.keyed === false && sel.level !== 'state') return [];
   const out = [];
   for (const b of ['booths', 'electors', 'votes']) {
     const s = seriesById(`${el.prefix}${b}`);

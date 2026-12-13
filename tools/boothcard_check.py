@@ -6,7 +6,9 @@ Runs the site's own js/booths.js in a headless browser over every booth of every
 1. the card's leading party = the parquet's lead_code (ties too);
 2. the card's margin = the parquet's margin_pm, where the parquet has that pair;
 3. margin maps: the pin colour's sign agrees with the hexagon series: per AC, the booths' vote-weighted margin as
-   coloured correlates with the official AC margin (> 0.9; about -1 when the sign is the wrong way round).
+   coloured correlates with the official AC margin (> 0.9; about -1 when the sign is the wrong way round). An election
+   on seats that are not the site's ACs (config.json keyed: false, e.g. Assam's 2023 seats) has no AC value on the
+   site (state only, checked): its pins are compared with the official margins of its own ACs from the results store.
 """
 import json
 import sys
@@ -15,11 +17,13 @@ from pathlib import Path
 import focus  # noqa: E402  which elections this run checks fully (tools/focus.py)
 import duckdb
 import numpy as np
+import pandas as pd
 from playwright.sync_api import sync_playwright
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from pipeline import bcexport  # noqa: E402  (election discovery and file locations only)
 from pipeline.booths import elections  # noqa: E402
 from pipeline.config import SITE, find_data, load_config  # noqa: E402
 
@@ -48,6 +52,21 @@ def check(ok, msg):
         fails.append(msg)
         print("  FAIL", msg)
     return ok
+
+
+def official_margins(key, sid, prefix):
+    """{AC number: official margin in pp} of a booth-catchment election's own ACs (its seat map), from the results
+    store: the margin pair of the series id (<prefix><a>_<b>_margin_pp), votes of a minus b over valid votes."""
+    e = next(x for d in bcexport.datasets(load_config()) for x in d.els if x.key == key)
+    a, b, la, lb, kind, _, _ = e.margin_pair()
+    check(sid == f"{prefix}{a}_{b}_margin_pp", f"{key}: margin series {sid} is not {prefix}{a}_{b}_margin_pp")
+    u = pd.read_parquet(e.results / "units.parquet")
+    c = pd.read_parquet(e.results / "candidates.parquet")
+    u, c = u[u.level == "ac"].set_index("unit_no"), c[c.level == "ac"]
+    col = "bloc" if kind == "bloc" else "party"
+    v = lambda lab: c[c[col] == lab].groupby("unit_no").votes.sum().reindex(u.index).fillna(0).astype(float)
+    m = (v(la) - v(lb)) / u.total_valid.astype(float) * 100
+    return {int(k): float(x) for k, x in m.items()}
 
 
 def pq_path(src, el):
@@ -91,8 +110,16 @@ with sync_playwright() as p:
             st = next(u["id"] for u in UNITS["state"] if u["key"] == e["state"])
             no = {u["no"]: u["id"] for u in UNITS["ac"] if u["st"] == st}
             g = t.assign(w=mp * r["sign"] * t.votes).groupby("ac_no").agg(w=("w", "sum"), v=("votes", "sum"))
-            xy = [(w / v, off[no[int(a)]]) for a, w, v in zip(g.index, g.w, g.v) if v > 0 and int(a) in no and off[no[int(a)]] is not None]
-            corr = float(np.corrcoef(np.array(xy).T)[0, 1])
+            if e.get("keyed") is False:
+                # seats that are not the site's ACs (Assam's 2023 seats): the site has no AC value that year (state only),
+                # so the pins are compared with the official margin of the election's own ACs, from the results store
+                check(all(x is None for x in off), f"{el}: {r['sid']} has AC values although its seats are not the site's")
+                own = official_margins(el, r["sid"], e["prefix"])
+                xy = [(w / v, own[int(a)]) for a, w, v in zip(g.index, g.w, g.v) if v > 0 and np.isfinite(own.get(int(a), np.nan))]
+            else:
+                xy = [(w / v, off[no[int(a)]]) for a, w, v in zip(g.index, g.w, g.v) if v > 0 and int(a) in no and off[no[int(a)]] is not None]
+            check(len(xy) > 2, f"{el}: {len(xy)} ACs to compare the pins' margin with")
+            corr = float(np.corrcoef(np.array(xy).T)[0, 1]) if len(xy) > 2 else float("nan")
             check(corr > 0.9, f"{el}: pins on {r['sid']} run against the hexagons (correlation {corr:.3f})")
         print(f"{el}: {len(got)} booths; margin {next(iter(got.values()))[2] or 'BJP side - INC side'}; {r['sid']} sign {r['sign']}, correlation {corr if corr is None else round(corr, 3)}")
     b.close()
