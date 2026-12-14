@@ -345,7 +345,6 @@ variables:
       states: [KARNATAKA]
       sparse: true
       h8: all
-      drop_years: [2018]       # owner 13 Dec 2026: counts withheld with the booth pins (booths.exclude ka_ae2018)
       units_table: &ka_ae_bc
         path: D:/booth_catchment/KA/outputs/maps/booths/counts/units/karnataka_ae{year}_booth_counts.parquet
         state: KARNATAKA
@@ -531,12 +530,12 @@ booths:
   sources:                   # each election's files go to its state's data repository (shards)
     - {path: D:/booth_catchment/KA/outputs/maps/booths, shard: data-ka}
     - {path: D:/booth_catchment/BR/outputs/maps/booths, shard: data-br}
-  # owner 13 Dec 2026: booth pins, booth cards and booth counts withheld until the producer re-exports these
-  # elections; some seats' booth files carry wrong party votes (tools/seatshare_check.py; the producer greys those
-  # seats' hexagons, which stay published). Never published: od_ae2014, od_ae2019, od_ge2019, gj_ae2017.
-  # Withdrawn from the website: up_ge2014, as_ae2016, as_ge2009, ka_ae2018, up_ae2017 (Kunda, AC 246: duplicate
-  # booths). Both layouts read this list.
-  exclude: [od_ae2014, od_ae2019, od_ge2019, gj_ae2017, up_ge2014, as_ae2016, as_ge2009, ka_ae2018, up_ae2017]
+  # owner 13 Dec 2026: booth pins, booth cards and booth counts are withheld, until the producer re-exports them, for
+  # elections whose booth files carry wrong party votes in some seats (tools/seatshare_check.py; the producer
+  # greys those seats' hexagons, which stay published). Both layouts read this list. 13 Dec 2026: 9 elections
+  # withheld; the producer's re-export of 13 Dec 22:50 fixed them all (seats whose source rows are wrong stay
+  # grey, without pins), so the list is empty. A wide-layout election here also needs drop_years on its dataset.
+  exclude: []
   minzoom: 10                # pins from this zoom; hexagons serve lower zooms
   # owner 12 Dec 2026: catchment outlines are no longer published (the producer moved the files to
   # <ST>/outputs/maps_catchments_archive). Pins and AC details only; no catchments.pmtiles, no split footprints.
