@@ -240,7 +240,9 @@ export function envLinks(envs) {
   if (SCOPE.id) return '';
   const others = (envs || []).filter((e) => e.id !== 'india');
   if (!others.length) return '';
-  return `<div class="env-links">${others.map((e) => `<button class="env-link" data-env="${esc(e.id)}">${e.lock ? LOCK : ''}<span>${envName(e)}</span></button>`).join('')}</div>`;
+  // on the locked website the passphrase is already given: the button is a plain shortcut to the state (np, 19 Dec 2026)
+  const name = (e) => (SCOPE.locked ? esc(e.label) : envName(e));
+  return `<div class="env-links">${others.map((e) => `<button class="env-link" data-env="${esc(e.id)}">${e.lock && !SCOPE.locked ? LOCK : ''}<span>${name(e)}</span></button>`).join('')}</div>`;
 }
 
 /** In a team environment: its name under the masthead, always in view, with the way back to India. */
