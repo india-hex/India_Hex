@@ -75,8 +75,21 @@ async function prepareSwing(e, party) {
 }
 
 // ---- by-polls ---------------------------------------------------------------------------------------
-const bypolls = () => (Array.isArray(CTX.cfg.bypolls) ? CTX.cfg.bypolls : []);
-const unitOfBypoll = (b) => U()[b.level]?.find((u) => u.key === b.unit) || null;
+let byKey = null; // {ac: Map(key -> unit), pc: ...} for the units in use (India's or a team environment's)
+let byKeyOf = null;
+function unitOfBypoll(b) {
+  const all = U();
+  if (byKeyOf !== all) { byKeyOf = all; byKey = { ac: new Map((all?.ac || []).map((u) => [u.key, u])), pc: new Map((all?.pc || []).map((u) => [u.key, u])) }; }
+  return byKey[b.level]?.get(b.unit) || null;
+}
+/** The by-elections shown: a team environment's all; India's those of the state in view (none with no state in view). */
+function bypolls() {
+  const all = Array.isArray(CTX.cfg.bypolls) ? CTX.cfg.bypolls : [];
+  if (!many()) return all;
+  const st = model()?.state?.id;
+  if (st == null) return [];
+  return all.filter((b) => { const u = unitOfBypoll(b); return !!u && homeState(b.level, u) === st; });
+}
 
 /** A small ring on each seat that had a by-election, kept above the hexagons. */
 function rings() {
