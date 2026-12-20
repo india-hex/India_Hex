@@ -260,6 +260,7 @@ i.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; mar
 .legend .lnote.lcov { margin-top: 6px; padding: 6px 9px; border-radius: 8px; background: var(--paper-2); color: var(--ink-2); border-left: 3px solid var(--hair); white-space: normal; cursor: default; }
 .legend .lnote.lcov.notice { border-left-color: var(--accent); }
 .legend .lnote.lcov.strong { border-left-color: #b4432f; color: var(--ink); }
+.legend .lnote.lmark { cursor: default; white-space: normal; }
 .legend .lnote.nodata { margin-top: 2px; padding: 7px 10px; border-radius: 8px; background: var(--paper-2); color: var(--ink-2); white-space: normal; cursor: default; }
 input[type=range] { accent-color: var(--accent); width: 100%; }
 .slider { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--ink-3); }

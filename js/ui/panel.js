@@ -3,7 +3,7 @@
 // comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
 import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
 import { units, unit, stateName, childrenOf, rawUnitValues } from '../data/units.js';
-import { lensOf, seriesById, unitValues } from '../lens.js';
+import { lensOf, seriesById, unitValues, yearLabel, markOf } from '../lens.js';
 import { fmtCoord } from './statusbar.js';
 import { plain, nameFinder } from './names.js';
 import { initBoothCards, boothBand, electionFigs, hexBoothNote } from './boothcard.js';
@@ -140,19 +140,19 @@ function figHTML(f, st, area) {
   let delta = '';
   if (lens.categorical) {
     // a category has no amount of change: the earlier one, only when it was different
-    if (Number.isFinite(f.v0) && Number.isFinite(f.v) && f.v0 !== f.v) delta = `<div class="fd">${esc(fmtValue(f.v0, lens))} in ${periodLabel(f.first, false, f.s.period)}</div>`;
+    if (Number.isFinite(f.v0) && Number.isFinite(f.v) && f.v0 !== f.v) delta = `<div class="fd">${esc(fmtValue(f.v0, lens))} in ${yearLabel(f.s, f.first)}</div>`;
   } else if (f.v0 != null && f.v != null) {
     let d; let txt;
     if (f.s.agg === 'sum' && f.v0 > 0) { d = ((f.v - f.v0) / f.v0) * 100; txt = `${Math.abs(d).toFixed(Math.abs(d) < 10 ? 1 : 0)}%`; }
     else if (f.s.format === 'pct') { d = (f.v - f.v0) * 100; txt = `${Math.abs(d).toFixed(1)} pp`; }
     else { d = f.v - f.v0; txt = fmtValue(Math.abs(d), lens); }
     // a change that rounds to nothing is not shown (no "▼ 0.0 pp")
-    if (Math.abs(d) > 1e-9 && /[1-9]/.test(txt)) delta = `<div class="fd"><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${txt}</span> since ${periodLabel(f.first, false, f.s.period)}</div>`;
+    if (Math.abs(d) > 1e-9 && /[1-9]/.test(txt)) delta = `<div class="fd"><span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${txt}</span> since ${yearLabel(f.s, f.first)}</div>`;
   }
   const dens = f.s.density && area && f.v != null ? `<div class="fd">${fmtValue(f.v / area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : '';
   const unitTxt = f.s.unit && !['people', 'POIs'].includes(f.s.unit) && f.s.format !== 'inr' && f.s.format !== 'pct' ? `<small>${esc(f.s.unit)}</small>` : '';
   return `<button class="fig${st.var === f.s.id ? ' on' : ''}" data-var="${f.s.id}" title="Colour the map by ${esc(f.s.label)}">
-    <div class="fl">${escName(f.s.label)}${f.last ? ` · ${periodLabel(f.last, false, f.s.period)}` : ''}${aud(f.s, f.last)}</div>
+    <div class="fl">${escName(f.s.label)}${f.last ? ` · ${yearLabel(f.s, f.last)}` : ''}${aud(f.s, f.last)}</div>
     <div class="fv">${f.s.agg === 'sum' && f.v >= 1e5 ? compact(f.v) : fmtValue(f.v, lens)}${unitTxt}</div>${delta || dens}</button>`;
 }
 
@@ -456,13 +456,15 @@ async function hexBand(st) {
   const fig = ({ s, v, year }, tag = '') => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false, year });
     const note = notes.get(s.id);
-    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${escName(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${periodLabel(year, false, s.period)}` : ''}</div>
+    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${escName(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${yearLabel(s, year)}` : ''}</div>
       <div class="fv">${lens.categorical ? (Number.isFinite(v) ? catChip(v, lens) : '–') : fmtValue(v, lens)}${s.format === 'pp' && Number.isFinite(v) ? '<small> pp</small>' : ''}</div>${note ? `<div class="fd">${esc(note)}</div>` : s.density && Number.isFinite(v) ? `<div class="fd">${fmtValue(v / info.area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : ''}</button>`;
   };
   const figs = [...(info.elect?.figs || []).map((f) => fig(f, info.elect.el.label)), ...info.figs.map((f) => fig(f))].join('');
+  // a marked election year (config mark_by_year, e.g. 2013*): the mark on the heading, its note under the figures
+  const gm = info.group ? info.group.figs.map((f) => f.s).find((s) => markOf(s, info.group.year)) : null;
   const grp = info.group && info.group.figs.length
-    ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name)} · ${periodLabel(info.group.year)}</div>
-      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f)).join('')}</div>`}` : '';
+    ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name)} · ${periodLabel(info.group.year)}${gm ? esc(markOf(gm, info.group.year)) : ''}</div>
+      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`)}</p>` : ''}` : '';
   return `<section class="band"><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     ${h3IsHere(st) ? `<div class="kicker"><b>You are here</b> · accurate to ${st.here.acc < 1000 ? `${Math.round(st.here.acc)} m` : `${(st.here.acc / 1000).toFixed(1)} km`}</div>` : ''}
     <div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
@@ -487,7 +489,7 @@ async function compareTable(st) {
   const body = rows.map(({ s, y, vals }) => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false });
     const best = s.type === 'categorical' ? null : Math.max(...vals.filter(Number.isFinite));
-    return `<tr><td>${escName(s.label)}${y ? ` <span style="color:var(--ink-3)">${periodLabel(y, false, s.period)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
+    return `<tr><td>${escName(s.label)}${y ? ` <span style="color:var(--ink-3)">${yearLabel(s, y)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
   }).join('');
   return `<div class="kicker">Side by side</div><h1 class="title small">Pinned places</h1>
     <table class="ctable"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>

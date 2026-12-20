@@ -7,8 +7,8 @@
 // Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
 // and writes to it the same way the explorer does.
-import { lensOf, seriesById, familyOf } from '../lens.js';
-import { esc, escName, periodLabel } from '../scales.js';
+import { lensOf, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
+import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
 import { openExplorer, matches } from '../ui/explorer.js';
 import { togglePlay, isPlaying } from '../ui/controls.js';
@@ -337,7 +337,7 @@ export function render() {
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
   el.classList.toggle('is-none', lens.none);
-  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? r.e.short : periodLabel(lens.year, false, s.period))}</span>` : ''}</div>`;
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${r.e.short}${markOf(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
   let views = '';
   let years = '';
   if (elections) {
@@ -348,23 +348,33 @@ export function render() {
       const tip = !ok && v === 'swing' ? ` title="${esc(many() ? `No swing map: it needs this party's votes on hexagons in ${e?.prev ? `both ${e.prev.label} and ${e.label}` : 'an earlier election too'}` : `No ${e?.prev ? e.prev.label : 'earlier election'} figures to compare with`)}"` : '';
       return `<button data-pb="view" data-v="${v}" class="${on === v ? 'on' : ''}"${ok ? '' : ' disabled'}${tip} aria-pressed="${on === v}">${l}</button>`;
     }).join('')}</div><button class="pb-party" data-pb="party" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Party"><span class="pb-k">Party</span><span class="pb-pn">${esc(pref.party || '')}</span>${CARET}</button>`;
-    years = `<div class="pb-steps" role="group" aria-label="Elections">${M.list.map((x) => `<button data-pb="etick" data-i="${x.i}" class="pb-y ${x.house}${x === e ? ' on' : ''}" title="${esc(x.label)}" aria-pressed="${x === e}"><small>${x.house === 'ae' ? 'AS' : 'LS'}</small><b>${x.year}</b></button>`).join('')}</div>`;
+    // a hexagon view (not seats) of an election whose hexagons carry a mark (e.g. 2013*: India Hex's own estimate)
+    // with no view on (e.g. Leading party), the series on the map marks its own house's years
+    const sHouse = { Assembly: 'ae', 'Lok Sabha': 'ge' }[s?.menu?.[2]] || null;
+    const hexOf = (x) => {
+      const f = on && on !== 'seats' ? seriesFor(x, pref.party, on) : null;
+      if (f) return seriesById(f.id);
+      return !on && s && x.house === sHouse && (s.years || []).includes(x.year) ? s : null;
+    };
+    years = `<div class="pb-steps" role="group" aria-label="Elections">${M.list.map((x) => {
+      const hs = hexOf(x), mk = markOf(hs, x.year);
+      return `<button data-pb="etick" data-i="${x.i}" class="pb-y ${x.house}${x === e ? ' on' : ''}" title="${esc(x.label)}${mk ? ` (${mk} ${esc(hs.mark_note || '')})` : ''}" aria-pressed="${x === e}"><small>${x.house === 'ae' ? 'AS' : 'LS'}</small><b>${x.year}${mk}</b></button>`;
+    }).join('')}</div>`;
   } else if (s) {
     const ys = lens.years || [];
-    const per = s.period;
     const canChange = ys.length >= 2 && !lens.categorical && CTX.cfg.features.change_mode;
     const ch = lens.mode === 'change';
     if (canChange) views = `<div class="seg pb-views" role="group" aria-label="Value or change">${[['value', 'Value'], ['change', 'Change']].map(([v, l]) => `<button data-pb="mode" data-v="${v}" class="${lens.mode === v ? 'on' : ''}" aria-pressed="${lens.mode === v}">${l}</button>`).join('')}</div>`;
     const since = !ch ? '' : many() && ys.length > 2
-      ? `<label class="pb-since">since <select data-pb-from aria-label="Compare with">${ys.filter((y) => y < lens.year).map((y) => `<option value="${y}"${y === lens.from ? ' selected' : ''}>${esc(periodLabel(y, false, per))}</option>`).join('')}</select></label>`
-      : `<span class="pb-since">since ${esc(periodLabel(lens.from, false, per))}</span>`;
+      ? `<label class="pb-since">since <select data-pb-from aria-label="Compare with">${ys.filter((y) => y < lens.year).map((y) => `<option value="${y}"${y === lens.from ? ' selected' : ''}>${esc(yearLabel(s, y))}</option>`).join('')}</select></label>`
+      : `<span class="pb-since">since ${esc(yearLabel(s, lens.from))}</span>`;
     if (many()) views += options(s, lens, st);
     if (ys.length >= 2 && ys.length <= 9) {
-      years = `<div class="pb-steps" role="group" aria-label="Years">${ys.map((y) => `<button data-pb="year" data-y="${y}" class="pb-y${y === lens.year ? ' on' : ''}" aria-pressed="${y === lens.year}"${ch && y <= lens.from ? ' disabled' : ''}><b>${esc(periodLabel(y, false, per))}</b></button>`).join('')}${since}</div>`;
+      years = `<div class="pb-steps" role="group" aria-label="Years">${ys.map((y) => `<button data-pb="year" data-y="${y}" class="pb-y${y === lens.year ? ' on' : ''}" aria-pressed="${y === lens.year}"${ch && y <= lens.from ? ' disabled' : ''}${markOf(s, y) ? ` title="${esc(s.mark_note || '')}"` : ''}><b>${esc(yearLabel(s, y))}</b></button>`).join('')}${since}</div>`;
     } else if (ys.length > 9) {
       const i = ys.indexOf(lens.year);
-      years = `<div class="pb-steps pb-stepper"><button data-pb="yprev" class="pb-arrow" aria-label="Earlier year"${i <= 0 || (ch && ys[i - 1] <= lens.from) ? ' disabled' : ''}>${CHEV_L}</button><span class="pb-y on"><b>${esc(periodLabel(lens.year, false, per))}</b></span><button data-pb="ynext" class="pb-arrow" aria-label="Later year"${i >= ys.length - 1 ? ' disabled' : ''}>${CHEV_R}</button>${since}</div>`;
-    } else if (lens.year != null) years = `<div class="pb-steps"><span class="pb-y on pb-only"><b>${esc(periodLabel(lens.year, false, per))}</b></span></div>`;
+      years = `<div class="pb-steps pb-stepper"><button data-pb="yprev" class="pb-arrow" aria-label="Earlier year"${i <= 0 || (ch && ys[i - 1] <= lens.from) ? ' disabled' : ''}>${CHEV_L}</button><span class="pb-y on"><b>${esc(yearLabel(s, lens.year))}</b></span><button data-pb="ynext" class="pb-arrow" aria-label="Later year"${i >= ys.length - 1 ? ' disabled' : ''}>${CHEV_R}</button>${since}</div>`;
+    } else if (lens.year != null) years = `<div class="pb-steps"><span class="pb-y on pb-only"><b>${esc(yearLabel(s, lens.year))}</b></span></div>`;
   }
   el.querySelector('.pb-top').innerHTML = `${chooser}<div class="pb-view">${views}</div>`;
   el.querySelector('.pb-years').innerHTML = years;

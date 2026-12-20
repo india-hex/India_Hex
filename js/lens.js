@@ -35,6 +35,17 @@ export function familyOf(s) {
   return parts.length ? [top, ...parts] : null;
 }
 
+/** A year's mark on a series (config mark_by_year, e.g. "*" on a year a team environment borrowed from India Hex's own
+ *  estimates: Karnataka Assembly 2013), '' when none. Data-driven: no series, year or state is named in the code. */
+export const markOf = (s, year) => (s && year != null && s.mark_by_year?.[String(year)]) || '';
+/** A series' year as the website writes it, with its mark: 2013*. */
+export const yearLabel = (s, year, short = false) => (year == null ? '' : `${periodLabel(year, short, s?.period)}${markOf(s, year)}`);
+/** The footnote of the marked years among `years` ("* Internal: ..."), '' when none is marked. */
+export function markNote(s, years) {
+  const ms = [...new Set((years || []).map((y) => markOf(s, y)).filter(Boolean))];
+  return ms.length ? `${ms.join(' ')} ${s.mark_note || ''}`.trim() : '';
+}
+
 /** Build the lens for a state (optionally overridden, e.g. the right side of compare). */
 export function lensOf(st, over = {}) {
   const o = { ...st, ...over };
@@ -63,7 +74,8 @@ export function lensOf(st, over = {}) {
     pctChange, diverging, kind, ramp: s.ramp, format: density ? 'dec2' : s.format, agg: s.agg, unitLabel,
     categorical, fixedBreaks: mode === 'value' && !density && s.fixed_breaks ? s.fixed_breaks : null,
     states: s.states || null, caveat: s.caveat || '', naLabel: s.na_label || '',
-    title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${periodLabel(from, false, s.period)}–${periodLabel(year, false, s.period)}` : year ? `, ${periodLabel(year, false, s.period)}` : ''}`,
+    title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${yearLabel(s, from)}–${yearLabel(s, year)}` : year ? `, ${yearLabel(s, year)}` : ''}`,
+    markNote: markNote(s, mode === 'change' ? [from, year] : [year]),
   };
 }
 

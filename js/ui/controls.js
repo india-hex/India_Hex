@@ -6,7 +6,7 @@
 //   bases      (bottom-left) Map / Satellite / Terrain tabs + a Labels popover
 //   compare bar              what the right side of a swipe compare shows
 import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js';
-import { lensOf, allSeries, familyOf } from '../lens.js';
+import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 import { unit, units } from '../data/units.js';
 import { boothElections, boothColour } from '../booths.js';
@@ -309,7 +309,8 @@ export function legendHTML() {
   if (lg.lens.none) return boothLegend(null, null);
   const cov = lg.coverage;
   const { lens } = lg;
-  const caveat = coverageNote(lens) + boothLegend(lens, lg.sc);
+  // a marked year (config mark_by_year, e.g. 2013* in a team environment): its footnote, under the legend
+  const caveat = coverageNote(lens) + boothLegend(lens, lg.sc) + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
   if (cov && lg.scopeName && !cov.n) return `<div class="lnote nodata">${esc(lens.label)} covers ${esc(lg.scopeName)} only: zoom there, or choose it from the state list.</div>${caveat}`;
   if (cov && cov.n && !cov.fin) return `<div class="lnote nodata">No ${esc(lens.label.toLowerCase())} data for these ${cov.n.toLocaleString('en-IN')} cells.</div>${caveat}`;
   const ul = lens.series?.unit_levels;
@@ -318,7 +319,7 @@ export function legendHTML() {
   const { sc, scopeLabel } = lg;
   const na = sc.na ? `<span class="na"><i></i>${esc(sc.na)}</span>` : '';
   const per = lens.series?.period;
-  const when = lens.year ? (lens.mode === 'change' ? `${periodLabel(lens.from, false, per)}–${periodLabel(lens.year, false, per)}` : periodLabel(lens.year, false, per)) : '';
+  const when = lens.year ? (lens.mode === 'change' ? `${yearLabel(lens.series, lens.from)}–${yearLabel(lens.series, lens.year)}` : yearLabel(lens.series, lens.year)) : '';
   if (sc.cat) {
     const full = `${lens.title}.${lens.note ? ` ${lens.note}.` : ''}`;
     return `<div class="cats">${sc.shown.filter((i) => !sc.present || sc.present.has(i)).map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('')}${na}</div>
@@ -400,7 +401,7 @@ export function renderTimeline() {
     <div class="years">${lens.years.map((y) => {
     let cls = y === lens.year ? 'on' : '';
     if (lens.mode === 'change') { if (y === lens.from) cls = 'from'; else if (y > lens.from && y < lens.year) cls = 'span'; }
-    return `<button data-year="${y}" class="${cls}" ${lens.mode === 'change' && y < lens.year ? 'title="Set as the start"' : ''}>${periodLabel(y, true, lens.series?.period)}</button>`;
+    return `<button data-year="${y}" class="${cls}" ${lens.mode === 'change' && y < lens.year ? 'title="Set as the start"' : ''}>${yearLabel(lens.series, y, true)}</button>`;
   }).join('')}</div>`;
   el.querySelector('.years .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -436,7 +437,7 @@ function renderCompareBar() {
   const years = lens.years || []; // none: boundaries only
   const kinds = [['year', 'Year', years.length >= 2], ['variable', 'Variable', true], ['basemap', 'Map style', true]];
   let opts = '';
-  if (st.compare.kind === 'year') opts = years.map((y) => `<option value="${y}" ${String(y) === st.compare.value ? 'selected' : ''}>${periodLabel(y, false, lens.series?.period)}</option>`).join('');
+  if (st.compare.kind === 'year') opts = years.map((y) => `<option value="${y}" ${String(y) === st.compare.value ? 'selected' : ''}>${yearLabel(lens.series, y)}</option>`).join('');
   else if (st.compare.kind === 'basemap') opts = visibleBasemaps().map((b) => `<option value="${b.id}" ${b.id === st.compare.value ? 'selected' : ''}>${esc(b.label)}</option>`).join('');
   else { // one group per theme or election ("Karnataka Lok Sabha 2024 results"): many share a label (Winner)
     const groups = new Map();

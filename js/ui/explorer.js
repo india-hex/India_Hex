@@ -9,7 +9,7 @@
 // Keyboard: ↑/↓ move, ←/→ move between columns, Enter picks (or opens), Escape clears a search
 // in Columns, else closes.
 import { esc, escName, escChar, breakAfter, periodLabel } from '../scales.js';
-import { allSeries, seriesById, partsOf } from '../lens.js';
+import { allSeries, seriesById, partsOf, yearLabel, markOf } from '../lens.js';
 import { units } from '../data/units.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 
@@ -226,13 +226,13 @@ const stateLabel = (key) => units()?.state?.find((u) => u.key === key)?.name || 
 const years = (s) => {
   const y = s.years || [];
   if (!y.length) return '';
-  return y.length > 1 ? `${periodLabel(y[0], false, s.period)}–${periodLabel(y[y.length - 1], false, s.period)}` : periodLabel(y[0], false, s.period);
+  return y.length > 1 ? `${yearLabel(s, y[0])}–${yearLabel(s, y[y.length - 1])}` : yearLabel(s, y[0]);
 };
 const unitOf = (s) => (s.type === 'categorical' ? 'categories' : s.unit || (s.format === 'pct' ? '%' : ''));
 const resOf = (s) => Object.keys(s.res_years || {}).map(Number).filter((r) => Number.isFinite(r)).sort((a, b) => a - b);
 const yearsOf = (ss) => {
   const per = ss.length && ss.every((s) => s.period === ss[0].period) ? ss[0].period : null; // only a period all share
-  return [...new Set(ss.flatMap((s) => s.years || []))].sort((a, b) => a - b).map((y) => periodLabel(y, false, per)).join(' · ');
+  return [...new Set(ss.flatMap((s) => s.years || []))].sort((a, b) => a - b).map((y) => periodLabel(y, false, per) + (ss.map((s) => markOf(s, y)).find(Boolean) || '')).join(' · ');
 };
 
 /** "N cities" from a note that says so ("eight cities") or that ends with a list of names. */

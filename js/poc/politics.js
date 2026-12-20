@@ -11,7 +11,7 @@
 // Also: by-poll rings on the map, and the seats a party did not contest in both elections of a swing (grey).
 import { units, unit } from '../data/units.js';
 import { findCell, values as hexRaw } from '../data/hexstore.js';
-import { seriesById } from '../lens.js';
+import { seriesById, markOf } from '../lens.js';
 import { esc, escName, compact } from '../scales.js';
 import { load } from '../ui/results.js';
 import { model, many, heldIn, homeState, partiesIn, readLens, HOUSE_NAME } from './model.js';
@@ -413,15 +413,16 @@ async function hexData(h3id, e) {
   // a swing column only when the hexagon has figures for the previous election of the house
   const swing = !!p0 && rows.some((x) => Number.isFinite(x.v0));
   const split = c.res === 8 ? await CTX.poc.splitOf?.(h3id) : null;
-  return { c, rows, swing, p0, split };
+  return { c, rows, swing, p0, split, year: e.year };
 }
 
 /** The hexagon's own lead, then "In <seat>" with that seat's winner. */
 function hexSummary(H, f, R, seat) {
   const ps = (H?.rows || []).filter((x) => x.p !== 'Others' && x.v > 0).sort((a, b) => b.v - a.v);
   const [a, b] = ps;
+  const mk = (H?.rows || []).map((x) => markOf(x.s, H.year)).find(Boolean) || '';   // e.g. 2013*: India Hex's estimate
   const own = a ? `<div class="pr-win" style="--pc:${colourOf(f, a.p)}"><div class="pr-win-n">${tag(f, a.p)}<span class="pr-win-v">${pct(100 * a.v)}</span></div>
-    <div class="pr-win-p"><span>leads here${b ? ` by <b>${pts(100 * (a.v - b.v))}</b> over` : ''}</span>${b ? tag(f, b.p) : ''}</div></div>` : '';
+    <div class="pr-win-p"><span>leads here${esc(mk)}${b ? ` by <b>${pts(100 * (a.v - b.v))}</b> over` : ''}</span>${b ? tag(f, b.p) : ''}</div></div>` : '';
   const in_ = R ? `<div class="pr-sum-k${own ? ' pr-sum-k2' : ''}">In <button class="pr-in" data-psel="${seat.level}:${seat.id}">${escName(unit(seat).name)}</button></div>${winnerBlock(R)}` : '';
   return own || in_ ? `<section class="pr-sum">${own}${in_}</section>` : '';
 }
@@ -437,7 +438,10 @@ function hexCard(H, f, e) {
     if (H.swing) c.push(!Number.isFinite(x.v0) ? chg(null) : x.v0 > 0 || oth ? chg(100 * (x.v - x.v0)) : chg('new'));
     return tr(c, oth ? ' pr-tr-o' : '');
   });
-  const tbl = rows.length ? table(`pr-k-hex${H.swing ? '' : ' pr-nosw'}`, ['Party', 'Vote share', ...(H.swing ? [swingHead(H.p0)] : [])], rows)
+  // a marked year of the hexagon figures (config mark_by_year, e.g. 2013*: India Hex's own estimate, not the team's)
+  const mk = (y) => H.rows.map((x) => markOf(x.s, y)).find(Boolean) || '';
+  const ms = H.rows.find((x) => markOf(x.s, e.year) || (H.swing && markOf(x.s, H.p0?.year)))?.s;
+  const tbl = rows.length ? table(`pr-k-hex${H.swing ? '' : ' pr-nosw'}`, ['Party', `Vote share${esc(mk(e.year))}`, ...(H.swing ? [`${swingHead(H.p0)}${esc(mk(H.p0.year))}`] : [])], rows)
     : `<p class="pr-none">No hexagon figures for ${esc(e.label)}.</p>`;
   const gone = H.swing ? H.rows.filter((x) => x.p !== 'Others' && !(x.v > 0) && x.v0 > 0).map((x) => pname(x.p)) : [];
   const share = (pm) => (Math.round(pm / 10) < 1 ? '&lt;1%' : `${Math.round(pm / 10)}%`);
@@ -446,7 +450,7 @@ function hexCard(H, f, e) {
     return `<button class="pr-row" data-psel="ac:${u ? u.id : ''}"${u ? '' : ' disabled'}><span class="pr-nm">${u ? escName(u.name) : `AC ${no}`}</span><span class="pr-m">${share(pm)}</span></button>`;
   }).join('')}</div>` : '';
   return `<section class="pr-card pr-hexc"><div class="pr-h"><span>This hexagon</span><small>H${H.c.res}${a ? ` · ${escName(a.name)}` : ''}</small></div>${tbl}
-    ${gone.length ? `<p class="pr-absent">Did not contest: ${gone.map(esc).join(', ')} (contested ${esc(H.p0.label)})</p>` : ''}${sp}</section>`;
+    ${gone.length ? `<p class="pr-absent">Did not contest: ${gone.map(esc).join(', ')} (contested ${esc(H.p0.label)})</p>` : ''}${ms ? `<p class="pr-absent pr-mark">${esc(`${mk(e.year) || mk(H.p0?.year)} ${ms.mark_note || ''}`)}</p>` : ''}${sp}</section>`;
 }
 
 async function hexView(h3id, e, seat) {

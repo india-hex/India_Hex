@@ -5,8 +5,8 @@ import { panelHook, scopeValue } from '../ui/panel.js';
 import { openExplorer, explorerPath, explorerCount } from '../ui/explorer.js';
 import { rawUnitValues, units } from '../data/units.js';
 import { SCOPE } from '../data/env.js';
-import { lensOf, seriesById } from '../lens.js';
-import { esc, escName, fmtValue, compact, periodLabel } from '../scales.js';
+import { lensOf, seriesById, yearLabel } from '../lens.js';
+import { esc, escName, fmtValue, compact } from '../scales.js';
 import { model, many, readLens } from './model.js';
 import { barPref } from './bar.js';
 
@@ -114,5 +114,5 @@ function head(t, n, note = '') {
 function row(x, st) {
   const on = st.var === x.s.id;
   const y = x.y;
-  return `<button class="pt-row${on ? ' on' : ''}" data-pv="${x.s.id}"${y != null ? ` data-y="${y}"` : ''} title="Show ${esc(x.s.label)} on the map"><span class="pt-l">${escName(x.s.label)}${y != null ? ` <small>${esc(periodLabel(y, false, x.s.period))}</small>` : ''}</span><span class="pt-v">${esc(x.txt)}</span></button>`;
+  return `<button class="pt-row${on ? ' on' : ''}" data-pv="${x.s.id}"${y != null ? ` data-y="${y}"` : ''} title="Show ${esc(x.s.label)} on the map"><span class="pt-l">${escName(x.s.label)}${y != null ? ` <small>${esc(yearLabel(x.s, y))}</small>` : ''}</span><span class="pt-v">${esc(x.txt)}</span></button>`;
 }
