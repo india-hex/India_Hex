@@ -1,5 +1,5 @@
 /* global h3 */
-// Search across places (states, districts, PCs, ACs), variables and H3 ids.
+// Search across places (states, districts, PCs, ACs), variables and hexagon IDs (H3 indexes, any size on the map).
 import { esc } from '../scales.js';
 import { units, stateName } from '../data/units.js';
 import { allSeries } from '../lens.js';
@@ -68,6 +68,22 @@ export function initSearch(ctx) {
   });
 }
 
+/**
+ * A typed hexagon ID (H3 index): {id, res} when it names one hexagon, {hint} when it only looks like one, else null.
+ * Spaces, quotes and a leading 0x are ignored, and the f's that end every ID may be left out.
+ */
+export function hexQuery(q) {
+  const t = q.toLowerCase().replace(/[\s"'`,;]/g, '').replace(/^0x/, '');
+  if (!/^8[0-9a-f]{5,}$/.test(t)) return null;
+  const id = t.length >= 9 ? t.padEnd(15, 'f') : t;
+  if (id.length === 15 && h3.isValidCell(id)) {
+    const res = h3.getResolution(id);
+    return SIZES.includes(res) ? { id, res } : { hint: `This is an H${res} hexagon. The map has H6, H7 and H8.` };
+  }
+  return /^8[678]/.test(t) ? { hint: 'Not a complete hexagon ID. An ID has 15 characters and starts with 86 (H6), 87 (H7) or 88 (H8).' } : null;
+}
+const SIZES = [6, 7, 8];
+
 function run(q, box) {
   q = q.trim();
   const seq = ++SEQ;
@@ -75,8 +91,12 @@ function run(q, box) {
   const bq = BOOTHS?.parse(q) || null;
   const ql = plain(q);
   let hits = [];
-  if (/^[0-9a-f]{15}$/i.test(q) && h3.isValidCell(q.toLowerCase())) {
-    hits = [{ kind: 'hex', id: q.toLowerCase(), name: q.toLowerCase(), sub: `H${h3.getResolution(q.toLowerCase())} hexagon`, tag: 'Hex', i: -1 }];
+  const hq = hexQuery(q);
+  if (hq?.id) { // the hexagon itself, then the larger ones it belongs to
+    hits = SIZES.filter((r) => r <= hq.res).reverse().map((r) => {
+      const id = h3.cellToParent(hq.id, r);
+      return { kind: 'hex', id, name: id, sub: r === hq.res ? `H${r} hexagon` : `the H${r} hexagon it belongs to`, tag: `H${r}`, i: -1 };
+    });
   } else if (ql) { // nothing left to look for in a query of brackets, hyphens or dots only
     const rank = { story: 0, var: 0, state: 1, pc: 2, district: 3, ac: 4 };
     const find = nameFinder(ql);
@@ -92,7 +112,8 @@ function run(q, box) {
   active = 0;
   const vars = hits.filter((h) => h.kind === 'var');
   const stories = hits.filter((h) => h.kind === 'story');
-  const places = hits.filter((h) => h.kind !== 'var' && h.kind !== 'story');
+  const hexes = hits.filter((h) => h.kind === 'hex');
+  const places = hits.filter((h) => !['var', 'story', 'hex'].includes(h.kind));
   const item = (h, k) => {
     let nm = esc(h.name);
     if (h.i >= 0) { // mark the match in the name as it is written
@@ -105,8 +126,8 @@ function run(q, box) {
   };
   let k = 0;
   box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
-    + (!hits.length ? (bq ? '' : '<div class="sr-empty">No place or variable matches</div>')
-    : `${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`);
+    + (!hits.length ? (bq ? '' : `<div class="sr-empty">${esc(hq?.hint || 'No place, variable or hexagon matches')}</div>`)
+    : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`);
   box.hidden = false;
   if (bq) {
     BOOTHS.lookup(bq).then(({ rows, note }) => {

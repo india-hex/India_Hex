@@ -470,7 +470,7 @@ async function hexBand(st) {
     <div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
     <h2 class="title mono">${info.h}</h2><div class="meta">${links.join('')}</div>
     ${coordLine(st, info)}
-    <div class="acts"><button class="icon" data-act="copyhex" title="Copy H3 id">${ICON.link}</button>${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
+    <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
     ${grp}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
 }
 

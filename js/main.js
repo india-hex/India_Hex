@@ -767,7 +767,7 @@ ctx.act = {
     const st = S.get();
     if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
     else if (action === 'copy') navigator.clipboard?.writeText(location.href).then(() => toast('Link copied', { ttl: 1800 }));
-    else if (action === 'copyhex') navigator.clipboard?.writeText(st.hex).then(() => toast('H3 id copied', { ttl: 1800 }));
+    else if (action === 'copyhex') navigator.clipboard?.writeText(st.hex).then(() => toast('Hexagon ID copied', { ttl: 1800 }));
     else if (action === 'copycoord') {
       const text = plainLatLng(+data.lng, +data.lat);
       navigator.clipboard?.writeText(text).then(() => toast(`Copied ${text}`, { ttl: 2000 }));

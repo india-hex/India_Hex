@@ -262,7 +262,7 @@ function layout(ctx) {
 
   // the explorer: a grid icon at the right end inside the search box (and the last line of the variable list in the bar)
   const search = document.getElementById('search');
-  if (search) search.placeholder = ctx.cfg.guide?.stories?.length ? 'Search a place, variable or story' : 'Search a place or variable';
+  if (search && ctx.cfg.guide?.stories?.length) search.title = search.title.replace('a variable', 'a variable, a story');
   const all = document.createElement('button');
   all.type = 'button';
   all.className = 'poc-allbtn';
