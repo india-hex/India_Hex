@@ -21,16 +21,18 @@ export function setViewSource(fn) { viewNow = fn; }
 /**
  * Go to environment `id` ('' = India), keeping the map where it is (`at`), the boundary level and the hexagon size.
  * `sel`: a selection to open there ("ac:KARNATAKA|151|K.R.Pura"), which the map then zooms to; variables are not
- * carried (each environment has its own).
+ * carried (each environment has its own). `hex`: a hexagon {id, res, at: [zoom, lat, lng]} to select there; the map then
+ * opens on it.
  */
-export function switchEnv(id, { sel = '' } = {}) {
+export function switchEnv(id, { sel = '', hex = null } = {}) {
   const old = new URLSearchParams(location.hash.slice(1));
   const p = new URLSearchParams();
   if (id) p.set('e', id);
   if (sel) p.set('s', sel);
-  const v = sel ? null : viewNow(); // with a selection the other side zooms to it, as a selection does here
+  const v = hex ? hex.at : sel ? null : viewNow(); // with a selection the other side zooms to it, as a selection does here
   if (v && v.length === 3 && v.every(Number.isFinite)) p.set('at', v.join('/'));
   for (const k of ['l', 'h']) if (old.has(k)) p.set(k, old.get(k));
+  if (hex) { p.set('h', hex.res); p.set('x', hex.id); }
   const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
   history.replaceState(null, '', `${location.pathname}${location.search}${str ? `#${str}` : ''}`);
   location.reload();

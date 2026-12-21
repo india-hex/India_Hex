@@ -628,11 +628,15 @@ async function goToHex(h3id) {
   if (!c) { toast(`That hexagon is not in this dataset (H6–H8 cells inside ${SCOPE.name} only)`, { ttl: 4000 }); return; }
   const lvl = c.a >= 0 ? 'ac' : c.d >= 0 ? 'district' : 'state';
   const id = lvl === 'ac' ? c.a : lvl === 'district' ? c.d : c.s;
+  const [lat, lng] = h3.cellToLatLng(h3id);
+  const zoom = { 6: 9.5, 7: 11.5, 8: 13.5 }[c.res];
+  // the whole website locked: a hexagon of a state a team environment covers opens there, still selected
+  const to = !SCOPE.env && SCOPE.locked ? routeFor(U.state[c.s]?.key, cfg.environments) : null;
+  if (to) { switchEnv(to.id, { sel: `${lvl}:${U[lvl][id].key}`, hex: { id: h3id, res: c.res, at: [zoom, +lat.toFixed(5), +lng.toFixed(5)] } }); return; }
   S.set({ res: c.res });
   select(lvl, id, { fly: false });
   S.set({ hex: h3id });
-  const [lat, lng] = h3.cellToLatLng(h3id);
-  view.map.flyTo({ center: [lng, lat], zoom: { 6: 9.5, 7: 11.5, 8: 13.5 }[c.res] });
+  view.map.flyTo({ center: [lng, lat], zoom });
 }
 
 // ---- compare (swipe) --------------------------------------------------------------------------------
@@ -1143,7 +1147,7 @@ st0Ready = true;
 if (isMobile() && !st0.sel) $('#side').classList.add('peek'); // phones open on the map with a short sheet
 renderPanel(); // sidebar first; hexagons follow
 await updateCells();
-if (hash.hex && h3.isValidCell(hash.hex)) S.set({ hex: hash.hex });
+if (S.get().hex) views().forEach((v) => v.setHexSelection(S.get().hex)); // from the link: in the state since the start, so no change draws its outline
 updateCurState();
 renderLens();
 renderTimeline();
