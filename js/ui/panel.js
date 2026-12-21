@@ -224,7 +224,7 @@ function histogram(vals, mark, lens, ramp, sc) {
 function scopeOf(lens) {
   if (!lens.states) return null;
   const ss = U().state.filter((u) => lens.states.includes(u.key));
-  return { ids: new Set(ss.map((u) => u.id)), name: ss.map((u) => u.name).join(' and ') };
+  return { ids: new Set(ss.map((u) => u.id)), name: ss.length > 3 ? `${ss.length} states` : ss.map((u) => u.name).join(' and ') };
 }
 const inScope = (scope, lvl) => (u) => !scope || scope.ids.has(lvl === 'state' ? u.id : u.st);
 const approx = (lens, lvl) => (lens.series?.official && lvl === 'district' ? ' (approximate: ACs grouped by district)' : '');

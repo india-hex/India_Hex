@@ -11,7 +11,7 @@
 // Also: by-poll rings on the map, and the seats a party did not contest in both elections of a swing (grey).
 import { units, unit } from '../data/units.js';
 import { findCell, values as hexRaw } from '../data/hexstore.js';
-import { seriesById, markOf } from '../lens.js';
+import { seriesById, markOf, lensOf } from '../lens.js';
 import { esc, escName, compact } from '../scales.js';
 import { load } from '../ui/results.js';
 import { model, many, heldIn, homeState, partiesIn, readLens, HOUSE_NAME } from './model.js';
@@ -506,6 +506,30 @@ async function hexSeat(h3id, e) {
   return a ? seatFor({ level: 'ac', id: a.id }, e) : null;
 }
 
+/** India: the all-India Lok Sabha maps (data/nation.js): one button per year and, with one on the map, its layers. */
+function nationSection() {
+  const lead = seriesById('in_ge_lead');
+  if (!lead?.nation) return { head: '', body: '' };
+  const lens = lensOf(CTX.S.get());
+  const on = lens.series?.nation ? lens : null;
+  const n = (y) => lead.nation.parts.get(y)?.length || 0;
+  const states = (k) => `${k} state${k === 1 ? '' : 's'} on hexagons`;
+  const years = lead.years.map((y) => `<button class="pr-row${on?.year === y ? ' on' : ''}" data-pbym="${on ? on.id : lead.id}" data-y="${y}" aria-pressed="${on?.year === y}"><span class="pr-nm">${on?.year === y ? '<b>' : ''}Lok Sabha ${y}${on?.year === y ? '</b>' : ''}</span><span class="pr-m">${states(n(y))}</span></button>`).join('');
+  let body = section('ls-all', 'Lok Sabha, all India', years);
+  if (on) {
+    // the layers of the year on the map: leads and votes, then the vote shares the most states have
+    const all = model().cfg.variables.filter((s) => s.nation && s.years.includes(on.year));
+    const k = (s) => s.nation.parts.get(on.year)?.length || 0;
+    const fixed = ['in_ge_lead', 'in_ge_bloc_lead', 'in_ge_votes'].map(seriesById).filter((s) => s && s.years.includes(on.year));
+    const shares = all.filter((s) => !fixed.includes(s)).sort((a, b) => k(b) - k(a) || a.label.localeCompare(b.label));
+    const row = (s) => `<button class="pr-row${s.id === on.id ? ' on' : ''}" data-pbym="${s.id}" data-y="${on.year}" aria-pressed="${s.id === on.id}"><span class="pr-nm">${s.id === on.id ? `<b>${esc(s.label)}</b>` : esc(s.label)}</span><span class="pr-m">${states(k(s))}</span></button>`;
+    body += section('ls-layers', `On the map, ${on.year}`, [...fixed, ...shares].map(row).join(''), true, `${fixed.length + shares.length} layers`);
+  }
+  const head = on ? `<header class="pr-head"><div class="pr-k">Politics</div><h2 class="pr-title">Lok Sabha <em>${on.year}</em></h2>
+    <div class="pr-place">All India<small>${esc(states(n(on.year)))}; other states are not shaded</small></div></header>` : '';
+  return { head, body };
+}
+
 /** India without a state in view, or with one that has no results yet: the states to choose from. */
 function noElection() {
   const M = model();
@@ -516,8 +540,10 @@ function noElection() {
     return k ? `<button class="pr-row" data-psel="state:${u.id}"><span class="pr-nm">${escName(u.name)}</span><span class="pr-m">${k} election${k > 1 ? 's' : ''}</span></button>` : '';
   };
   const st = [...U().state].sort((a, b) => a.name.localeCompare(b.name));
-  return `<header class="pr-head"><div class="pr-k">Politics</div><h2 class="pr-title">${M.state ? escName(M.state.name) : 'Choose a state'}</h2>
-    <div class="pr-place">${M.state ? 'No election results here yet. Choose another state.' : 'Its Assembly and Lok Sabha elections open here and on the map.'}</div></header>
+  const nat = M.state ? { head: '', body: '' } : nationSection();
+  return `${nat.head || `<header class="pr-head"><div class="pr-k">Politics</div><h2 class="pr-title">${M.state ? escName(M.state.name) : 'Choose a state'}</h2>
+    <div class="pr-place">${M.state ? 'No election results here yet. Choose another state.' : 'Its Assembly and Lok Sabha elections open here and on the map.'}</div></header>`}
+    ${nat.body}
     ${section('st-hex', 'Votes on hexagons', st.filter((u) => maps.has(u.key)).map(row).join(''))}
     ${section('st-res', 'Seat results only', st.filter((u) => !maps.has(u.key)).map(row).join(''))}`;
 }

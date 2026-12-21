@@ -75,8 +75,9 @@ export function initPoc(ctx, { view = false } = {}) {
 /** India: the state in view: the selected place's, else that of the election on the map; null for none. */
 function stateInView(st) {
   const U = units();
-  if (st.sel) return U.state[homeState(st.sel.level, unit(st.sel))] || null;
   const s = lensOf(st).series;
+  if (s?.nation) return null;   // an all-India layer (data/nation.js): the panels stay on India
+  if (st.sel) return U.state[homeState(st.sel.level, unit(st.sel))] || null;
   return s?.menu?.[0] === 'Elections' ? U.state.find((u) => u.key === s.states?.[0]) || null : null;
 }
 
@@ -94,8 +95,9 @@ function followState(ctx) {
     renderPolitics();
     renderPanel();
   };
-  ctx.S.on(['sel', 'hex', 'var'], async (st) => {
+  ctx.S.on(['sel', 'hex', 'var', 'year'], async (st) => {
     const k = ++t;
+    if (lensOf(st).series?.nation) { if (setState(null)) { resetPref(); renderBar(); renderPanel(); } renderPolitics(); return; }
     if (st.hex && !st.sel) {
       const c = await findCell(st.hex).catch(() => null);
       if (k === t && c && c.s >= 0) go(units().state[c.s]);

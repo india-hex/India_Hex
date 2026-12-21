@@ -4,6 +4,10 @@
 import * as HX from './data/hexstore.js';
 import { periodLabel, scaleKind } from './scales.js';
 import { rawUnitValues } from './data/units.js';
+import { nationValues, nationUnitValues } from './data/nation.js';
+
+/** A series' values: its own files, or (all-India Lok Sabha, data/nation.js) its states' files joined. */
+const seriesValues = (cs, s, year) => (s.nation ? nationValues(cs, s, year) : HX.values(cs, s, year));
 
 let CFG = null;
 let BY_ID = new Map();
@@ -73,7 +77,9 @@ export function lensOf(st, over = {}) {
     id: s.id, series: s, label: s.label, note: s.note, group: s.group, years, year, from, mode, density,
     pctChange, diverging, kind, ramp: s.ramp, format: density ? 'dec2' : s.format, agg: s.agg, unitLabel,
     categorical, fixedBreaks: mode === 'value' && !density && s.fixed_breaks ? s.fixed_breaks : null,
-    states: s.states || null, caveat: s.caveat || '', naLabel: s.na_label || '',
+    // an all-India layer (data/nation.js): the states with a map in the year(s) shown
+    states: s.nation ? [...new Set([year, from].flatMap((y) => (s.nation.parts.get(y) || []).map((p) => p.st)))] : s.states || null,
+    caveat: s.caveat || '', naLabel: s.na_label || '',
     title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${yearLabel(s, from)}–${yearLabel(s, year)}` : year ? `, ${yearLabel(s, year)}` : ''}`,
     markNote: markNote(s, mode === 'change' ? [from, year] : [year]),
   };
@@ -109,8 +115,8 @@ function combine(v, v0, lens, area) {
 export async function hexValues(cs, lens) {
   if (lens.none || !resAvailable(lens, cs.res)) return null;
   const [v, v0] = await Promise.all([
-    HX.values(cs, lens.series, lens.year),
-    lens.mode === 'change' ? HX.values(cs, lens.series, lens.from) : null,
+    seriesValues(cs, lens.series, lens.year),
+    lens.mode === 'change' ? seriesValues(cs, lens.series, lens.from) : null,
   ]);
   if (!v) return null;
   return combine(v, v0, lens, lens.density ? cs.area : null);
@@ -120,8 +126,8 @@ export async function hexValues(cs, lens) {
 export async function unitValues(level, lens, units) {
   if (lens.none) return null;
   const [v, v0] = await Promise.all([
-    rawUnitValues(lens.id, level, lens.year),
-    lens.mode === 'change' ? rawUnitValues(lens.id, level, lens.from) : null,
+    lens.series.nation ? nationUnitValues(lens.series, level, lens.year) : rawUnitValues(lens.id, level, lens.year),
+    lens.mode !== 'change' ? null : lens.series.nation ? nationUnitValues(lens.series, level, lens.from) : rawUnitValues(lens.id, level, lens.from),
   ]);
   if (!v) return null;
   const f = Float64Array.from(v, (x) => (x == null ? NaN : x));

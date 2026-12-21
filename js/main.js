@@ -22,6 +22,7 @@ import { initMeasure } from './ui/measure.js';
 import { initPanels } from './ui/panels.js';
 import { plainLatLng } from './ui/geo.js';
 import { expandSeries, initResults } from './ui/results.js';
+import { expandNation, nationPart } from './data/nation.js';
 const EX = () => import('./ui/exporter.js'); // loaded on first export only
 
 const $ = (s) => document.querySelector(s);
@@ -37,6 +38,7 @@ document.documentElement.style.setProperty('--side-w', `${cfg.ui.sidebar_width |
 if (cfg.ui.accent) document.documentElement.style.setProperty('--accent', cfg.ui.accent);
 initShards(cfg);
 expandSeries(cfg); // AC/PC results map series (unit-only) from config.json "results"
+if (!SCOPE.env) expandNation(cfg); // all-India Lok Sabha layers: the states' own Lok Sabha hexagon layers, joined in the browser
 initHexStore(cfg.version, cfg.chunks, cfg.hex.res_base);
 initLens(cfg);
 initBooths(cfg);
@@ -319,7 +321,7 @@ function elevations(vals, sc, cs) {
 const unitOnly = (lens) => !lens.none && !!lens.series.unit_levels;
 /** State ids of a state-scoped (election) lens, or null. */
 const scopedStates = (lens) => (lens.states ? new Set(U.state.filter((u) => lens.states.includes(u.key)).map((u) => u.id)) : null);
-const scopeName = (lens) => U.state.filter((u) => lens.states.includes(u.key)).map((u) => u.name).join(' and ');
+const scopeName = (lens) => { const ns = U.state.filter((u) => lens.states.includes(u.key)).map((u) => u.name); return ns.length > 3 ? `${ns.length} states` : ns.join(' and '); };
 
 /** ACs whose missing cells are drawn grey for this lens (incomplete booth data), or null. */
 function naAcsOf(lens) {
@@ -593,10 +595,13 @@ async function hexInfo(h3id) {
   const cs = { res: c.res, n: 1, parts: [{ c: c.chunk, idx: [c.i], at: 0, n: 1 }], area: h3.cellArea(h3id, 'km2') };
   const [lat, lng] = h3.cellToLatLng(h3id);
   let group = null;
-  if (scoped) {
-    const ss = cfg.variables.filter((s) => s.group === lens.group && (s.res_years[String(c.res)] || []).includes(lens.year));
+  // an all-India layer: the figures of the hexagon's own state's Lok Sabha layers (none where it has no map)
+  const own = scoped && lens.series.nation ? nationPart(lens.series, U.state[c.s]?.key, lens.year) : null;
+  if (scoped && (!lens.series.nation || own)) {
+    const gname = own ? own.group : lens.group;
+    const ss = cfg.variables.filter((s) => s.group === gname && !s.nation && (s.res_years[String(c.res)] || []).includes(lens.year));
     const vals = await Promise.all(ss.map((s) => hexRaw(cs, s, lens.year)));
-    group = { name: lens.group, year: lens.year, figs: ss.map((s, j) => ({ s, v: vals[j] ? vals[j][0] : NaN, year: lens.year })) };
+    group = { name: gname, year: lens.year, figs: ss.map((s, j) => ({ s, v: vals[j] ? vals[j][0] : NaN, year: lens.year })) };
   }
   const figs = (await Promise.all(cfg.featured.map(async (id) => {
     const s = seriesById(id);
@@ -710,7 +715,7 @@ ctx.act = {
       const ls = cfg.results?.elections.find((e) => e.key === s.results)?.house === 'LS';
       S.set({ level: ls && s.unit_levels.includes('pc') ? 'pc' : s.unit_levels[0] });
     }
-    if (!s?.states?.length) return;
+    if (!s?.states?.length || s.nation) return; // an all-India layer (data/nation.js) keeps the view
     const ids = U.state.filter((u) => s.states.includes(u.key)).map((u) => u.id);
     if (!ids.length || ids.includes(rt.curState)) return;
     if (st.sel) select('state', ids[0]);
