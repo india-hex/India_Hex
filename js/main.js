@@ -23,6 +23,7 @@ import { initPanels } from './ui/panels.js';
 import { plainLatLng } from './ui/geo.js';
 import { expandSeries, initResults } from './ui/results.js';
 import { expandNation, nationPart } from './data/nation.js';
+import { initHexNames, nameSets, namesOfState, loadNames, nameNow, nameAt } from './data/hexnames.js';
 const EX = () => import('./ui/exporter.js'); // loaded on first export only
 
 const $ = (s) => document.querySelector(s);
@@ -48,13 +49,14 @@ const fetchGeo = (level) => (geoData[level] ||= xfetch(`data/boundaries/${level}
 // style and the map's own start-up (India reads its own once the map is up, as before, not to slow the basemap)
 if (SCOPE.env) for (const l of new Set(['state', readHash().level, cfg.defaults.level])) if (cfg.boundaries.levels[l]) fetchGeo(l).catch(() => {});
 const [U, vs] = await Promise.all([loadUnits(cfg.version), loadVectorStyle(cfg.overlays.vector_style)]);
+initHexNames(cfg);
 
 const D = cfg.defaults;
 const DEFAULTS = {
   level: D.level, res: D.hex === 'off' || D.hex === 'auto' ? D.hex : +D.hex, scope: D.scope || 'sel', sel: null, hex: null,
   basemap: D.basemap, overlays: D.overlays || [], var: D.variable || 'none', year: null, mode: 'value', from: null,
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
-  pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, env: '',
+  pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
 };
 const hash = sanitize(readHash());
 
@@ -79,6 +81,7 @@ function sanitize(h) {
     lines: (v) => Array.isArray(v) && v.every((l) => !!cfg.boundaries.levels[l]),
     lw: (v) => !!v && Object.entries(v).every(([l, x]) => !!cfg.boundaries.levels[l] && x >= 0.5 && x <= 4),
     fp: (v) => typeof v === 'boolean',
+    hexNames: () => nameSets().length > 0,
   };
   const out = { ...h };
   for (const [k, test] of Object.entries(ok)) if (k in out && !test(out[k])) delete out[k];
@@ -409,8 +412,38 @@ async function recolour() {
   rt.cmpSc = applyCmp ? applyCmp(st.compare.kind === 'year' ? sc : null).sc : null;
   rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '' };
   applyBooths();
+  hexLabels?.update();
   updateLegend();
   renderPanel();
+}
+
+// ---- names of hexagons ---------------------------------------------------------------------------
+// drawn on the map by map/hexlabels.js, loaded when the Labels menu's switch is first on
+let hexLabels = null;
+let labelsP = null;
+async function showHexNames() {
+  if (S.get().hexNames && !labelsP) labelsP = import('./map/hexlabels.js').then((m) => { hexLabels = new m.HexLabels(ctx, views); ctx.hexLabels = hexLabels; });
+  await labelsP;
+  hexLabels?.update();
+  ctx.act.namesHint?.();
+}
+
+/** Its name for the hover text; its file is loaded when the pointer rests on a hexagon, and the name then added. */
+let nameTimer;
+function hexTipName(i) {
+  clearTimeout(nameTimer);
+  const set = namesOfState(ctx.cs.s[i]);
+  if (!set) return '';
+  const id = ctx.cs.id(i);
+  const line = (n) => (n ? `<div class="t2 hx-name">${esc(n.full)}</div>` : '');
+  const now = nameNow(set, id);
+  if (now === undefined) {
+    nameTimer = setTimeout(() => loadNames(set, [id]).then(() => {
+      const at = $('#tip [data-hx]');
+      if (at?.dataset.hx === id && !$('#tip .hx-name')) at.insertAdjacentHTML('beforebegin', line(nameNow(set, id)));
+    }).catch(() => {}), 150);
+  }
+  return line(now);
 }
 
 // ---- booth pins and catchments ----------------------------------------------------------------------
@@ -691,6 +724,7 @@ function mirror() {
   cv.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
   cv.setSelection(st.sel ? rt.selFeat : null, st.mask);
   cv.setHexSelection(st.hex);
+  hexLabels?.mirror(cv);
 }
 
 // ---- basemap / overlays ---------------------------------------------------------------------------
@@ -772,6 +806,7 @@ ctx.act = {
     if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
     else if (action === 'copy') navigator.clipboard?.writeText(location.href).then(() => toast('Link copied', { ttl: 1800 }));
     else if (action === 'copyhex') navigator.clipboard?.writeText(st.hex).then(() => toast('Hexagon ID copied', { ttl: 1800 }));
+    else if (action === 'copyname') navigator.clipboard?.writeText(`${nameAt(st.hex)?.full ?? ''}\t${st.hex}`).then(() => toast('Name and hexagon ID copied', { ttl: 1800 })); // two columns in a spreadsheet
     else if (action === 'copycoord') {
       const text = plainLatLng(+data.lng, +data.lat);
       navigator.clipboard?.writeText(text).then(() => toast(`Copied ${text}`, { ttl: 2000 }));
@@ -809,7 +844,7 @@ function downloadHexes() {
   if (cs.n > EXPORT_MAX) { toast(`${cs.n.toLocaleString('en-IN')} hexagons are too many for one file: pick a place or a larger hexagon size`, { ttl: 5000 }); return; }
   const lens = lensOf(st);
   const mask = inSelMask(cs, st);
-  hexValues(cs, lens).then((vals) => {
+  Promise.all([hexValues(cs, lens), namesFor(cs, mask)]).then(([vals, names]) => {
     const feats = [];
     for (let i = 0; i < cs.n; i++) {
       if (mask && !mask[i]) continue;
@@ -817,12 +852,25 @@ function downloadHexes() {
       const ring = h3.cellToBoundary(id, true); ring.push(ring[0]);
       feats.push({
         type: 'Feature',
-        properties: { h3_index: id, resolution: cs.res, state: U.state[cs.s[i]]?.key ?? null, ac: U.ac[cs.a[i]]?.key ?? null, pc: U.pc[cs.p[i]]?.key ?? null, district: U.district[cs.d[i]]?.key ?? null, ...(vals ? { [lens.id + (lens.year ? `_${lens.year}` : '') + (lens.mode === 'change' ? `_change_from_${lens.from}` : '') + (lens.density ? '_per_km2' : '')]: Number.isFinite(vals[i]) ? vals[i] : null } : {}) },
+        properties: { h3_index: id, ...(names ? { hexagon_name: nameAt(id)?.full ?? null } : {}), resolution: cs.res, state: U.state[cs.s[i]]?.key ?? null, ac: U.ac[cs.a[i]]?.key ?? null, pc: U.pc[cs.p[i]]?.key ?? null, district: U.district[cs.d[i]]?.key ?? null, ...(vals ? { [lens.id + (lens.year ? `_${lens.year}` : '') + (lens.mode === 'change' ? `_change_from_${lens.from}` : '') + (lens.density ? '_per_km2' : '')]: Number.isFinite(vals[i]) ? vals[i] : null } : {}) },
         geometry: { type: 'Polygon', coordinates: [ring] },
       });
     }
     EX().then((m) => m.geojson(`${st.sel ? unit(st.sel).key : 'view'}_h${cs.res}`, { type: 'FeatureCollection', features: feats }));
   });
+}
+
+/** Load the names of a set's hexagons for a file; false when none of them is in a state with names. */
+async function namesFor(cs, mask) {
+  let any = false;
+  for (const set of nameSets()) {
+    const ids = [];
+    for (let i = 0; i < cs.n; i++) if (cs.s[i] === set.unit.id && (!mask || mask[i])) ids.push(cs.id(i));
+    if (!ids.length) continue;
+    any = true;
+    await loadNames(set, ids).catch(() => toast('The names of the hexagons could not be loaded: the file goes without them', { ttl: 5000 }));
+  }
+  return any;
 }
 
 /**
@@ -900,7 +948,7 @@ function wireMap() {
       html += `<div class="t1">${esc(u.name)}</div><div class="t2">${cfg.boundaries.levels[st.level].one}${u.no != null ? ` ${u.no}` : ''}${st.level !== 'state' ? ` · ${esc(U.state[u.st]?.name)}` : ''}</div>`;
     }
     if (p.hex != null && ctx.cs) {
-      html += `<div class="t2" style="margin-top:3px">H${ctx.cs.res} · ${ctx.cs.id(p.hex)}</div>`;
+      html += `${hexTipName(p.hex)}<div class="t2" style="margin-top:3px" data-hx="${ctx.cs.id(p.hex)}">H${ctx.cs.res} · ${ctx.cs.id(p.hex)}</div>`;
       if (!lens.none) html += hexTipValue(p.hex, lens);
     } else if (p.unit != null && !lens.none) {
       unitValues(st.level, lens, U).then((vals) => {
@@ -1050,8 +1098,10 @@ S.on(['basemap'], (st, prev) => {
   else if (!st.overlays.length && cfg.basemaps.find((b) => b.id === prev.basemap)?.overlays_off?.length) S.set({ overlays: D.overlays || [] });
   view.setOverlays(effectiveOverlays(S.get(), st.basemap));
   mirror();
+  hexLabels?.paintAll();
   recolour();
 });
+S.on(['hexNames'], showHexNames);
 S.on(['overlays'], (st) => { view.setOverlays(effectiveOverlays(st, st.basemap)); mirror(); });
 S.on(['level', 'stateLines', 'labels', 'lines'], async (st, prev, changed) => {
   if (st.level !== 'state') rt.drill = st.level;
@@ -1060,6 +1110,7 @@ S.on(['level', 'stateLines', 'labels', 'lines'], async (st, prev, changed) => {
     v.setLevel(st.level, st.stateLines, st.lines);
     v.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
   });
+  hexLabels?.paintAll();
   if (!ctx.geo[st.level]) { toast('Loading boundaries…', { spin: true }); await ensureGeo(st.level); toast(''); }
   if (changed.has('level')) { views().forEach((v) => v.setUnitColours(prev.level, null)); recolour(); }
 });
@@ -1140,6 +1191,7 @@ view.collapseAttribution();
 wireMap();
 wireMenu();
 subscribe();
+if (st0.hexNames) showHexNames();
 if (st0.sel) { showSelection(); if (!hash.view) fit(U[st0.sel.level][st0.sel.id].bbox, { duration: 0 }); }
 if (st0.compare) await setCompare(true);
 if (st0.threeD) view.map.setPitch(cfg.hex.pitch_3d ?? 52);

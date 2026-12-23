@@ -38,6 +38,8 @@ html.poc-ui .poc-hid-row > .close svg { fill: none; stroke: currentColor; stroke
 html.poc-ui .poc-hid-row > .close:hover { border-color: var(--accent); color: var(--accent-ink); }
 html.poc-ui .poc-hid { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--paper); color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; text-align: left; }
 html.poc-ui .poc-hid span { flex: 1; }
+html.poc-ui .poc-hid .poc-hid-id { display: block; font: 500 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--ink-3); user-select: text; }
+html.poc-ui .band .hx-title { font-size: 21px; line-height: 1.2; margin: 12px 0 0; overflow-wrap: anywhere; }
 html.poc-ui .poc-hid svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transform: rotate(-90deg); transition: transform .15s; }
 html.poc-ui .poc-hid[aria-expanded="true"] svg { transform: none; }
 html.poc-ui .poc-hid:hover, html.poc-ui .poc-hid:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
@@ -86,6 +88,7 @@ html.poc-ui .poc-rhide:hover, html.poc-ui .poc-rhide:focus-visible { background:
 .pr-place { margin-top: 10px; font-size: 15.5px; line-height: 1.45; color: var(--ink); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .pr-place small { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .pr-loading { margin-top: 18px; font-size: 14px; color: var(--ink-3); }
+.pr-body.pr-wait > * { opacity: .45; transition: opacity .15s; }
 .pr-shx { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; font-size: 14.5px; line-height: 1.55; color: var(--ink-2); }
 .pr-shx b { color: var(--ink); font-size: 16px; }
 /* the one result summary near the top: winner (party colour on the left edge), or leading party and seats bar */
@@ -122,7 +125,7 @@ html.poc-ui .poc-rhide:hover, html.poc-ui .poc-rhide:focus-visible { background:
 .pr-keys .pr-party { font-size: 14px; color: var(--ink); }
 /* sections: the party table, then sections that fold from their header */
 .pr-card { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--hair-2); }
-.pr-head + .pr-card, .pr-sum + .pr-card.pr-pt { border-top: 0; padding-top: 0; margin-top: 18px; }
+.pr-head + .pr-card, .pr-sum + .pr-card.pr-pt, .pr-sum + .pr-card.pr-hl { border-top: 0; padding-top: 0; margin-top: 18px; }
 .pr-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--ink); font-weight: 700; }
 .pr-h small { color: var(--ink-2); font-weight: 400; letter-spacing: 0; text-transform: none; font-size: 13.5px; white-space: nowrap; }
 .pr-fold > summary { list-style: none; cursor: pointer; align-items: center; padding: 2px 0; border-radius: 6px; }
@@ -136,7 +139,7 @@ html.poc-ui .poc-rhide:hover, html.poc-ui .poc-rhide:focus-visible { background:
 .pr-sub { margin-top: 18px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
 /* party tables: labelled columns, the party left, figures right-aligned; seats change under the seats */
 .pr-table { margin-top: 4px; font-variant-numeric: tabular-nums; }
-.pr-hexc .pr-table { margin-top: 12px; }
+.pr-hexc .pr-table, .pr-pt .pr-table { margin-top: 12px; }
 .pr-tr { display: grid; column-gap: 6px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hair); }
 .pr-k-agg .pr-tr { grid-template-columns: minmax(50px, 1fr) 34px 46px 54px 50px 54px; column-gap: 4px; }
 .pr-k-agg .pr-tn b { font-size: 15px; }
@@ -374,6 +377,7 @@ html.poc-ui .poc-pop-party { min-width: 170px; }
 .pp-i:hover:not(:disabled) { border-color: var(--accent); background: var(--paper-2); }
 .pp-i.on { background: var(--accent); border-color: var(--accent); color: var(--on-ink); }
 .pp-i.on small { color: var(--on-ink); }
+.pp-i.on:hover:not(:disabled) { background: var(--accent); }
 .pp-i:disabled { opacity: .4; cursor: default; }
 .pp-all { margin-top: 10px; font-weight: 700; color: var(--accent-ink); }
 .pp-none { padding: 10px 4px; font-size: 14px; color: var(--ink-3); }
@@ -525,7 +529,7 @@ html.poc-ui .pr-hist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   html.poc-ui .poc-bar.pb-raise { bottom: calc(var(--gut) + 44px); }
 }
 .pp-i.pp-tog::after { content: 'Off'; margin-left: auto; font-size: 12px; color: var(--ink-3); }
-.pp-i.pp-tog.on::after { content: 'On'; color: var(--accent-ink); }
+.pp-i.pp-tog.on::after { content: 'On'; color: inherit; }
 .pp-i.pp-tog { display: flex; }
 
 /* ---- fit tip: laptop screens at 100% browser zoom (shown once per device) ---- */
@@ -629,3 +633,48 @@ html.poc-india .pr-party i.sw { flex: none; }
 .pb-mark { flex-basis: 100%; font-size: 11.5px; line-height: 1.4; color: var(--ink-3); margin-top: 2px; }
 html.poc-ui .poc-bar.is-fold .pb-mark { display: none; }
 .pr-absent.pr-mark { font-size: 12px; }
+
+/* ---- "Hexagons led" (js/poc/hexled.js): two small switches, then a line per party with a thin bar ---- */
+.hl-h { align-items: center; }
+.hl-h > span { display: inline-flex; align-items: center; gap: 8px; }
+.hl-i { width: 20px; height: 20px; flex: none; border: 1px solid var(--hair-2); border-radius: 50%; font: italic 600 13px/1 Georgia, serif; color: var(--ink-2); }
+.hl-i:hover, .hl-i:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
+.hl-i[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-ink); }
+html.poc-ui .hl-seg { flex: none; gap: 4px; }
+html.poc-ui .hl-seg button { flex: none; min-width: 38px; padding: 4px 9px; font-size: 13px; line-height: 1.35; font-weight: 400; border-radius: 8px; }
+html.poc-ui .hl-seg button.on { font-weight: 600; }
+.hl-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-height: 28px; margin-top: 8px; }
+.hl-by, .hl-tot { font-size: 13.5px; color: var(--ink-2); }
+.hl-tot { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hl-tot b { font-weight: 600; color: var(--ink); }
+.hl-list { margin-top: 8px; font-variant-numeric: tabular-nums; }
+/* a name too long to stand beside its numbers has them on the line below, never a word cut in two */
+.hl-r { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; padding: 4px 0 5px; font-size: 14px; line-height: 1.3; color: var(--ink-2); }
+.hl-n { position: relative; min-width: 0; padding-left: 18px; color: var(--ink); overflow-wrap: break-word; }
+.hl-n i.sw { position: absolute; left: 0; top: 4px; width: 10px; height: 10px; margin: 0; border-radius: 50%; }
+.hl-w { display: flex; align-items: baseline; margin-left: auto; white-space: nowrap; }
+.hl-v b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.hl-s { min-width: 53px; text-align: right; }
+.hl-t { flex: 0 0 100%; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--paper-3); overflow: hidden; }
+.hl-t i { display: block; height: 100%; border-radius: 2px; }
+/* tied and no data: not a party, so no colour of their own; no data is hatched, never a plain grey that reads as a party */
+.hl-q .hl-n, .hl-q .hl-v b { color: var(--ink-2); }
+.hl-q .hl-n i.sw { background: linear-gradient(135deg, var(--ink-2) 46%, var(--paper-3) 46%); }
+.hl-q .hl-t i { background: var(--ink-3); }
+.hl-nd .hl-n i.sw { border: 1px dashed var(--ink-3); background: none; }
+.hl-nd .hl-t i { background: repeating-linear-gradient(115deg, var(--ink-3) 0 2px, transparent 2px 5px); }
+.hl-r:not(.hl-q) + .hl-q { margin-top: 6px; padding-top: 9px; border-top: 1px solid var(--hair-2); }
+.hl-x { flex: 0 0 100%; padding-left: 18px; margin-top: 3px; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+.hl-more { padding: 5px 0 6px; }
+.hl-more > span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; white-space: nowrap; }
+.hl-all { font-size: 13.5px; color: var(--accent-ink); border-bottom: 1px solid currentColor; }
+.hl-more small { font-size: 12.5px; color: var(--ink-2); }
+.hl-note { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--hair-2); border-radius: 10px; background: var(--paper-2); font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+.hl-note dl { margin: 0; }
+.hl-note dl > div + div { margin-top: 6px; }
+.hl-note dt { display: inline; font-weight: 600; color: var(--ink); }
+.hl-note dt::after { content: ": "; }
+.hl-note dd { display: inline; margin: 0; }
+.hl-msg { margin-top: 10px; font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+.hl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pr-hl { position: relative; }

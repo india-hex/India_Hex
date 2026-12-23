@@ -19,7 +19,7 @@ let viewNow = () => null;
 export function setViewSource(fn) { viewNow = fn; }
 
 /**
- * Go to environment `id` ('' = India), keeping the map where it is (`at`), the boundary level and the hexagon size.
+ * Go to environment `id` ('' = India), keeping the map where it is (`at`), the boundary level, the hexagon size and the names on hexagons.
  * `sel`: a selection to open there ("ac:KARNATAKA|151|K.R.Pura"), which the map then zooms to; variables are not
  * carried (each environment has its own). `hex`: a hexagon {id, res, at: [zoom, lat, lng]} to select there; the map then
  * opens on it.
@@ -31,7 +31,7 @@ export function switchEnv(id, { sel = '', hex = null } = {}) {
   if (sel) p.set('s', sel);
   const v = hex ? hex.at : sel ? null : viewNow(); // with a selection the other side zooms to it, as a selection does here
   if (v && v.length === 3 && v.every(Number.isFinite)) p.set('at', v.join('/'));
-  for (const k of ['l', 'h']) if (old.has(k)) p.set(k, old.get(k));
+  for (const k of ['l', 'h', 'hn']) if (old.has(k)) p.set(k, old.get(k));
   if (hex) { p.set('h', hex.res); p.set('x', hex.id); }
   const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
   history.replaceState(null, '', `${location.pathname}${location.search}${str ? `#${str}` : ''}`);
@@ -155,7 +155,10 @@ export async function openEnv(app) {
     document.querySelector('.env-gate')?.remove(); // index.html declared it otherwise: the config decides
     session = await openSession(env);
   }
-  useSession(session);
+  // files beside the environment's own ("../data-ka/": the hexagons' names): the website's data sites, locked with the same
+  // keys when it is locked, else plain
+  const near = app.locked && session.at ? besides(session, app.locked.sites) : (path, init) => (path.startsWith('../') ? fetch(path, init) : session.response(path, init));
+  useSession({ response: near });
   const cfg = await (session.config || session.json('config.json'));
   try { localStorage.setItem(HINT(env.id), JSON.stringify({ v: cfg.version, level: cfg.defaults?.level || app.defaults?.level, res: (cfg.hex || app.hex)?.resolutions?.[0] })); } catch { /* storage off */ }
   return finish(cfg, app, env);
@@ -169,23 +172,28 @@ export async function openEnv(app) {
 async function openLocked(app) {
   // one screen for the whole website: no links to team environments, they open with the same keys
   const s = await openSession({ id: 'india', slot: app.locked.slot, label: app.site?.title || 'India', base: app.locked.base, lock: true, others: app.locked.slot ? [] : app.environments });
-  const sites = new Map((app.locked.sites || []).map((b) => [b, null]));
-  const pick = (path) => {
+  useSession({ response: besides(s, app.locked.sites) });
+  return s.config || s.json('config.json');
+}
+
+/** response() over a session's own files and those of the data sites locked with the same keys ("../data-ka/"). */
+function besides(s, bases) {
+  const sites = new Map((bases || []).map((b) => [b, null]));
+  return (path, init) => {
     for (const b of sites.keys()) {
       if (!path.startsWith(b)) continue;
       if (!sites.get(b)) sites.set(b, s.at(b));
-      return [sites.get(b), path.slice(b.length)];
+      return sites.get(b).response(path.slice(b.length), init);
     }
-    return [s, path];
+    return s.response(path, init);
   };
-  useSession({ response: (path, init) => { const [t, p] = pick(path); return t.response(p, init); } });
-  return s.config || s.json('config.json');
 }
 
 function finish(cfg, app, env) {
   for (const k of ['site', 'ui', 'basemaps', 'overlays', 'features', 'palette', 'boundaries', 'hex', 'defaults']) {
     if (cfg[k] == null) cfg[k] = app[k];
   }
+  if (cfg.hexnames == null && app.hexnames) cfg.hexnames = app.hexnames; // names of hexagons (data/hexnames.js): the same files for every view
   // India's own data sites (hex.res_base) never apply to an environment that has its own files
   if (env && cfg.hex === app.hex) { cfg.hex = { ...app.hex }; delete cfg.hex.res_base; }
   cfg.site = { ...app.site, ...cfg.site, title: app.site.title };

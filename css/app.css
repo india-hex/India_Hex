@@ -81,6 +81,7 @@ svg { display: block; }
 .sr .m { font-size: 12px; color: var(--ink-3); }
 .sr mark { background: var(--accent-wash); color: inherit; border-radius: 2px; }
 .sr-head { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); padding: 10px 10px 4px; }
+.sr.sub { padding-left: 26px; }
 .sr-empty { padding: 18px; color: var(--ink-3); text-align: center; }
 
 .crumbs { padding: 6px 24px 2px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 2px 6px; min-height: 26px; align-items: center; }
@@ -298,6 +299,12 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .ov-btn:hover { color: var(--ink); }
 .ov-pop { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 190px; padding: 8px 12px; background: var(--paper); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: var(--float-shadow); }
 .ov-pop .tog.dis { opacity: .4; cursor: default; }
+.bases:has(.ov-pop:not([hidden])) { z-index: 7; } /* open: above the bar in a narrow window */
+/* the switches of this menu take the keyboard's focus (Tab, Space) */
+.ov-pop .tog { position: relative; }
+.ov-pop .tog input { display: block; position: absolute; right: 0; width: 28px; height: 16px; margin: 0; opacity: 0; cursor: inherit; }
+.ov-pop .tog input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ov-hint { font-size: 11px; color: var(--ink-3); max-width: 180px; line-height: 1.35; padding-bottom: 2px; }
 
 .timeline { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; border-top: 1px solid var(--hair); }
 .timeline .play { width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--paper); display: grid; place-items: center; flex-shrink: 0; }
@@ -323,6 +330,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .tip { position: absolute; z-index: 9; pointer-events: none; background: var(--ink); color: var(--paper); padding: 7px 10px; border-radius: 8px; font-size: 12px; max-width: 260px; line-height: 1.4; box-shadow: var(--float-shadow); }
 .tip .t1 { font-weight: 600; }
 .tip .t2 { opacity: .7; font-size: 11px; }
+.tip .hx-name { opacity: 1; font-weight: 600; margin: 3px 0 -3px; }
 .tip .t3 { margin-top: 3px; font-variant-numeric: tabular-nums; }
 .tip .t3 b { color: var(--accent); }
 [data-theme="dark"] .tip .t3 b { color: #9a6413; }

@@ -14,6 +14,11 @@ const GROUP = `India Lok Sabha (${YEARS.join(', ')})`;
 const MENU = ['Elections', 'India', 'Lok Sabha'];
 /** Alliance names that differ by state in the states' own labels ("BJP+AD / BJP+ADAL"), written once for India. */
 const CANON = { nda: 'NDA', upa: 'UPA', india: 'INDIA', oth: 'Others' };
+/** Alliances at all India, as in pipeline/hexled.py: the same alliance under a state's own id, a party that had no
+ *  partners in its state, and fixed colours (UPA and INDIA are never on the map in the same year). */
+const ALLIANCE = { bjp_jds: 'nda', inc_jds: 'upa', mva: 'india', mahayuti: 'nda' };
+const ALONE = { bjp: 'BJP without partners', inc: 'INC without partners' };
+const FIXED = { nda: '#E69F00', upa: '#0072B2', india: '#0072B2', bjp: '#F3C766', inc: '#7FB8D8' };
 const OTHERS = '#999999';
 /** Distinct colours for categories whose own colour another category already has. */
 const PALETTE = ['#E69F00', '#0072B2', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#882255', '#117733', '#44AA99',
@@ -51,25 +56,27 @@ const mostCommon = (xs) => {
   return [...c.entries()].sort((a, b) => b[1] - a[1]).map(([x]) => x);
 };
 
-/** One national category list for the states' categories of a kind; per state series, its code -> national code. */
-function joinCategories(parts) {
+/** One national category list for the states' categories: parties joined by name, alliances by id; per state series, its
+ *  code -> national code. */
+function joinCategories(parts, blocs) {
   const by = new Map();   // id -> {label, colours, years, n}
-  const keyOf = (c) => (CANON[c.id] ? c.id : String(c.label || c.id).toUpperCase());
-  for (const { s } of parts) {
+  const idOf = (c) => (blocs && ALLIANCE[c.id]) || c.id;
+  const keyOf = (c) => (blocs || CANON[c.id] ? idOf(c) : String(c.label || c.id).toUpperCase());
+  for (const { s, years } of parts) {
     for (const c of s.categories || []) {
       const k = keyOf(c);
-      if (!by.has(k)) by.set(k, { id: c.id, key: k, labels: [], colours: [], years: new Set(), n: 0 });
+      if (!by.has(k)) by.set(k, { id: idOf(c), key: k, labels: [], colours: [], years: new Set(), n: 0 });
       const x = by.get(k);
       x.labels.push(c.label); x.colours.push(c.color); x.n++;
-      (c.years || []).forEach((y) => YEARS.includes(y) && x.years.add(y));
+      (c.years || []).forEach((y) => years.includes(y) && x.years.add(y));
     }
   }
   const xs = [...by.values()].filter((x) => x.years.size)
     .sort((a, b) => (a.id === 'oth') - (b.id === 'oth') || b.n - a.n || a.id.localeCompare(b.id));
-  const used = new Set([OTHERS]);
+  const used = new Set([OTHERS, ...(blocs ? Object.values(FIXED) : [])]);
   const cats = xs.map((x) => {
-    const label = CANON[x.id] || mostCommon(x.labels).sort((a, b) => a.length - b.length)[0];
-    let color = x.id === 'oth' ? OTHERS : mostCommon(x.colours).find((c) => !used.has(c)) || PALETTE.find((c) => !used.has(c)) || spare(used.size);
+    const label = CANON[x.id] || (blocs && ALONE[x.id]) || mostCommon(x.labels).sort((a, b) => a.length - b.length)[0];
+    let color = x.id === 'oth' ? OTHERS : (blocs && FIXED[x.id]) || mostCommon(x.colours).find((c) => !used.has(c)) || PALETTE.find((c) => !used.has(c)) || spare(used.size);
     used.add(color);
     return { id: x.id, label, color, years: YEARS.filter((y) => x.years.has(y)) };
   });
@@ -95,6 +102,12 @@ export function expandNation(cfg) {
     if (!k || !years.length) continue;
     if (!groups.has(k.key)) groups.set(k.key, { ...k, parts: [] });
     groups.get(k.key).parts.push({ s, st: s.states[0], years });
+    // a state whose "Leading party" map holds alliances in some years (Karnataka 2019, 2024) is on the alliance map too
+    const ally = k.key === 'lead' ? years.filter((y) => (s.categories || []).some((c) => ALLIANCE[c.id] && (c.years || []).includes(y))) : [];
+    if (ally.length) {
+      if (!groups.has('bloc_lead')) groups.set('bloc_lead', { key: 'bloc_lead', kind: 'cat', parts: [] });
+      groups.get('bloc_lead').parts.push({ s, st: s.states[0], years: ally });
+    }
   }
   const order = ['lead', 'bloc_lead', 'votes'];
   const keys = [...groups.keys()].sort((a, b) => {
@@ -131,10 +144,10 @@ export function expandNation(cfg) {
     };
     if (g.kind === 'cat') {
       Object.assign(s, { type: 'categorical', format: 'cat', agg: 'lead', ramp: 'cat', label: key === 'lead' ? 'Leading party' : 'Leading alliance' });
-      s.categories = joinCategories(g.parts);
+      s.categories = joinCategories(g.parts, key === 'bloc_lead');
       s.note = key === 'lead'
         ? 'The party with the most votes in the hexagon, from each state\'s own Lok Sabha map; one colour per party across India'
-        : 'The alliance with the most votes in the hexagon, as each state\'s own Lok Sabha map defines its alliances; states without alliance data are not shaded';
+        : 'The alliance with the most votes in the hexagon, as each state\'s own Lok Sabha map defines its alliances; a party that had no partners in a state is listed as "without partners"; states without alliance data are not shaded';
     } else {
       s.type = 'numeric';
       s.label = key === 'votes' ? 'Votes polled' : `${g.name} ${g.name === 'NOTA' ? 'share' : 'vote share'}`;

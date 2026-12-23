@@ -99,6 +99,7 @@ export function initBar(ctx) {
   document.getElementById('stage').appendChild(bm);
   bm.addEventListener('click', () => (POP?.dataset.kind === 'bm' ? closePop() : bmList(bm)));
   ctx.S.on(['basemap', 'overlays'], () => requestAnimationFrame(bmLabel));
+  ctx.act.basesDrawn = () => requestAnimationFrame(() => { bmLabel(); if (POP?.dataset.kind === 'bm') bmFill(); }); // hexagon names: the switch and its hint follow the map
   bmLabel();
   render();
 }
@@ -170,8 +171,8 @@ function onClick(e) {
 const bmState = () => {
   const b = document.getElementById('bases');
   const styles = [...(b?.querySelectorAll('[data-bm]') || [])].map((x) => ({ id: x.dataset.bm, label: x.textContent.trim(), on: x.classList.contains('on') }));
-  const labels = [...(b?.querySelectorAll('input[data-ov]') || [])].map((x) => ({ id: x.dataset.ov, label: x.closest('label')?.textContent.trim() || x.dataset.ov, on: x.checked, off: x.disabled }));
-  return { styles, labels };
+  const labels = [...(b?.querySelectorAll('input[data-ov], input[data-hxn]') || [])].map((x) => ({ id: x.dataset.ov || 'hexnames', label: x.closest('label')?.textContent.trim() || x.dataset.ov, on: x.checked, off: x.disabled }));
+  return { styles, labels, hint: b?.querySelector('.ov-hint')?.textContent || '' };
 };
 function bmLabel() {
   const bm = document.getElementById('pocBm');
@@ -181,18 +182,26 @@ function bmLabel() {
   bm.innerHTML = `${esc(styles.find((x) => x.on)?.label || 'Map')}${CARET}`;
   bm.title = `Map style and labels${k ? ` (${k} label layer${k > 1 ? 's' : ''} on)` : ''}`;
 }
+function bmHtml() {
+  const { styles, labels, hint } = bmState();
+  return `<div class="pp-list" role="listbox"><div class="pp-h">Map style</div>${styles.map((x) => `<button class="pp-i${x.on ? ' on' : ''}" data-bmx="${esc(x.id)}" role="option" aria-selected="${x.on}">${esc(x.label)}</button>`).join('')}
+    ${labels.length ? `<div class="pp-h">Labels</div>${labels.map((x) => `<button class="pp-i pp-tog${x.on && !x.off ? ' on' : ''}" data-ovx="${esc(x.id)}"${x.off ? ' disabled title="Already part of this map style"' : ''}>${esc(x.label)}</button>`).join('')}` : ''}${hint ? `<div class="pp-none">${esc(hint)}</div>` : ''}</div>`;
+}
+/** The open chooser drawn again; the keyboard and the scroll stay where they were. */
+function bmFill() {
+  const at = POP.contains(document.activeElement) ? document.activeElement.dataset.ovx : null;
+  const top = POP.scrollTop;
+  POP.innerHTML = bmHtml();
+  POP.scrollTop = top;
+  if (at) POP.querySelector(`[data-ovx="${at}"]`)?.focus({ preventScroll: true });
+}
 function bmList(anchor) {
-  const html = () => {
-    const { styles, labels } = bmState();
-    return `<div class="pp-list" role="listbox"><div class="pp-h">Map style</div>${styles.map((x) => `<button class="pp-i${x.on ? ' on' : ''}" data-bmx="${esc(x.id)}" role="option" aria-selected="${x.on}">${esc(x.label)}</button>`).join('')}
-      ${labels.length ? `<div class="pp-h">Labels</div>${labels.map((x) => `<button class="pp-i pp-tog${x.on && !x.off ? ' on' : ''}" data-ovx="${esc(x.id)}"${x.off ? ' disabled title="Already part of this map style"' : ''}>${esc(x.label)}</button>`).join('')}` : ''}</div>`;
-  };
-  const p = openPop(anchor, 'bm', html());
+  const p = openPop(anchor, 'bm', bmHtml());
   p.addEventListener('click', (e) => {
     const s = e.target.closest('[data-bmx]');
     const o = e.target.closest('[data-ovx]');
     if (s) { document.querySelector(`#bases [data-bm="${s.dataset.bmx}"]`)?.click(); closePop(); return; }
-    if (o && !o.disabled) { document.querySelector(`#bases input[data-ov="${o.dataset.ovx}"]`)?.click(); requestAnimationFrame(() => { if (POP === p) p.innerHTML = html(); }); }
+    if (o && !o.disabled) { document.querySelector(o.dataset.ovx === 'hexnames' ? '#bases input[data-hxn]' : `#bases input[data-ov="${o.dataset.ovx}"]`)?.click(); requestAnimationFrame(() => { if (POP === p) bmFill(); }); }
   });
 }
 

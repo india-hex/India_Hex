@@ -9,6 +9,7 @@ import { plain, nameFinder } from './names.js';
 import { initBoothCards, boothBand, electionFigs, hexBoothNote } from './boothcard.js';
 import { resultsBlock, resultFigs } from './results.js'; // AC/PC election results card
 import { SCOPE, envName, envLinks, auditBadge } from '../data/env.js';
+import { nameSets, namesOfState, nameOf } from '../data/hexnames.js';
 
 let tok = 0;
 let CTX = null;
@@ -441,9 +442,21 @@ function coordLine(st, info) {
     ${esc(fmtCoord(lng, lat))}<small>${here ? 'your position' : 'centre'}</small></button>`;
 }
 
+/** The hexagon's name, or null; the card does not wait long for it: when its file comes later, the panel is drawn again. */
+function hexName(h3id, state) {
+  if (!namesOfState(state)) return null;
+  let late = false;
+  const name = nameOf(h3id, state);
+  return Promise.race([name, new Promise((r) => { setTimeout(() => { late = true; r(null); }, 700); })]).then((n) => {
+    if (late) name.then((x) => { if (x && CTX.S.get().hex === h3id) renderPanel(); });
+    return n;
+  });
+}
+
 async function hexBand(st) {
   const info = await CTX.act.hexInfo(st.hex);
   if (!info) return '';
+  const name = await hexName(info.h, info.s);
   const links = [];
   if (info.a >= 0) links.push(`<span>AC</span><button data-sel="ac:${info.a}">${esc(U().ac[info.a].name)}</button>`);
   if (info.p >= 0) links.push(`<span>PC</span><button data-sel="pc:${info.p}">${esc(U().pc[info.p].name)}</button>`);
@@ -465,12 +478,12 @@ async function hexBand(st) {
   const grp = info.group && info.group.figs.length
     ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name)} · ${periodLabel(info.group.year)}${gm ? esc(markOf(gm, info.group.year)) : ''}</div>
       ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`)}</p>` : ''}` : '';
-  return `<section class="band"><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
+  return `<section class="band"${namesOfState(info.s) ? ` data-hx="${info.h}"` : ''}><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     ${h3IsHere(st) ? `<div class="kicker"><b>You are here</b> · accurate to ${st.here.acc < 1000 ? `${Math.round(st.here.acc)} m` : `${(st.here.acc / 1000).toFixed(1)} km`}</div>` : ''}
-    <div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
+    ${name ? `<h2 class="title hx-title">${esc(name.full)}</h2>` : ''}<div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
     <h2 class="title mono">${info.h}</h2><div class="meta">${links.join('')}</div>
     ${coordLine(st, info)}
-    <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
+    <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${name ? '<button class="textbtn" data-act="copyname" title="Copy the name and the hexagon ID, as two columns">Copy name and ID</button>' : ''}${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
     ${grp}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
 }
 
@@ -520,6 +533,7 @@ function about() {
       <li>Turn on H6, H7 or H8 hexagons. Auto picks one from the zoom.</li>
       <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it.</li>
       <li>Click a hexagon for its values. Pin places to compare them. Export PNG, CSV or GeoJSON.</li>
+      ${nameSets().length ? `<li>Hexagons in ${esc(nameSets().map((x) => x.unit.name).join(', '))} have names (H8-173-Jayanagar: size, Assembly seat, place). Search one, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
     ${aboutElections()}

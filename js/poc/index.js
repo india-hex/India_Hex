@@ -182,6 +182,8 @@ function hexFold(root) {
       b.setAttribute('aria-controls', body.id);
       b.innerHTML = '<span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
       b.firstChild.textContent = `H${/^H(\d+)/.exec(kick.textContent.trim())[1]} hexagon${ac ? ` in ${ac}` : ''}`;
+      // where hexagons have names (data/hexnames.js) the H3 index shows with the fold closed too
+      if (band.dataset.hx) b.firstChild.insertAdjacentHTML('beforeend', `<small class="poc-hid-id">${band.dataset.hx}</small>`);
       const set = (on) => { b.setAttribute('aria-expanded', String(on)); body.hidden = !on; };
       b.addEventListener('click', () => {
         set(body.hidden);

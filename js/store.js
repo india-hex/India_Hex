@@ -46,6 +46,8 @@ const HASH_KEYS = {
   // election, selected booth or location; boundary lines drawn besides the active level, and their
   // width multipliers; footprint of the selected booth on click
   pins: 'bp', catch: 'bc', bel: 'be', booth: 'bt', lines: 'ln', lw: 'lw', fp: 'fp',
+  // names on the hexagons (Labels menu)
+  hexNames: 'hn',
   // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
   env: 'e',
 };
@@ -65,7 +67,7 @@ const dec = {
   compare: (s) => { const i = s.indexOf(':'); return i > 0 ? { kind: s.slice(0, i), value: s.slice(i + 1) } : null; },
   res: (s) => (/^\d$/.test(s) ? +s : s),
   year: (s) => (s ? +s : null), from: (s) => (s ? +s : null),
-  density: (s) => s === '1', threeD: (s) => s === '1', fp: (s) => s === '1',
+  density: (s) => s === '1', threeD: (s) => s === '1', fp: (s) => s === '1', hexNames: (s) => s === '1',
   view: (s) => s.split('/').map(Number),
   booth: (s) => { const m = /^([a-z]{2}_[a-z]{2}\d{4}):([bc])(\d+):(\d+)$/.exec(s); return m ? { el: m[1], k: m[2], id: +m[3], ac: +m[4] } : null; },
   lines: (s) => (s ? s.split(',') : []),

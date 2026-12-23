@@ -9,6 +9,7 @@ import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js'
 import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 import { unit, units } from '../data/units.js';
+import { nameSets } from '../data/hexnames.js';
 import { boothElections, boothColour } from '../booths.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
 
@@ -127,9 +128,25 @@ export function initControls(ctx) {
   bases.addEventListener('click', (e) => {
     const b = e.target.closest('[data-bm]');
     if (b) { S.set({ basemap: b.dataset.bm }); return; }
-    if (e.target.closest('#ovBtn')) document.getElementById('ovPop').hidden = !document.getElementById('ovPop').hidden;
+    if (e.target.closest('#ovBtn')) {
+      const p = document.getElementById('ovPop');
+      p.hidden = !p.hidden;
+      e.target.closest('#ovBtn').setAttribute('aria-expanded', String(!p.hidden));
+    }
   });
+  bases.addEventListener('keydown', (e) => {
+    const p = document.getElementById('ovPop');
+    if (e.key !== 'Escape' || !p || p.hidden) return;
+    p.hidden = true;
+    document.getElementById('ovBtn').focus();
+  });
+  if (nameSets().length) { // the names' switch shows where there are names; its hint follows the zoom
+    const again = () => { if (namesLine(S.get()) !== namesHtml) renderBases(); };
+    ctx.view.map.on('moveend', again);
+    ctx.act.namesHint = again;
+  }
   bases.addEventListener('change', (e) => {
+    if (e.target.dataset?.hxn != null) { S.set({ hexNames: e.target.checked }); return; }
     const id = e.target.dataset?.ov;
     if (!id) return;
     const cur = S.get().overlays.filter((x) => x !== id);
@@ -149,7 +166,7 @@ export function initControls(ctx) {
     if (changed.has('res') && st.res !== 'off') ctx.rt.lastRes = st.res;
     if (['level', 'res', 'scope', 'mask', 'labels', 'stateLines', 'hexLines', 'theme', 'sel', 'pins', 'catch', 'bel', 'lines', 'var', 'year', 'fp'].some((k) => changed.has(k))) renderLens();
     if (['var', 'year', 'mode', 'from', 'density', 'scale'].some((k) => changed.has(k))) { renderBar(); renderTimeline(); }
-    if (['basemap', 'overlays'].some((k) => changed.has(k))) renderBases();
+    if (['basemap', 'overlays', 'hexNames', 'res'].some((k) => changed.has(k))) renderBases();
     if (['threeD', 'compare', 'measuring'].some((k) => changed.has(k))) renderTools();
     if (['compare', 'var', 'year', 'basemap'].some((k) => changed.has(k))) renderCompareBar();
   });
@@ -358,6 +375,15 @@ export function updateLegend() {
   markShownRes();
 }
 
+/** The Labels menu's switch for the names on hexagons: only where the map shows a state that has them. */
+let namesHtml = '';
+function namesLine(st) {
+  const b = nameSets().length ? CTX.view.map.getBounds() : null;
+  if (!b || !nameSets([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]).length) return '';
+  const hint = CTX.hexLabels?.hint() || '';
+  return `<label class="tog" title="The name of each hexagon${CTX.cfg.env ? '' : ` (${esc(nameSets().map((s) => s.unit.name).join(', '))})`}">Hexagon names<input type="checkbox" data-hxn${st.hexNames ? ' checked' : ''}><i></i></label>${hint ? `<div class="ov-hint">${esc(hint)}</div>` : ''}`;
+}
+
 function renderBases() {
   const { S, cfg } = CTX;
   const st = S.get();
@@ -365,14 +391,19 @@ function renderBases() {
   const off = cfg.basemaps.find((b) => b.id === st.basemap)?.overlays_off || [];
   const pop = document.getElementById('ovPop');
   const open = !!pop && !pop.hidden;
-  const on = st.overlays.filter((o) => !off.includes(o)).length;
+  namesHtml = namesLine(st);
+  const on = st.overlays.filter((o) => !off.includes(o)).length + (namesHtml && st.hexNames ? 1 : 0);
+  const had = document.activeElement?.closest?.('#bases') ? document.activeElement : null; // the keyboard stays where it was
+  const focus = !had ? '' : had.id === 'ovBtn' ? '#ovBtn' : had.dataset.ov ? `[data-ov="${had.dataset.ov}"]` : had.dataset.hxn != null ? '[data-hxn]' : had.dataset.bm ? `[data-bm="${had.dataset.bm}"]` : '';
   document.getElementById('bases').innerHTML = `
     <div class="tabs-bm" role="tablist">${visibleBasemaps().map((b) => `<button role="tab" aria-selected="${st.basemap === b.id}" class="${st.basemap === b.id ? 'on' : ''}" data-bm="${b.id}">${esc(b.label)}</button>`).join('')}</div>
-    <div class="ov-wrap"><button class="ov-btn" id="ovBtn" aria-haspopup="true">Labels${on ? ` · ${on}` : ''}</button>
+    <div class="ov-wrap"><button class="ov-btn" id="ovBtn" aria-haspopup="true" aria-expanded="${open}">Labels${on ? ` · ${on}` : ''}</button>
       <div class="ov-pop" id="ovPop"${open ? '' : ' hidden'}>${ovs.map(([id, o]) => {
     const dis = off.includes(id);
     return `<label class="tog${dis ? ' dis' : ''}" ${dis ? 'title="Already part of this map style"' : ''}>${esc(o.label)}<input type="checkbox" data-ov="${id}" ${st.overlays.includes(id) && !dis ? 'checked' : ''} ${dis ? 'disabled' : ''}><i></i></label>`;
-  }).join('')}</div></div>`;
+  }).join('')}${namesHtml}</div></div>`;
+  if (focus) document.querySelector(`#bases ${focus}`)?.focus({ preventScroll: true });
+  CTX.act.basesDrawn?.(); // the map style chooser of the wide layout shows the same switches
 }
 
 function renderCompass() {
