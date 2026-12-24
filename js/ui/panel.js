@@ -287,6 +287,7 @@ async function lensBlock(st, lens) {
     peers = U()[lvl].filter(inScope(scope, lvl));
     label = scope ? `${PLURAL[lvl]} in ${scope.name}${approx(lens, lvl)}` : `${PLURAL[lvl]} across ${SCOPE.name}`;
   }
+  peers = peers.filter(isPlace);
   const pv = peers.map((p) => vals[p.id]);
   if (lens.categorical) {
     const big = st.sel ? `<div class="big catv">${catChip(v, lens)}</div>` : '';
@@ -294,10 +295,10 @@ async function lensBlock(st, lens) {
   }
   const sc = scaleFromValues(pv, lens, ramp) || { breaks: [], colors: ramp };
   let rank = '';
-  if (st.sel && Number.isFinite(v)) {
+  if (st.sel && Number.isFinite(v) && isPlace(unit(st.sel))) {
     const r = pv.filter((x) => Number.isFinite(x) && x > v).length + 1;
     const n = pv.filter(Number.isFinite).length;
-    const allN = Array.from(vals).filter(Number.isFinite);
+    const allN = U()[lvl].filter(isPlace).map((x) => vals[x.id]).filter(Number.isFinite);
     const rAll = allN.filter((x) => x > v).length + 1;
     // the rank in the whole environment only when that is more than the state (one state: the same clause twice)
     rank = `<div class="rank">${r.toLocaleString('en-IN')} of ${n.toLocaleString('en-IN')} ${esc(label)}${st.sel.level !== 'state' && !scope && !one ? ` · ${rAll.toLocaleString('en-IN')} of ${allN.length.toLocaleString('en-IN')} in ${SCOPE.name}` : ''}</div>`;
@@ -323,14 +324,14 @@ async function listBlock(st, lens) {
   const cat = !lens.none && lens.categorical;   // categories are listed by category, not ranked
   if (!st.sel) {
     level = one && st.level === 'state' ? 'district' : st.level;
-    items = U()[level].filter(inScope(scope, level));
+    items = U()[level].filter(inScope(scope, level)).filter(isPlace);
     head = cat ? `<h2 class="h2">${esc(cap(PLURAL[level]))}${byWhat(lens.series)}<small>${items.length.toLocaleString('en-IN')}</small></h2>`
       : `<h2 class="h2">${lens.none ? 'States & union territories' : `Ranking · ${esc(LEVEL(level).label)}`}<small>${lens.none ? '' : 'top and bottom'}</small></h2>`;
     if (lens.none && !one) { level = 'state'; items = U().state; }
   } else if (st.sel.level === 'state') {
     level = st.tab;
-    items = childrenOf(st.sel, level);
-    const n = (l) => childrenOf(st.sel, l).length;
+    items = childrenOf(st.sel, level).filter(isPlace);
+    const n = (l) => childrenOf(st.sel, l).filter(isPlace).length;
     head = `<h2 class="h2">Inside ${esc(unit(st.sel).name)}</h2>
       <div class="tabs">${['ac', 'pc', 'district'].map((l) => `<button data-tab="${l}" class="${st.tab === l ? 'on' : ''}">${LEVEL(l).label}<small>${n(l)}</small></button>`).join('')}</div>
       <input class="filter" id="listFilter" placeholder="Filter by name or number" value="${esc(st.filter)}">`;
@@ -404,11 +405,23 @@ function googleLinks(lng, lat, z) {
     <a class="icon" href="${ge}" target="_blank" rel="noopener" title="Open in Google Earth">${ICON.earth}</a>`;
 }
 
+/** False for ground without a listed district (units.json nod): it has values, but is not counted, listed or ranked as a district. */
+const isPlace = (u) => !u.nod;
+
+/** Under a district's name: its former names, and what to know about its line (units.json aka, approx, nod). */
+function districtNote(u) {
+  const t = [];
+  if (u.nod) t.push(`No district of today's list is drawn here${u.aka ? ` (before: ${u.aka.join(', ')})` : ''}.`);
+  else if (u.aka) t.push(`Also known as ${u.aka.join(', ')}.`);
+  if (u.approx) t.push('Its boundary line is approximate.');
+  return t.length ? `<p class="note">${esc(t.join(' '))}</p>` : '';
+}
+
 function hero(st) {
   if (!st.sel) {
     const pop = CTX.rt.indiaPop;
     return `<h1 class="title">${SCOPE.env ? envName(SCOPE.env) : 'India'}</h1>
-      <p class="lede">${SCOPE.env ? '' : `${U().state.length} states and UTs · `}${U().district.length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Assembly${pop ? ` · ${compact(pop)} people` : ''}</p>${envLinks(CTX.cfg.environments)}`;
+      <p class="lede">${SCOPE.env ? '' : `${U().state.length} states and UTs · `}${U().district.filter(isPlace).length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Assembly${pop ? ` · ${compact(pop)} people` : ''}</p>${envLinks(CTX.cfg.environments)}`;
   }
   const u = unit(st.sel);
   const L = LEVEL(st.sel.level);
@@ -421,9 +434,9 @@ function hero(st) {
   const pinned = st.pinned.includes(`${st.sel.level}:${st.sel.id}`);
   const z = { state: 7, district: 9, pc: 9, ac: 11 }[st.sel.level];
   const f = CTX.cfg.features;
-  return `<div class="kicker">${esc(L.one)}${u.no != null ? ` · No. <b>${u.no}</b>` : ''}${u.area ? ` · ${Math.round(u.area).toLocaleString('en-IN')} km²` : ''}</div>
+  return `<div class="kicker">${isPlace(u) ? esc(L.one) : 'No district'}${u.no != null ? ` · No. <b>${u.no}</b>` : ''}${u.area ? ` · ${Math.round(u.area).toLocaleString('en-IN')} km²` : ''}</div>
     <h1 class="title${u.name.length > 22 ? ' small' : ''}">${esc(u.name)}</h1>
-    <div class="meta">${links.join('')}</div>
+    <div class="meta">${links.join('')}</div>${st.sel.level === 'district' ? districtNote(u) : ''}
     <div class="acts">
       ${f.pin_compare ? `<button class="icon${pinned ? ' on' : ''}" data-act="pin" title="${pinned ? 'Unpin' : 'Pin to compare'}">${ICON.pin}</button>` : ''}
       <button class="icon" data-act="zoom" title="Zoom to">${ICON.zoom}</button>

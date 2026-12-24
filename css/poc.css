@@ -616,6 +616,8 @@ html.poc-ui .poc-bar.is-fold .pb-when { display: inline; }
 html.poc-india .poc-bar .pb-mid:has(.lcov) { flex-direction: column; row-gap: 6px; }
 html.poc-india .poc-bar .pb-mid:has(.lcov) > .legend { flex: none; width: min(660px, 100%); }
 html.poc-india .poc-bar .pb-mid:has(.lcov) .cats { justify-content: center; }
+/* a note under the legend: the box is wide enough for both, also where the row of years is short (all India) */
+@media (min-width: 821px) { html.poc-india .poc-bar:not(.is-fold):has(.lcov) { width: min(690px, calc(100% - 2 * var(--gut))); } html.poc-india .poc-bar .pb-mid:has(.lcov) { justify-self: stretch; } }
 html.poc-india .pr-party.pr-long { font-size: 12px; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
 html.poc-india .pr-party i.sw { flex: none; }
 

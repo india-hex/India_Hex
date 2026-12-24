@@ -23,7 +23,8 @@ class XSource {
   getKey() { return this.key; }
 
   async getBytes(offset, length, signal) {
-    const r = await xfetch(this.path, { signal, headers: { Range: `bytes=${offset}-${offset + length - 1}` } });
+    const range = `${offset}-${offset + length - 1}`;
+    const r = await xfetch(`${this.path}&r=${range}`, { signal, headers: { Range: `bytes=${range}` } }); // &r=: see data/hexstore.js readRange
     if (!r.ok) throw new Error(`${r.status} ${this.path}`);
     const data = await r.arrayBuffer();
     // a server that ignores Range sends the whole file (200)

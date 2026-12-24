@@ -7,9 +7,11 @@
 // A count series stored as a cell list (q.store 'cells') holds only its non-zero cells: one small file, read whole.
 //
 // Any number of cells can be loaded: a set above BULK cells (a large state, or the whole country, at H8) is a
-// "bulk" set. It keeps numbers only (no id string per cell) and its cells' places on the map (placeChunk), which
-// map/bulkhex.js draws. Ids are made when asked for: cs.id(i) for one cell, cs.h for all of them.
+// "bulk" set. Every set keeps numbers only (no id string per cell) and its cells' places on the map (placeChunk; a set
+// small enough to look at closely: placeFine), which map/bulkhex.js draws. Ids are made when asked for: cs.id(i) for
+// one cell, cs.h for all of them.
 
+import '../whole.js';
 import { base, xfetch } from './shards.js';
 
 let VER = '';
@@ -18,11 +20,12 @@ let SPARSE = {}; // dataset -> res -> [chunk numbers in file order]
 const sparseSpans = new Map(); // `${dataset}/${res}` -> Map(k -> [first cell, end cell] in the file)
 const manifests = new Map(); // res -> Promise<manifest>
 const indexCache = new Map(); // `${res}/${k}` -> Promise<chunk>
-const valueCache = new Map(); // `${res}/${file}/${k}` -> Promise<Float32Array>
+const valueCache = new Map(); // `${res}/${file}/${k}` -> Promise<Uint8Array|Uint16Array>: the codes as stored (decoded per set)
 const wholeFile = new Map(); // url -> Promise<ArrayBuffer>  (only when a server ignores Range)
 const MAX_INDEX = 3200;   // chunks: the whole country at every resolution
 const MAX_VALUES = 6000;
-export const BULK = 160000; // cells: above this a set is drawn by map/bulkhex.js
+export const BULK = 160000; // cells: above this a set is a bulk set
+export const NEAR = 15000;  // cells: below this every group of 7 has corners measured on its own
 
 export function initHexStore(version, chunks = {}, resBase = {}) { VER = version; SPARSE = chunks || {}; RES_BASE = resBase || {}; }
 
@@ -45,17 +48,21 @@ function lru(map, max) {
 }
 
 // ---- ranged fetching -------------------------------------------------------------------------
-/** Bytes [a, b) of u, or null when the reply is not exactly them (short body, a 206 for another range). */
+/**
+ * Bytes [a, b) of u, or null when the reply is not exactly them (short body, a 206 for another range). Each range has an
+ * address of its own (&r=, which the server ignores): a browser reads two ranges of one address one after the other.
+ */
 async function readRange(u, a, b, init) {
   if (!wholeFile.has(u)) {
-    const r = await xfetch(u, { ...init, headers: { Range: `bytes=${a}-${b - 1}` } });
+    const r = await xfetch(`${u}&r=${a}-${b - 1}`, { ...init, headers: { Range: `bytes=${a}-${b - 1}` } });
     if (r.status === 206) {
       const cr = r.headers.get('Content-Range'); // null when a cross-origin server does not expose it
       const buf = await r.arrayBuffer();
       return buf.byteLength === b - a && (!cr || cr.startsWith(`bytes ${a}-`)) ? buf : null;
     }
     if (!r.ok) throw new Error(`${r.status} ${u}`);
-    wholeFile.set(u, r.arrayBuffer());
+    if (wholeFile.has(u)) r.body?.cancel().catch(() => {}); // another range of this file was answered whole as well
+    else wholeFile.set(u, r.arrayBuffer());
   }
   const p = wholeFile.get(u);
   const whole = await p;
@@ -87,9 +94,11 @@ function sparseSpan(ds, res, m) {
   return (k) => at.get(k);
 }
 
+const GAP = 12000; // bytes between two wanted chunks that are read along: a second request would take longer
+
 /**
  * Fetch byte ranges for chunks ks of one file (width = bytes per cell; span(k) = the chunk's cells
- * in the file); chunks that are adjacent in the file share a request.
+ * in the file); chunks that are adjacent, or nearly so, in the file share a request.
  */
 async function fetchChunks(u, span, ks, width) {
   const sorted = [...ks].sort((x, y) => x - y);
@@ -99,7 +108,7 @@ async function fetchChunks(u, span, ks, width) {
   for (const k of sorted) {
     const [a, b] = span(k);
     const last = runs[runs.length - 1];
-    if (last && a === last.b && b - last.a < most) { last.b = b; last.ks.push(k); } else runs.push({ a, b, ks: [k] });
+    if (last && a >= last.b && (a - last.b) * width <= GAP && b - last.a < most) { last.b = b; last.ks.push(k); } else runs.push({ a, b, ks: [k] });
   }
   const out = new Map();
   await Promise.all(runs.map(async ({ a, b, ks: rk }) => {
@@ -172,16 +181,36 @@ async function indexChunks(res, ks) {
   return out;
 }
 
-function centres(c) {
-  if (!c.lat) {
-    c.lat = new Float32Array(c.n);
-    c.lng = new Float32Array(c.n);
-    for (let i = 0; i < c.n; i++) {
-      const [la, ln] = h3.cellToLatLng(lowHigh(childWords(c.words, c.res, c.levels, c.codes[i])));
-      c.lat[i] = la; c.lng[i] = ln;
+/**
+ * Which cells of a chunk have their centre inside clip [w, s, e, n]: 1 or 0 per cell, or null for all of them. The
+ * centres of the groups of 7 cells settle most (a group's other cells lie one cell from its centre); only a group near
+ * an edge of the box is gone through cell by cell.
+ */
+function within(c, [w, s, e, n]) {
+  const centre = (code) => {
+    const [la, ln] = h3.cellToLatLng(lowHigh(childWords(c.words, c.res, c.levels, code)));
+    return [Math.fround(la), Math.fround(ln)];
+  };
+  const reach = (h3.getHexagonEdgeLengthAvg(c.res, 'km') * 2.6) / 110; // degrees: half as far again as a neighbour's centre
+  const mid = c.mid || (c.mid = new Map()); // group -> its centre
+  const out = new Uint8Array(c.n);
+  let all = true; let g = -1; let side = 0;
+  for (let i = 0; i < c.n; i++) {
+    const code = c.codes[i];
+    if (code >> 3 !== g) {
+      g = code >> 3;
+      let p = mid.get(g);
+      if (!p) { p = centre(g << 3); mid.set(g, p); }
+      const [la, ln] = p;
+      const r = reach / Math.cos((la * Math.PI) / 180);
+      side = ln < w - r || ln > e + r || la < s - reach || la > n + reach ? 0 : ln > w + r && ln < e - r && la > s + reach && la < n - reach ? 1 : 2;
     }
+    let on = side;
+    if (on === 2) { const [la, ln] = centre(code); on = ln < w || ln > e || la < s || la > n ? 0 : 1; }
+    out[i] = on;
+    if (!on) all = false;
   }
-  return c;
+  return all ? null : out;
 }
 
 // ---- public API ------------------------------------------------------------------------------
@@ -235,7 +264,7 @@ function placeChunk(c) {
   };
   const size = Math.hypot(...step[1]); // centre to centre
   // a chunk's outer cells reach a little beyond it, so a fold next to the chunk counts too
-  const exact = new Set(h3.gridDisk(lowHigh(c.words), 1).flatMap((x) => h3.getIcosahedronFaces(x))).size > 1;
+  const exact = c.fold ?? across(c.words);
   const xy = new Float32Array(2 * c.n);
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   for (let i = 0; i < c.n; i++) {
@@ -258,6 +287,80 @@ function placeChunk(c) {
   return c;
 }
 
+const across = (words) => new Set(h3.gridDisk(lowHigh(words), 1).flatMap((x) => h3.getIcosahedronFaces(x))).size > 1;
+
+/**
+ * A chunk's places for a set small enough to look at closely: {xy: centre per cell, shapes: 12 numbers (6 corners) per
+ * shape, of: the shape of each cell, box}. Each group of 7 cells is measured on its own; its corners are its own (near)
+ * or those of its group of 49. A neighbour's centre lies across the edge between the two cells: it is the sum of that
+ * edge's two corners. Where a group of 49 lies at a fold (see placeChunk) every cell is measured.
+ */
+function placeFine(c, near) {
+  const kind = near ? 'near' : 'far';
+  if (c[kind]) return c[kind];
+  const words = (code) => childWords(c.words, c.res, c.levels, code);
+  const { n, codes } = c;
+  const xy = new Float32Array(2 * n);
+  const of = new Uint16Array(n);
+  const shapes = [];
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  c.fold ??= across(c.words);
+  const mid = place(words(0));
+  const steps = [1, 2, 3, 4, 5, 6].map((d) => { const p = place(words(d)); return [p[0] - mid[0], p[1] - mid[1]]; });
+  c.size ??= Math.hypot(...steps[0]);
+  let usual = corners(words(0), mid);
+  for (let d = 1; !usual && d < 7; d++) { const w = words(d); usual = corners(w, place(w)); }
+  // the edge (its first corner) that each of the six neighbours in a group lies across; H3 starts a cell's corners at
+  // another one on each face of its grid, so in a chunk across a fold this is worked out for every shape
+  const edgesOf = (v) => steps.map(([x, y]) => {
+    let best = 0; let least = Infinity;
+    for (let k = 0; k < 6; k++) {
+      const j = (k + 1) % 6;
+      const off = Math.hypot(v[2 * k] + v[2 * j] - x, v[2 * k + 1] + v[2 * j + 1] - y);
+      if (off < least) { least = off; best = k; }
+    }
+    return best;
+  });
+  let edge = edgesOf(usual);
+  let g = -1; let gs = -1; let at = mid; let s = usual; let g49 = -1; let fold = false;
+  for (let i = 0; i < n; i++) {
+    const code = codes[i];
+    let x; let y;
+    if (c.fold && code >> 6 !== g49) { g49 = code >> 6; g = gs = -1; fold = across(childWords(c.words, c.res - 2, c.levels - 2, g49)); }
+    if (fold) {
+      const w = words(code);
+      [x, y] = place(w);
+      shapes.push(corners(w, [x, y]) || usual);
+    } else {
+      if (code >> 3 !== g) {
+        g = code >> 3;
+        const w = words(g << 3);
+        at = place(w);
+        const up = near ? g : g >> 3;
+        if (up !== gs) {
+          gs = up;
+          const u = near ? w : words(up << 6);
+          s = corners(u, near ? at : place(u)) || usual;
+          shapes.push(s);
+          if (c.fold) edge = edgesOf(s);
+        }
+      }
+      const d = code & 7;
+      x = at[0]; y = at[1];
+      if (d) { const k = edge[d - 1]; const j = (k + 1) % 6; x += s[2 * k] + s[2 * j]; y += s[2 * k + 1] + s[2 * j + 1]; }
+    }
+    of[i] = shapes.length - 1;
+    xy[2 * i] = x; xy[2 * i + 1] = y;
+    if (x < box[0]) box[0] = x;
+    if (y < box[1]) box[1] = y;
+    if (x > box[2]) box[2] = x;
+    if (y > box[3]) box[3] = y;
+  }
+  const all = new Float32Array(12 * shapes.length);
+  shapes.forEach((v, j) => all.set(v, 12 * j));
+  return (c[kind] = { xy, of, shapes: all, box });
+}
+
 /** A part of a set across a fold: its cells in runs of one group of 7, each with its own corners (up close, one shape per chunk shows gaps there). */
 export function foldRuns({ c, idx, at, n }) {
   const runs = [];
@@ -274,10 +377,11 @@ export function foldRuns({ c, idx, at, n }) {
 
 /** Let the page draw between slices of a long loop. */
 const breathe = () => new Promise((r) => { setTimeout(r, 0); });
-async function placeAll(parts) {
+async function placeAll(cs) {
+  const near = cs.n < NEAR;
   let t = performance.now();
-  for (const { c } of parts) {
-    placeChunk(c);
+  for (const { c } of cs.parts) {
+    if (cs.bulk) placeChunk(c); else placeFine(c, near);
     if (performance.now() - t > 40) { await breathe(); t = performance.now(); }
   }
 }
@@ -298,14 +402,14 @@ export async function cellSet(res, bbox, { filter = null, clip = null, reuse = n
   const parts = [];
   let n = 0;
   for (const c of chunks) {
-    if (clip) centres(c);
     const f = filter ? c[filter.field] : null;
+    const inside = clip ? within(c, clip) : null;
     let idx = null; // null: the whole chunk
-    if (f || clip) {
+    if (f || inside) {
       idx = [];
       for (let i = 0; i < c.n; i++) {
         if (f && f[i] !== filter.id) continue;
-        if (clip && (c.lng[i] < clip[0] || c.lng[i] > clip[2] || c.lat[i] < clip[1] || c.lat[i] > clip[3])) continue;
+        if (inside && !inside[i]) continue;
         idx.push(i);
       }
       if (!idx.length) continue;
@@ -335,7 +439,9 @@ export async function cellSet(res, bbox, { filter = null, clip = null, reuse = n
     const j = q.idx ? q.idx.indexOf(i) : i;
     return j < 0 ? -1 : q.at + j;
   };
-  if (cs.bulk) await placeAll(parts);
+  await placeAll(cs);
+  /** Where part q's cells sit: {xy, of, shapes, box} (of: the shape of each cell; none: the whole chunk has one). */
+  cs.placed = (q) => (cs.bulk ? { xy: q.c.xy, of: null, shapes: q.c.shape[0], box: q.c.box } : q.c[n < NEAR ? 'near' : 'far']);
   return cs;
 }
 
@@ -351,20 +457,22 @@ function codeAt(c, id) {
   return -1;
 }
 
-function decodeValues(buf, q) {
-  const out = new Float32Array(q.dtype === 'u8' ? buf.byteLength : buf.byteLength / 2);
-  const a = q.dtype === 'u8' ? new Uint8Array(buf) : new Uint16Array(buf);
-  if (q.t === 'cat') { // category codes
-    for (let i = 0; i < a.length; i++) out[i] = a[i] === 255 ? NaN : a[i];
-  } else if (q.dtype === 'u8') {
-    for (let i = 0; i < a.length; i++) out[i] = a[i] === 255 ? NaN : a[i] * q.scale;
-  } else if (q.t === 'sqrt') for (let i = 0; i < a.length; i++) { const x = a[i] * q.scale; out[i] = a[i] === 65535 ? NaN : x * x; }
-  else for (let i = 0; i < a.length; i++) out[i] = a[i] === 65535 ? NaN : q.offset + a[i] * q.scale;
-  if (q.na != null) { // NA cells (no data, drawn grey): no value, flagged in out.na
-    let na = null;
-    for (let i = 0; i < a.length; i++) if (a[i] === q.na) { out[i] = NaN; (na ||= new Uint8Array(a.length))[i] = 1; }
-    out.na = na;
-  }
+// The value of every possible code of a series (256, or 65,536 for two-byte codes): a set is then decoded by looking
+// codes up, one step per cell. Kept per decoding rule, the few in use.
+const tables = new Map();
+function valueTable(q) {
+  const key = `${q.dtype}|${q.t}|${q.scale}|${q.offset}|${q.na}`;
+  let out = tables.get(key);
+  if (out) return out;
+  const n = q.dtype === 'u8' ? 256 : 65536;
+  out = new Float32Array(n);
+  if (q.t === 'cat') for (let x = 0; x < n; x++) out[x] = x === 255 ? NaN : x; // category codes
+  else if (q.dtype === 'u8') for (let x = 0; x < n; x++) out[x] = x === 255 ? NaN : x * q.scale;
+  else if (q.t === 'sqrt') for (let x = 0; x < n; x++) { const y = x * q.scale; out[x] = x === 65535 ? NaN : y * y; }
+  else for (let x = 0; x < n; x++) out[x] = x === 65535 ? NaN : q.offset + x * q.scale;
+  if (q.na != null) out[q.na] = NaN; // NA cells (no data, drawn grey): no value, flagged in out.na
+  tables.set(key, out);
+  lru(tables, 24);
   return out;
 }
 
@@ -399,35 +507,105 @@ function listValues(cs, { ptr, cell, val }, q) {
   return out;
 }
 
-/** Float32Array of one series-year for every cell of a CellSet (NaN = missing). */
-export async function values(cs, series, year) {
+/** The stored codes of one series-year for the parts of a set: one array per part, null where the file has no such chunk. */
+async function codes(cs, series, year) {
   const q = series.q[String(cs.res)];
-  if (!q) return null;
   const file = `v/${year == null ? series.id : `${series.id}_${year}`}.bin`;
   const m = await manifest(cs.res);
-  if (q.store === 'cells') return listValues(cs, await cellList(url(cs.res, file, series.shard), m), q);
-  const width = q.dtype === 'u8' ? 1 : 2;
   const span = series.sparse ? sparseSpan(series.sparse, cs.res, m) : denseSpan(m);
-  const ks = cs.parts.map((p) => p.c.k);
-  const have = ks.filter((k) => span(k)); // a sparse file lacks most chunks: those are all missing
-  const missing = have.filter((k) => !valueCache.has(`${cs.res}/${file}/${k}`));
+  const missing = [];
+  for (const { c } of cs.parts) if (span(c.k) && !valueCache.has(`${cs.res}/${file}/${c.k}`)) missing.push(c.k); // a sparse file lacks most chunks
   if (missing.length) {
-    const p = fetchChunks(url(cs.res, file, series.shard), span, missing, width);
-    for (const k of missing) valueCache.set(`${cs.res}/${file}/${k}`, p.then((b) => decodeValues(b.get(k), q)));
+    const p = fetchChunks(url(cs.res, file, series.shard), span, missing, q.dtype === 'u8' ? 1 : 2);
+    for (const k of missing) valueCache.set(`${cs.res}/${file}/${k}`, p.then((b) => (q.dtype === 'u8' ? new Uint8Array(b.get(k)) : new Uint16Array(b.get(k)))));
     p.catch(() => missing.forEach((k) => valueCache.delete(`${cs.res}/${file}/${k}`)));
   }
-  const arrs = await Promise.all(cs.parts.map(({ c }) => (span(c.k) ? valueCache.get(`${cs.res}/${file}/${c.k}`) : new Float32Array(c.n).fill(NaN))));
+  const out = await Promise.all(cs.parts.map(({ c }) => (span(c.k) ? valueCache.get(`${cs.res}/${file}/${c.k}`) : null)));
   lru(valueCache, MAX_VALUES);
-  const out = new Float32Array(cs.n);
-  let na = null; // NA cells of the CellSet (series with an NA code), else null
-  cs.parts.forEach(({ idx, at }, j) => {
-    const a = arrs[j];
-    if (a.na) na ||= new Uint8Array(cs.n);
-    if (!idx) { out.set(a, at); if (a.na) na.set(a.na, at); return; }
-    for (let i = 0; i < idx.length; i++) { out[at + i] = a[idx[i]]; if (a.na) na[at + i] = a.na[idx[i]]; }
+  return out;
+}
+
+// The decoded values of the sets in use (going back to a variable or a year already seen costs nothing), newest last,
+// at most KEEP bytes of them; they go with their set.
+// a phone or tablet that does not tell its memory counts as a small one
+const KEEP = (navigator.deviceMemory || (globalThis.matchMedia?.('(pointer: coarse)').matches ? 4 : 8)) <= 4 ? 24e6 : 72e6;
+const kept = new Map(); // `${set}|${series}|${year}` -> {cs, p: Promise<Float32Array|null>, bytes}
+const setIds = new WeakMap();
+let setId = 0;
+function keep(cs, series, year, make) {
+  if (!setIds.has(cs)) setIds.set(cs, ++setId);
+  const key = `${setIds.get(cs)}|${series.id}|${year}`;
+  const old = kept.get(key);
+  if (old) { kept.delete(key); kept.set(key, old); return old.p; }
+  const x = { p: make(), bytes: 4 * cs.n };
+  kept.set(key, x);
+  x.p.then((v) => { if (!v || v.partial) kept.delete(key); }, () => kept.delete(key)); // partial: a file failed, so ask again next time
+  let sum = 0;
+  for (const y of kept.values()) sum += y.bytes;
+  for (const [k, y] of kept) { if (sum <= KEEP || y === x) break; kept.delete(k); sum -= y.bytes; }
+  return x.p;
+}
+
+/** Float32Array of one series-year for every cell of a CellSet (NaN = missing). Shared between callers: read only. */
+export function values(cs, series, year) {
+  const q = series.q[String(cs.res)];
+  if (!q) return Promise.resolve(null);
+  return (cs.n < 100 ? (a, b, y, make) => make() : keep)(cs, series, year ?? null, async () => { // (a hexagon's card reads one cell)
+    if (q.store === 'cells') return listValues(cs, await cellList(url(cs.res, `v/${year == null ? series.id : `${series.id}_${year}`}.bin`, series.shard), await manifest(cs.res)), q);
+    const arrs = await codes(cs, series, year);
+    const table = valueTable(q);
+    const out = new Float32Array(cs.n);
+    let na = null; // NA cells of the CellSet (series with an NA code), else null
+    cs.parts.forEach(({ idx, at, n }, j) => {
+      const a = arrs[j];
+      if (!a) { out.fill(NaN, at, at + n); return; }
+      for (let i = 0; i < n; i++) {
+        const x = a[idx ? idx[i] : i];
+        out[at + i] = table[x];
+        if (x === q.na) (na ||= new Uint8Array(cs.n))[at + i] = 1;
+      }
+    });
+    out.na = na;
+    return out;
+  });
+}
+
+/**
+ * Several series read into one array, each cell from the series of its own state (all-India layers, data/nation.js):
+ * list = [{series, sid: state id, map: category code -> joined code, or null}]; joined: the all-India series. A file that
+ * does not load leaves its state without values. Only the chunks a series has are gone through.
+ */
+export const joinedValues = (cs, list, joined, year) => keep(cs, joined, year, () => joinSets(cs, list, year));
+async function joinSets(cs, list, year) {
+  const got = await Promise.all(list.map(({ series }) => codes(cs, series, year).catch(() => null)));
+  const out = new Float32Array(cs.n).fill(NaN);
+  let na = null;
+  list.forEach(({ series, sid, map }, j) => {
+    if (!got[j]) { out.partial = true; return; }
+    const q = series.q[String(cs.res)];
+    let table = valueTable(q);
+    if (map) table = table.map((x) => (Number.isFinite(x) && map[x] >= 0 ? map[x] : NaN));
+    cs.parts.forEach(({ idx, at, n }, k) => {
+      const a = got[j][k];
+      if (!a) return;
+      for (let i = 0; i < n; i++) {
+        if (cs.s[at + i] !== sid) continue;
+        const x = a[idx ? idx[i] : i];
+        out[at + i] = table[x];
+        if (x === q.na) (na ||= new Uint8Array(cs.n))[at + i] = 1;
+      }
+    });
   });
   out.na = na;
   return out;
+}
+
+/** Fetch what one series-year needs for a set, without decoding it: a later change to it then finds it here. */
+export async function warmValues(cs, series, year) {
+  const q = series.q?.[String(cs.res)];
+  if (!q) return;
+  if (q.store === 'cells') await cellList(url(cs.res, `v/${year == null ? series.id : `${series.id}_${year}`}.bin`, series.shard), await manifest(cs.res));
+  else await codes(cs, series, year);
 }
 
 /** The single cell `h3id` (for deep links / search), or null. */

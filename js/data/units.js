@@ -45,7 +45,7 @@ function expand(f) {
 function unitFile(seriesId, level) {
   const key = `${seriesId}/${level}`;
   if (!valueFiles.has(key)) {
-    valueFiles.set(key, xfetch(`data/units/v/${key}.json?v=${VER}`).then((r) => (r.ok ? r.json() : null)).then(expand).catch(() => null));
+    valueFiles.set(key, xfetch(`data/units/v/${key}.json?v=${VER}`).then((r) => (r.ok ? r.json() : null)).then(expand).catch(() => { valueFiles.delete(key); return null; })); // a lost connection: asked for again next time
   }
   return valueFiles.get(key);
 }

@@ -1,17 +1,17 @@
 // Google-style overlays (roads, places, POIs, buildings) taken from the OpenFreeMap "liberty"
 // vector style and grouped by source layer, as configured in india_hex.yaml → overlays.groups.
 
-let cached = null;
+const styles = new Map(); // url -> Promise: asked for early in the boot (data/env.js), then by main.js
 
 export function loadVectorStyle(url) {
-  if (!cached) {
-    cached = fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((style) => {
+  if (!styles.has(url)) {
+    styles.set(url, fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((style) => {
       if (!style) return null;
       const src = Object.entries(style.sources).find(([, s]) => s.type === 'vector');
       return { style, sourceId: src?.[0], source: src?.[1], sprite: style.sprite, glyphs: style.glyphs };
-    });
+    }));
   }
-  return cached;
+  return styles.get(url);
 }
 
 /** {group: [layer, …]} with ids prefixed and the vector source renamed to 'ov'. */

@@ -86,7 +86,7 @@ export function initBar(ctx) {
     if (e.target.dataset?.pbKind != null) ctx.act.pickVar(e.target.value);
     else if (e.target.dataset?.pbFrom != null) ctx.S.set({ from: +e.target.value });
   });
-  ctx.poc.bar = { apply, setElection, pref, lead };
+  ctx.poc.bar = { apply, setElection, pref, lead, peek };
   // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
   // does the work)
   const bm = document.createElement('button');
@@ -141,6 +141,28 @@ export function setElection(e) {
     }
   }
   apply(e, pref.party, r?.view || pref.view || 'seats');
+}
+
+/** What a button of the bar would put on the map, or null: its numbers are fetched ahead (js/prefetch.js). */
+function peek(b) {
+  const M = model();
+  const k = b.dataset.pb;
+  const lens = lensOf(CTX.S.get());
+  if (k === 'year') return { year: +b.dataset.y };
+  if (k === 'mode') return { mode: b.dataset.v };
+  if (k === 'yprev' || k === 'ynext') return { year: (lens.years || [])[(lens.years || []).indexOf(lens.year) + (k === 'ynext' ? 1 : -1)] ?? lens.year };
+  if (k !== 'etick' && k !== 'view') return null;
+  const r = readLens(lens);
+  const e = k === 'view' ? pref.e : M.list[+b.dataset.i];
+  const level = e?.house === 'ge' ? 'pc' : 'ac';
+  if (k === 'etick' && r && !r.view) { // another series of an election: the same one in that election (setElection)
+    const from = M.houseOfId(lens.id);
+    const s = from && seriesById(`${M.prefix[e.house]}${lens.id.slice(M.prefix[from].length)}`);
+    if (s && (s.years || []).includes(e.year)) return { var: s.id, year: e.year, mode: 'value', level };
+  }
+  const v = k === 'view' ? b.dataset.v : r?.view || pref.view || 'seats';
+  const x = seriesFor(e, pref.party, v) || seriesFor(e, pref.party, 'share') || seriesFor(e, pref.party, 'seats');
+  return x && { var: x.id, year: x.year, mode: x.mode || 'value', from: x.from ?? null, density: false, level };
 }
 
 function onClick(e) {

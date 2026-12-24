@@ -1,7 +1,9 @@
 // Environments (config.json "environments"): the public India site, or a team-only one such as the
 // Karnataka POC, whose data sits encrypted in its own data site (crypt.js). The hash key e= picks one.
 // Switching reloads the page: every module reads the config once at boot.
+import '../whole.js';
 import { useSession } from './shards.js';
+import { loadVectorStyle } from '../map/overlays.js';
 
 const INDIA_BBOX = [68.0, 6.5, 97.5, 35.8];
 
@@ -65,7 +67,9 @@ export const envName = (e) => `${esc(e.label)}${e.badge ? `<sub class="env-badge
 // index.html loads this module on its own, ahead of the map libraries and config.json, so a team
 // environment's passphrase screen shows at once (from the environments index.html declares) and its data
 // starts downloading while the passphrase is typed: key.json at once; after the keys, config.json and the
-// first view's files (the version and level remembered from the last visit) in parallel.
+// first view's files (the version and level remembered from the last visit) in parallel. The locked website itself
+// does the same as soon as config.json (preloaded by index.html) says that it is locked, and the vector map style,
+// from another server, is asked for at the same moment: none of these wait for the map libraries or the app's modules.
 const HINT = (id) => `ihx.boot.${id}`;
 
 function declared() {
@@ -116,12 +120,27 @@ async function openSession(env) {
   });
 }
 
+/** The app's own config.json. */
+export const appConfig = fetch('config.json', { cache: 'no-cache' }).then((r) => r.json());
+
 let EARLY = null;
+let LOCKED = null; // the whole website behind one passphrase: the promise of its config
 (() => {
-  const id = typeof document !== 'undefined' ? envId() : '';
+  const id = envId();
   const env = id ? declared().find((e) => e.id === id && e.base) : null;
   if (env) EARLY = { env, session: openSession(env) };
+  appConfig.then((app) => {
+    if (app.overlays?.vector_style) loadVectorStyle(app.overlays.vector_style);
+    if (!id && app.locked && !covering(app)) { LOCKED = openLocked(app); LOCKED.catch(() => {}); }
+  }).catch(() => {}); // openEnv's caller meets the same failure
 })();
+
+/** The team environment that a link into its state opens (s=ac:KARNATAKA|...), when the website is locked; or null. */
+function covering(app) {
+  if (envId() || !app.locked) return null;
+  const s = new URLSearchParams(location.hash.slice(1)).get('s') || '';
+  return routeFor(s.slice(s.indexOf(':') + 1), app.environments);
+}
 
 /**
  * The config the app runs on: India's (`app`) or, after unlocking, the environment's own. Settings the
@@ -130,24 +149,20 @@ let EARLY = null;
 export async function openEnv(app) {
   LOCK_SLOT = app.locked?.slot || '';
   let id = envId();
-  // a link into a state a team environment covers (s=ac:KARNATAKA|...) opens that environment, when the website is locked
-  if (!id && app.locked) {
+  const to = covering(app);
+  if (to) {
     const p = new URLSearchParams(location.hash.slice(1));
-    const s = p.get('s') || '';
-    const to = routeFor(s.slice(s.indexOf(':') + 1), app.environments);
-    if (to) {
-      p.delete('e');
-      const rest = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
-      history.replaceState(null, '', `${location.pathname}${location.search}#e=${encodeURIComponent(to.id)}${rest ? `&${rest}` : ''}`);
-      id = to.id;
-    }
+    p.delete('e');
+    const rest = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
+    history.replaceState(null, '', `${location.pathname}${location.search}#e=${encodeURIComponent(to.id)}${rest ? `&${rest}` : ''}`);
+    id = to.id;
   }
   const env = id ? (app.environments || []).find((e) => e.id === id && e.base) : null;
   if (!env) {
-    document.querySelector('.env-gate')?.remove();
+    if (id || !app.locked) document.querySelector('.env-gate')?.remove();
     if (id) history.replaceState(null, '', envHref(''));
-    if (app.locked) return finish(await openLocked(app), app, null);
-    return finish(app, app, null);
+    if (!app.locked) return finish(app, app, null);
+    return finish(await (LOCKED || openLocked(app)), app, null);
   }
   let session;
   if (EARLY && EARLY.env.base === env.base && !!EARLY.env.lock === !!env.lock) session = await EARLY.session;
@@ -173,7 +188,9 @@ async function openLocked(app) {
   // one screen for the whole website: no links to team environments, they open with the same keys
   const s = await openSession({ id: 'india', slot: app.locked.slot, label: app.site?.title || 'India', base: app.locked.base, lock: true, others: app.locked.slot ? [] : app.environments });
   useSession({ response: besides(s, app.locked.sites) });
-  return s.config || s.json('config.json');
+  const cfg = await (s.config || s.json('config.json'));
+  s.ahead?.(`data/units.json?v=${cfg.version}`); // the app reads it first, once its modules and the map libraries are here
+  return cfg;
 }
 
 /** response() over a session's own files and those of the data sites locked with the same keys ("../data-ka/"). */

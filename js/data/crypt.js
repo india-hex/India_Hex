@@ -202,12 +202,14 @@ function open(base, env, keys, prefetch = []) {
     if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
     return JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
   });
-  ivsP.catch(() => {});
+  let ivsHere = false;
+  ivsP.then(() => { ivsHere = true; }, () => {});
   const early = new Map(); // logical path + query -> Promise<Response | null>
-  for (const p of prefetch) {
+  const ahead = (p) => {
     const { logical, query } = split(p);
     if (!early.has(logical + query)) early.set(logical + query, urlOf(logical, query).then((u) => fetch(u, query ? {} : { cache: 'no-cache' })).catch(() => null));
-  }
+  };
+  prefetch.forEach(ahead);
 
   const part = (pt, s, e, total, logical) => new Response(pt, {
     status: 206,
@@ -227,16 +229,20 @@ function open(base, env, keys, prefetch = []) {
     const range = parseRange(headers.get('Range'));
     headers.delete('Range');
     const isBin = RANGED.test(logical);
+    const get = async () => fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) });
     let nonce = null;
+    let sent = null;
     if (isBin) {
+      if (range) headers.set('Range', range.suffix ? `bytes=-${range.suffix + 15}` : `bytes=${range.start - (range.start % 16)}-${range.end ?? ''}`);
+      // a data site's first read: its nonces are still on their way, and are needed only to decrypt
+      if (range && !ivsHere) sent = get().catch(() => null);
       const ivs = await ivsP;
       if (!ivs[logical]) return new Response(null, { status: 404, statusText: 'Not Found' });
       nonce = fromB64(ivs[logical]);
-      if (range) headers.set('Range', range.suffix ? `bytes=-${range.suffix + 15}` : `bytes=${range.start - (range.start % 16)}-${range.end ?? ''}`);
     }
     const pre = !range && !init.cache && early.has(logical + query) ? early.get(logical + query) : null;
     if (pre) early.delete(logical + query);
-    const r = (pre && (await pre)) || (await fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) }));
+    const r = (sent && (await sent)) || (pre && (await pre)) || (await get());
     if (r.status === 416) return new Response(null, { status: 416, headers: { 'Content-Range': r.headers.get('Content-Range') || '' } });
     if (!r.ok) return new Response(null, { status: r.status, statusText: r.statusText });
     const body = new Uint8Array(await r.arrayBuffer());
@@ -277,5 +283,5 @@ function open(base, env, keys, prefetch = []) {
   /** The same keys on another data site encrypted with the same salt and passphrase (pipeline/locksite.py). */
   const at = (other) => open(other, env, keys);
 
-  return Object.freeze({ env, base, response, json, physical, at });
+  return Object.freeze({ env, base, response, json, physical, at, ahead }); // ahead(path): fetch it now, the first plain read of the same path takes it
 }

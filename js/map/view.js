@@ -1,19 +1,22 @@
 /* global maplibregl, deck, h3 */
-// One map: MapLibre (basemap, overlays, boundaries, selection, labels) + a deck.gl layer for
-// hexagons drawn on the GPU in the same WebGL context (interleaved, so hexes sit under the mask,
-// road lines and labels). Very large sets (a big state or the whole country at H8) use bulkhex.js
-// in the same place. The main map and the compare map are both MapViews.
+// One map: MapLibre (basemap, overlays, boundaries, selection, labels) + the hexagons, drawn on the GPU in
+// the same WebGL context (so they sit under the mask, road lines and labels): flat ones by bulkhex.js, ones
+// standing up in 3D by deck.gl, which is loaded the first time it is needed. The main map and the compare
+// map are both MapViews.
 //
-// Drawing order, bottom to top: basemap · unit fills · hexagons (deck, before `z-hex`) · booth
+// Drawing order, bottom to top: basemap · unit fills · hexagons (before `z-hex`) · booth
 // catchments (before `z-catch`) · mask · overlays · boundary lines · selection · booth pins (before
 // `unit-labels`) · unit labels · symbol overlays · booth numbers · ruler.
+import '../whole.js';
 import { groupLayers } from './overlays.js';
 import { base } from '../data/shards.js';
 import { BulkHexLayer } from './bulkhex.js';
-import { ORIGIN } from '../data/hexstore.js';
+import * as HX from '../data/hexstore.js'; // as a whole: a hexstore.js of the version before lacks NEAR (whole.js)
 
+const { ORIGIN, NEAR } = HX;
+const DECK = { src: 'vendor/deck.gl.min.js', integrity: 'sha384-tEG529toczQRv/bqd2PyHy5vTO49FMjQri0c1oB44gSkYiNouZz8L9yNTVx0YGl+' };
 const SOLID = 500000;     // most cells drawn standing up in 3D
-const HATCH_MAX = 40000;  // most no-data cells hatched; more keep the pale tone alone
+const HATCH_MAX = 40000;  // most no-data cells of a bulk set hatched; more keep the pale tone alone
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const NOLOC = ['==', ['get', 'loc'], -1];
 const NONE_RGBA = 'rgba(0,0,0,0)';
@@ -22,6 +25,18 @@ const BOOTH_LAYERS = ['catch-fill', 'catch-line', 'catch-hl', 'catch-sel', 'pin-
 const LEVELS = ['state', 'district', 'pc', 'ac'];
 const FALLBACK_GLYPHS = 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf';
 const BASEMAP_FALLBACK = ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'];
+
+const AROUND = [[0, 0], [0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]; // a pixel, then the ones around it
+
+let deckReady = null;
+/** deck.gl, for hexagons standing up in 3D. */
+function loadDeck() {
+  return deckReady || (deckReady = new Promise((ok, no) => {
+    const s = document.createElement('script');
+    Object.assign(s, DECK, { onload: ok, onerror: () => { deckReady = null; s.remove(); no(new Error('deck.gl did not load')); } });
+    document.head.append(s);
+  }));
+}
 
 function signedArea(ring) {
   let a = 0;
@@ -66,8 +81,7 @@ export class MapView {
       preserveDrawingBuffer: true, // PNG export
       fadeDuration: 150,
     });
-    this.overlay = new deck.MapboxOverlay({ interleaved: true, layers: [] });
-    this.map.addControl(this.overlay);
+    this.overlay = null; // deck.gl's, once hexagons stand up
     this.ready = new Promise((resolve) => this.map.on('load', () => { this._setup(); resolve(); }));
     // one count badge per polling location: mark its first booth whenever pin tiles arrive
     this.map.on('sourcedata', (e) => {
@@ -75,7 +89,6 @@ export class MapView {
       clearTimeout(this._firstT);
       this._firstT = setTimeout(() => this._markFirstPins(), 80);
     });
-    this.hexLayerProps = null;
   }
 
   _setup() {
@@ -95,7 +108,7 @@ export class MapView {
         },
       });
     }
-    anchor('z-hex'); // hexagons go just below this (deck re-inserts its layer before it on every update)
+    anchor('z-hex'); // hexagons go just below this
     anchor('z-catch'); // booth catchments: above the hexagons, below the mask and lines
     m.addLayer({ id: 'mask-fill', type: 'fill', source: 'mask', paint: { 'fill-color': 'rgba(0,0,0,0.4)' } });
     anchor('z-lines');
@@ -228,7 +241,18 @@ export class MapView {
   }
 
   // ---- boundaries ------------------------------------------------------------------------------
-  setBoundaryData(level, fc) { this.map.getSource(`b-${level}`).setData(fc); }
+  /**
+   * text: a level's GeoJSON as its file has it (up to 7 MB). The map's worker reads the text itself: handing it a parsed
+   * object would cost the page a parse here and MapLibre a second writing-out of the same text, both while the map waits.
+   */
+  setBoundaryData(level, text) {
+    const src = this.map.getSource(`b-${level}`);
+    const { actor } = src;
+    let sent = false;
+    src.actor = { sendAsync: (msg, ...more) => { sent = msg.type === 'LD'; return actor.sendAsync(sent ? { ...msg, data: { ...msg.data, data: text } } : msg, ...more); } };
+    try { src.setData(EMPTY); } finally { src.actor = actor; }
+    if (!sent) src.setData(JSON.parse(text)); // a MapLibre that works otherwise
+  }
 
   /** The active level fills and draws its lines; `lines` lists other levels whose lines show too. */
   setLevel(level, stateLines, lines = []) {
@@ -246,6 +270,8 @@ export class MapView {
    */
   setAcDetail(features) {
     const ids = features.map((f) => f.id);
+    if (ids.join() === (this.acd || '')) return; // as they are (this is asked at every change)
+    this.acd = ids.join();
     this.map.getSource('acd').setData({ type: 'FeatureCollection', features });
     this.map.setFilter('line-ac', ids.length ? ['!', ['in', ['id'], ['literal', ids]]] : null);
   }
@@ -285,57 +311,29 @@ export class MapView {
     this.map.setLayoutProperty('unit-labels', 'visibility', visible ? 'visible' : 'none');
   }
 
-  // ---- hexagons (deck.gl) ----------------------------------------------------------------------
+  // ---- hexagons ----------------------------------------------------------------------------------
   /**
    * cs: CellSet; fill: Uint8Array(4n) RGBA or null (outline only); elev: Float32Array(n) metres or null.
-   * version: bump to make deck re-read colours/heights without rebuilding geometry. cat: the colours are categories.
+   * version: bump to make deck re-read colours/heights without rebuilding geometry. cat: the colours are categories;
+   * hatch: the no-data cells to hatch (flat only), or null.
    */
-  setHexes({ cs, fill, elev, threeD, lines, version, hatch = null, cat = false }) {
+  setHexes(d) {
+    const { cs, fill, elev, threeD, lines, hatch = null, cat = false } = d;
     this.hexCs = cs && cs.n ? cs : null; // the set on screen (pick() gives indices into it)
-    const lineRGBA = this.dark ? [255, 255, 255, 80] : [40, 38, 34, 70];
-    if (!this.hexCs) { this.overlay.setProps({ layers: [] }); this.hexLayerProps = null; this.hatchLayer = null; this._bulk(null); return; }
-    if (cs.bulk) {
-      // up to SOLID cells stand up in 3D (deck.gl columns, from the same numbers); more than that stay flat
-      const solid = !!threeD && !!elev && cs.n <= SOLID;
-      this.hatchLayer = hatch && hatch.length && hatch.length <= HATCH_MAX && !solid ? hatchLayer(cs, hatch, version) : null;
-      this.hexLayerProps = null;
-      this.overlay.setProps({ layers: [...(solid ? [columns(cs, fill, elev, version, this.pickOn !== false, this.map)] : []), ...(this.hatchLayer ? [this.hatchLayer] : [])] });
-      this._bulk(solid ? null : { cs, rgba: fill || new Uint8Array(4 * cs.n), cat, lines, line: lineRGBA });
-      this.hexSolid = solid;
-      return;
-    }
-    this._bulk(null);
-    const data = cs.idx || (cs.idx = Uint32Array.from({ length: cs.n }, (_, i) => i));
-    const props = {
-      id: 'hex',
-      beforeId: 'z-hex',
-      data,
-      getHexagon: (i) => cs.h[i],
-      highPrecision: cs.n < 15000 ? true : 'auto',
-      filled: true,
-      stroked: lines && !threeD,
-      extruded: !!threeD,
-      getFillColor: fill ? (i, { target }) => { const o = 4 * i; target[0] = fill[o]; target[1] = fill[o + 1]; target[2] = fill[o + 2]; target[3] = fill[o + 3]; return target; } : [0, 0, 0, 0],
-      getLineColor: lineRGBA,
-      // outline width in metres (~5% of the cell edge): crisp up close, fades out when zoomed out
-      lineWidthUnits: 'meters',
-      getLineWidth: { 6: 188, 7: 70, 8: 26 }[cs.res] || 38,
-      lineWidthMaxPixels: 1.75,
-      getElevation: elev ? (i) => elev[i] : 0,
-      elevationScale: 1,
-      pickable: this.pickOn !== false,
-      autoHighlight: this.pickOn !== false,
-      highlightColor: [255, 214, 140, 150],
-      material: { ambient: 0.55, diffuse: 0.6, shininess: 24, specularColor: [40, 40, 40] },
-      updateTriggers: { getFillColor: version, getElevation: version, getLineColor: this.dark },
-    };
-    this.hexLayerProps = props;
-    this.hatchLayer = hatch && hatch.length && !threeD ? hatchLayer(cs, hatch, version) : null;
-    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(props), ...(this.hatchLayer ? [this.hatchLayer] : [])] });
+    this.asked = d;
+    if (!this.hexCs) { this._stand(null); this._flat(null); return; }
+    // up to SOLID cells stand up in 3D (deck.gl); more than that stay flat
+    this.hexSolid = !!threeD && !!elev && cs.n <= SOLID;
+    const up = this.hexSolid && !!window.deck;
+    if (this.hexSolid && !up) loadDeck().then(() => { if (this.asked === d) this.setHexes(d); }, (e) => { console.error(e); if (this.asked === d) this.map.fire('no3d'); });
+    this._stand(up ? d : null);
+    if (up && this.deckOn) { this._flat(null); return; } // flat until deck.gl draws
+    this.rgba = fill || new Uint8Array(4 * cs.n);
+    this._flat({ cs, rgba: this.rgba, cat, lines, line: this.dark ? [255, 255, 255, 80] : [40, 38, 34, 70], hatch: hatch && (!cs.bulk || hatch.length <= HATCH_MAX) ? hatch : null });
   }
 
-  /** The bulk hexagon layer, below `z-hex` like deck's: added with its first set, removed when there is none. */
-  _bulk(data) {
+  /** The flat hexagons, below `z-hex`: the layer is added with its first set, removed when there is none. */
+  _flat(data) {
     if (!data) {
       if (this.bulk) { this.map.removeLayer(this.bulk.id); this.bulk = null; }
       return;
@@ -344,13 +342,28 @@ export class MapView {
     this.bulk.set(data);
   }
 
+  /** Hexagons standing up (3D), by deck.gl in the same place; null: none. */
+  _stand(d) {
+    this.standing = d;
+    if (!d) { if (this.overlay) this.overlay.setProps({ layers: [] }); return; }
+    if (!this.overlay) {
+      const onLoad = () => { this.deckOn = true; if (this.standing) this._flat(null); };
+      this.overlay = new deck.MapboxOverlay({ interleaved: true, layers: [], onLoad });
+      this.map.addControl(this.overlay);
+    }
+    const { cs, fill, elev, version } = d;
+    const pickable = this.pickOn !== false;
+    this.overlay.setProps({ layers: [cs.bulk ? columns(cs, fill, elev, version, pickable, this.map) : solids(cs, fill, elev, version, pickable)] });
+  }
+
+  /** Load what 3D needs ahead of its first use (js/prefetch.js: the pointer rests on the 3D button). */
+  warm3D() { loadDeck().catch(() => {}); }
+
   /** Hexagon picking and hover highlight on/off (off while the ruler owns the pointer). */
   setPickable(on) {
     this.pickOn = on;
     if (!on) this.bulk?.setHover(-1);
-    if (!this.hexLayerProps) return;
-    this.hexLayerProps = { ...this.hexLayerProps, pickable: on, autoHighlight: on };
-    this.overlay.setProps({ layers: [new deck.H3HexagonLayer(this.hexLayerProps), ...(this.hatchLayer ? [this.hatchLayer] : [])] });
+    if (this.standing) this._stand(this.standing);
   }
 
   // ---- booth pins and catchments (PMTiles, one zoom: z10, overzoomed above) ---------------------
@@ -539,17 +552,44 @@ export class MapView {
     let hex = null;
     if (this.bulk && this.pickOn !== false) { // flat hexagons: the cell holding the point on the ground
       const { cs } = this.bulk;
-      const ll = this.map.unproject(point);
-      const i = cs.find(h3.latLngToCell(ll.lat, ll.lng, cs.res));
+      const at = (x, y) => {
+        const ll = this.map.unproject([x, y]);
+        const i = cs.find(h3.latLngToCell(ll.lat, ll.lng, cs.res));
+        // a clear cell answers on its outline only; inside it, the place under it does
+        return i >= 0 && !cs.bulk && cs.n >= NEAR && !this.rgba[4 * i + 3] && !this.bulk.onOutline(i, x, y) ? -1 : i;
+      };
+      let i = cs.bulk ? at(point.x, point.y) : -1;
+      if (!cs.bulk) for (const [dx, dy] of AROUND) { i = at(point.x + 0.5 + dx, point.y + 0.5 + dy); if (i >= 0) break; }
       if (i >= 0) hex = i;
       this.bulk.setHover(i);
-    } else if (this.hexLayerProps || (this.hexCs?.bulk && this.hexSolid)) {
+    } else if (this.standing && this.deckOn) {
       const info = this.overlay.pickObject({ x: point.x, y: point.y, radius: 1, layerIds: ['hex'] });
       if (info && info.index >= 0) hex = info.index; // data is a typed array of indices: deck reports the index
     }
     const f = this.map.queryRenderedFeatures(point, { layers: [`fill-${level}`] })[0];
     return { hex, unit: f ? f.id : null };
   }
+}
+
+/** A set standing up (3D): deck.gl's hexagon layer, one id per cell. */
+function solids(cs, fill, elev, version, pickable) {
+  return new deck.H3HexagonLayer({
+    id: 'hex',
+    beforeId: 'z-hex',
+    data: cs.idx || (cs.idx = Uint32Array.from({ length: cs.n }, (_, i) => i)),
+    getHexagon: (i) => cs.h[i],
+    highPrecision: cs.n < NEAR ? true : 'auto',
+    filled: true,
+    extruded: true,
+    getFillColor: fill ? (i, { target }) => { const o = 4 * i; target[0] = fill[o]; target[1] = fill[o + 1]; target[2] = fill[o + 2]; target[3] = fill[o + 3]; return target; } : [0, 0, 0, 0],
+    getElevation: (i) => elev[i],
+    elevationScale: 1,
+    pickable,
+    autoHighlight: pickable,
+    highlightColor: [255, 214, 140, 150],
+    material: { ambient: 0.55, diffuse: 0.6, shininess: 24, specularColor: [40, 40, 40] },
+    updateTriggers: { getFillColor: version, getElevation: version },
+  });
 }
 
 /** A bulk set standing up (3D): deck.gl columns fed with the set's own numbers, no id per cell. */
@@ -582,24 +622,5 @@ function columns(cs, fill, elev, version, pickable, map) {
     highlightColor: [255, 214, 140, 150],
     material: { ambient: 0.55, diffuse: 0.6, shininess: 24, specularColor: [40, 40, 40] },
     updateTriggers: { getFillColor: version, getElevation: version },
-  });
-}
-
-/**
- * Hatching over cells (indices into the CellSet): five parallel chords per hexagon, in metres, so it reads
- * as a light tone from afar and as stripes up close (team environments draw no-data cells so).
- */
-function hatchLayer(cs, idx, version) {
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const segs = [];
-  for (const i of idx) {
-    const v = h3.cellToBoundary(cs.id(i), true);
-    if (v.length < 6) continue;
-    for (const t of [0, 0.25, 0.5, 0.75, 1]) segs.push([lerp(v[1], v[2], t), lerp(v[5], v[4], t)]);
-  }
-  return new deck.PathLayer({
-    id: 'hex-na', beforeId: 'z-hex', data: segs, getPath: (d) => d, getColor: [58, 56, 52, 190],
-    widthUnits: 'meters', getWidth: { 6: 150, 7: 56, 8: 21 }[cs.res] || 30, widthMaxPixels: 1.3, pickable: false,
-    updateTriggers: { getPath: version },
   });
 }

@@ -41,7 +41,60 @@ export function catScale(lens) {
     shown: cats.map((c, i) => (lens.year == null || c.years.includes(lens.year) ? i : -1)).filter((i) => i >= 0), rel: false };
 }
 
-const quantile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * sorted.length)))];
+const quantile = (v, p) => v.at(Math.min(v.length - 1, Math.max(0, Math.floor(p * v.length))));
+
+// ---- values in ascending order ----------------------------------------------------------------------------
+// A scale only reads a few places of the sorted values. A large set of hexagons (up to 4.4 million) holds few different
+// values (they are stored as one- or two-byte codes), so those are counted and sorted, not every hexagon's.
+const COUNT_FROM = 50000;    // fewer values are simply sorted
+const MOST_DIFFERENT = 100000;
+const plain = (v) => ({ length: v.length, at: (i) => v[i], above0: () => plain(v.filter((x) => x > 0)), abs: () => plain(v.map(Math.abs).filter((x) => x > 0).sort()) });
+
+/** The same from different values d (ascending) and how often each occurs. */
+function counted(d, times) {
+  const end = new Float64Array(d.length); // the place after a value's last one
+  let t = 0;
+  for (let k = 0; k < d.length; k++) { t += times[k]; end[k] = t; }
+  const at = (i) => { let a = 0; let b = d.length - 1; while (a < b) { const x = (a + b) >> 1; if (end[x] > i) b = x; else a = x + 1; } return d[a]; };
+  const above0 = () => { let k = 0; while (k < d.length && !(d[k] > 0)) k++; return counted(d.subarray(k), times.subarray(k)); };
+  const abs = () => {
+    const m = new Map();
+    d.forEach((x, k) => { const a = Math.abs(x); if (a > 0) m.set(a, (m.get(a) || 0) + times[k]); });
+    const ds = Float64Array.from(m.keys()).sort();
+    return counted(ds, Float64Array.from(ds, (x) => m.get(x)));
+  };
+  return { length: t, at, above0, abs };
+}
+
+function ranked(values) {
+  if (values instanceof Float32Array && values.length > COUNT_FROM) {
+    const bits = new Int32Array(values.buffer, values.byteOffset, values.length);
+    const SIZE = 1 << 18;
+    const key = new Int32Array(SIZE); const times = new Uint32Array(SIZE); // a hash table of the values met so far
+    const slot = (b) => { let h = Math.imul(b ^ (b >>> 15), 0x9e3779b1) >>> 14; while (times[h] && key[h] !== b) h = (h + 1) & (SIZE - 1); return h; };
+    let n = 0;
+    for (let i = 0; i < bits.length && n <= MOST_DIFFERENT; i++) {
+      const x = values[i];
+      if (x - x !== 0) continue; // not a number
+      const b = x === 0 ? 0 : bits[i];
+      const h = slot(b);
+      if (!times[h]) { key[h] = b; n++; }
+      times[h]++;
+    }
+    if (n <= MOST_DIFFERENT) {
+      const f = new Float32Array(1); const fb = new Int32Array(f.buffer);
+      const d = new Float64Array(n);
+      for (let h = 0, j = 0; h < SIZE; h++) if (times[h]) { fb[0] = key[h]; d[j++] = f[0]; }
+      d.sort();
+      return counted(d, Float64Array.from(d, (x) => { f[0] = x; return times[slot(fb[0])]; }));
+    }
+  }
+  let n = 0;
+  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) n++;
+  const v = new Float64Array(n); // numbers only: sorts quickly
+  for (let i = 0, j = 0; i < values.length; i++) if (Number.isFinite(values[i])) v[j++] = values[i];
+  return plain(v.sort());
+}
 
 function uniqueAsc(arr) {
   const out = [];
@@ -93,17 +146,13 @@ function divColours(breaks, ramp) {
  */
 export function scaleFromValues(values, lens, ramp) {
   if (lens.categorical) return catScale(lens);
-  let n = 0;
-  for (let i = 0; i < values.length; i++) if (Number.isFinite(values[i])) n++;
-  const v = new Float64Array(n); // numbers only: sorts millions of cells quickly
-  for (let i = 0, j = 0; i < values.length; i++) if (Number.isFinite(values[i])) v[j++] = values[i];
-  v.sort();
-  const lo = v.length ? v[0] : null; const hi = v.length ? v[v.length - 1] : null;
+  const v = ranked(values);
+  const lo = v.length ? v.at(0) : null; const hi = v.length ? v.at(v.length - 1) : null;
   const kind = lens.kind || scaleKind(lens.series, lens.mode);
   if (lens.fixedBreaks) return { breaks: lens.fixedBreaks, colors: ramp, rel: false, fixed: true, kind, lo, hi };
   if (!v.length) return null;
   if (kind === 'diverging') {
-    const a = v.map(Math.abs).filter((x) => x > 0).sort();
+    const a = v.abs();
     if (!a.length) return { breaks: [], colors: [ramp[Math.floor(ramp.length / 2)]], rel: true, kind, lo, hi, one: true }; // no change anywhere
     let cap = nice(quantile(a, 0.95));
     if (lens.pctChange) cap = Math.min(cap, 100);   // −100% is the floor: keep the range readable
@@ -118,8 +167,8 @@ export function scaleFromValues(values, lens, ramp) {
   let br;
   let zero = false;
   if (kind !== 'level' && lo === 0) {
-    const rest = v.filter((x) => x > 0);
-    br = uniqueAsc([rest[0], ...quantileBreaks(rest, 8, rest[0])]);
+    const rest = v.above0();
+    br = uniqueAsc([rest.at(0), ...quantileBreaks(rest, 8, rest.at(0))]);
     zero = true;
   } else br = quantileBreaks(v, 9, lo);
   const sc = spread(br, ramp, true);
@@ -127,7 +176,7 @@ export function scaleFromValues(values, lens, ramp) {
   // extreme outliers (e.g. a few listings at crores per sq ft): the legend ends at the 99.5th percentile "+", if that
   // lies above the last class (it does not for a layer that is 0 almost everywhere: its legend ends at the maximum)
   if ((kind === 'count' || kind === 'level') && v.length > 100) {
-    const p = v[Math.floor(0.995 * v.length)];
+    const p = v.at(Math.floor(0.995 * v.length));
     if (hi > 3 * p && p > (br[br.length - 1] ?? lo)) Object.assign(sc, { hi: p, hiMore: true });
   }
   // the zero class is drawn faintly so the imagery shows through (empty cells, dark night lights)

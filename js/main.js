@@ -4,18 +4,21 @@
 //   colours (lens values -> scale -> fills / unit colours / 3D)       -> recolour()
 //   chrome  (sidebar, controls) re-render from state.
 // Adding a feature = add state + a subscriber; nothing else needs to know.
+import './whole.js';
 import { createStore, readHash, writeHash } from './store.js';
 import { initShards, xfetch } from './data/shards.js';
+import * as ENV from './data/env.js';
 import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv, routeFor, setViewSource } from './data/env.js';
 import { initHexStore, cellSet, findCell, chunksFor, manifest, values as hexRaw } from './data/hexstore.js';
 import { loadUnits, unit, LEVEL_FIELD } from './data/units.js';
 import { initLens, lensOf, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
 import { MapView } from './map/view.js';
 import { loadVectorStyle } from './map/overlays.js';
-import { rampFor, scaleFromValues, scaleFromBreaks, colourOf, classIndex, position, rgba, fmtValue, periodLabel } from './scales.js';
+import { rampFor, scaleFromValues, scaleFromBreaks, colourOf, position, rgba, fmtValue, periodLabel } from './scales.js';
 import { initPanel, renderPanel } from './ui/panel.js';
 import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareValue } from './ui/controls.js';
 import { initSearch } from './ui/search.js';
+import { initPrefetch } from './prefetch.js';
 import { initStatusBar } from './ui/statusbar.js';
 import { initBooths, boothView, boothColour, boothMinZoom, electionById, electionFor, electionOfLens, electionsOf, detailFor } from './booths.js';
 import { initMeasure } from './ui/measure.js';
@@ -30,7 +33,7 @@ const $ = (s) => document.querySelector(s);
 
 // ---- boot ---------------------------------------------------------------------------------------
 // India's config; in a team environment (hash e=, data/env.js) that environment's own, once unlocked
-const cfg = await openEnv(await fetch('config.json', { cache: 'no-cache' }).then((r) => r.json()));
+const cfg = await openEnv(await (ENV.appConfig || fetch('config.json', { cache: 'no-cache' }).then((r) => r.json()))); // no appConfig: an env.js of the version before (whole.js)
 document.title = SCOPE.env ? `${SCOPE.env.label}${SCOPE.env.badge ? ` ${SCOPE.env.badge}` : ''} · ${cfg.site.title}` : cfg.site.title;
 decorateEnv();
 // the three-column layout (js/poc, css/poc.css), India and team environments alike: set before the map is sized
@@ -44,7 +47,7 @@ initHexStore(cfg.version, cfg.chunks, cfg.hex.res_base);
 initLens(cfg);
 initBooths(cfg);
 const geoData = {};
-const fetchGeo = (level) => (geoData[level] ||= xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => r.json()));
+const fetchGeo = (level) => (geoData[level] ||= xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => { if (!r.ok) throw new Error(`${r.status} boundaries/${level}.json`); return r.text(); }));
 // a team environment's first-view boundaries are already downloading (env.js): read them beside the units, the map
 // style and the map's own start-up (India reads its own once the map is up, as before, not to slow the basemap)
 if (SCOPE.env) for (const l of new Set(['state', readHash().level, cfg.defaults.level])) if (cfg.boundaries.levels[l]) fetchGeo(l).catch(() => {});
@@ -91,6 +94,16 @@ function sanitize(h) {
 const PINS_KEY = SCOPE.id ? `indiahex.pins.${SCOPE.id}` : 'indiahex.pins'; // pinned places are per environment
 let pins = [];
 try { pins = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); } catch { /* private mode */ }
+if (!SCOPE.id) { // a pin holds a unit's number, and districts are numbered anew with each list of districts: pins of another list go
+  try {
+    const v = cfg.districts?.v || '';
+    if ((localStorage.getItem('indiahex.pins.districts') || '') !== v) {
+      pins = pins.filter((p) => !p.startsWith('district:'));
+      localStorage.setItem(PINS_KEY, JSON.stringify(pins));
+      localStorage.setItem('indiahex.pins.districts', v);
+    }
+  } catch { /* private mode */ }
+}
 let theme = D.theme || 'light';
 try { theme = localStorage.getItem('indiahex.theme') || theme; } catch { /* ignore */ }
 let lw0 = DEFAULTS.lw; // boundary widths: the link's, else this browser's last choice
@@ -98,7 +111,9 @@ try { const saved = JSON.parse(localStorage.getItem('indiahex.lw') || 'null'); i
 
 let sel0 = null;
 if (hash.sel) {
-  const u = U[hash.sel.level]?.find((x) => x.key === hash.sel.key);
+  const code = (k) => k.split('|', 2).join('|'); // STATE|code: a renamed district keeps it, so its older links still open it
+  const u = U[hash.sel.level]?.find((x) => x.key === hash.sel.key)
+    || (hash.sel.level === 'district' ? U.district.find((x) => code(x.key) === code(hash.sel.key)) : null);
   if (u) sel0 = { level: hash.sel.level, id: u.id };
 }
 const S = createStore({
@@ -118,7 +133,7 @@ const view = new MapView('map', { cfg, vs, view: initView });
 setViewSource(() => { const m = view.map; return m ? [+m.getZoom().toFixed(2), +m.getCenter().lat.toFixed(4), +m.getCenter().lng.toFixed(4)] : null; });
 window.indiaHex = { S, view, cfg, ensureGeo: (l) => ensureGeo(l) }; // read by elections/footprint.js and the test tools (tools/)
 
-const ctx = { cfg, S, view, cview: null, rt: { hexHint: '', curState: -1 }, geo: {}, feat: {}, act: {} };
+const ctx = { cfg, S, view, cview: null, rt: { hexHint: '', curState: -1 }, geo: {}, act: {} }; // geo: each level's boundaries, as text
 let st0Ready = false;
 window.indiaHex.ctx = ctx;
 const rt = ctx.rt;
@@ -150,14 +165,24 @@ function fit(b, opts = {}) {
 const geoLoading = {};
 function ensureGeo(level) {
   if (!geoLoading[level]) {
-    geoLoading[level] = fetchGeo(level).then((fc) => {
-      ctx.geo[level] = fc;
-      ctx.feat[level] = new Map(fc.features.map((f) => [f.id, f]));
-      views().forEach((v) => v.setBoundaryData(level, fc));
-      return fc;
+    geoLoading[level] = fetchGeo(level).then((text) => {
+      ctx.geo[level] = text;
+      views().forEach((v) => v.setBoundaryData(level, text));
+      return text;
     });
   }
   return geoLoading[level];
+}
+/** One unit's outline out of a level's GeoJSON text, without parsing the rest of it. */
+function outlineOf(level, id) {
+  const text = ctx.geo[level];
+  const start = '{"type":"Feature","id":';
+  const a = text.indexOf(`${start}${id},`);
+  if (a >= 0) {
+    const b = text.indexOf(`,${start}`, a);
+    try { return JSON.parse(text.slice(a, b < 0 ? text.lastIndexOf(']') : b)); } catch { /* laid out otherwise */ }
+  }
+  return JSON.parse(text).features.find((f) => f.id === id);
 }
 
 // ---- cells ---------------------------------------------------------------------------------------
@@ -182,12 +207,19 @@ function autoResForUnit(u) {
   return cfg.hex.resolutions[0];
 }
 
+/** ctx.busy: how many updates of the map are under way (prefetch.js waits for them). */
+function working(p) {
+  ctx.busy = (ctx.busy || 0) + 1;
+  return p.finally(() => { ctx.busy -= 1; });
+}
+
 /**
  * Load the hexagons the map should show. A resolution the viewer picks (H6, H7, H8) is always the one drawn, for any
  * place and for the whole country, wherever the variable is published at it; `hex.auto_max_cells`, `auto_zoom` and
  * `max_cells_view` only steer the Auto setting. moved: only the map's position changed.
  */
-async function updateCells(moved = false) {
+function updateCells(moved = false) { return working(cellsNow(moved)); }
+async function cellsNow(moved) {
   const t = ++cellTok;
   const st = S.get();
   rt.notice = '';
@@ -251,16 +283,20 @@ let ver = 0;
 
 function inSelMask(cs, st) {
   if (!st.sel) return null;
-  const f = cs[LEVEL_FIELD[st.sel.level]];
+  const field = LEVEL_FIELD[st.sel.level];
+  if (cs.maskOf?.field === field && cs.maskOf.id === st.sel.id) return cs.maskOf.m; // the same place as before
+  const f = cs[field];
+  const id = st.sel.id;
   const m = new Uint8Array(cs.n);
-  for (let i = 0; i < cs.n; i++) m[i] = f[i] === st.sel.id ? 1 : 0;
+  for (let i = 0; i < m.length; i++) m[i] = f[i] === id ? 1 : 0;
+  cs.maskOf = { field, id, m };
   return m;
 }
 
-/** The colour scale of a set. A bulk set's is kept while nothing it depends on changes (its millions of values take time to sort). */
+/** The colour scale of a set, kept while nothing it depends on changes. */
 let bulkScale = null;
 function hexScale(vals, cs, lens, st, mask) {
-  if (!cs.bulk) return makeScale(vals, cs, lens, st, mask);
+  if (vals.partial) return makeScale(vals, cs, lens, st, mask); // a file did not load: worked out again next time
   const key = JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density, st.scale, mask ? st.sel : null]);
   if (bulkScale?.cs !== cs || bulkScale.key !== key) bulkScale = { cs, key, sc: makeScale(vals, cs, lens, st, mask) };
   return bulkScale.sc;
@@ -274,12 +310,16 @@ function makeScale(vals, cs, lens, st, mask) {
     if (b) return scaleFromBreaks(b, lens, ramp, indiaRange(lens, cs.res));
   }
   let pool = vals;
-  if (mask) { pool = []; for (let i = 0; i < vals.length; i++) if (mask[i]) pool.push(vals[i]); }
+  if (mask) {
+    let n = 0;
+    for (let i = 0; i < mask.length; i++) n += mask[i];
+    if (n < mask.length) { pool = new Float32Array(n); for (let i = 0, j = 0; i < mask.length; i++) if (mask[i]) pool[j++] = vals[i]; }
+  }
   return scaleFromValues(pool, lens, ramp) || scaleFromValues(vals, lens, ramp);
 }
 
 // No-data (NA) cells and units: faint grey on India; in a team environment a pale tone, hatched up close
-// (view.js hatchLayer), so it never reads as a party's grey ("Others")
+// (map/bulkhex.js), so it never reads as a party's grey ("Others")
 const NA_TONE = SCOPE.env ? { rgb: [236, 233, 226], k: 0.8 } : { rgb: [128, 128, 128], k: 0.75 };
 const naCss = (opacity) => `rgba(${NA_TONE.rgb.join(', ')}, ${(opacity * NA_TONE.k).toFixed(3)})`;
 /** The no-data class's name, the same in the legend and the tooltip. */
@@ -290,27 +330,45 @@ const naText = (lens) => ctx.poc?.naText?.(lens) || lens.naLabel || (SCOPE.env &
  * hatch (optional): collects the NA cells of the selection (team environments hatch them).
  */
 function fills(vals, sc, cs, st, mask, naAcs, hatch, drawn) {
-  const out = new Uint8Array(cs.n * 4);
+  const n = cs.n;
+  const px = new Uint32Array(n); // one colour per cell, written as one number (red, green, blue, opacity in memory order)
+  const word = (c, a) => new Uint32Array(Uint8Array.of(c[0], c[1], c[2], a).buffer)[0];
   const a1 = Math.round(st.opacity * 255);
   const a0 = Math.round(st.opacity * 255 * 0.32);
   const rgb = sc ? sc.colors.map((c) => (c ? rgba(c) : null)) : []; // one per class or category
-  for (let i = 0; i < cs.n; i++) {
-    const c = vals && sc && Number.isFinite(vals[i]) ? rgb[sc.cat ? vals[i] : classIndex(vals[i], sc)] : null;
-    if (!c) {
-      // NA (the cell's flag, or its AC's booth data incomplete) (other missing cells stay clear)
-      if ((vals && vals.na && vals.na[i]) || (naAcs && naAcs.has(cs.a[i]))) {
-        out.set(NA_TONE.rgb, 4 * i); out[4 * i + 3] = Math.round((mask && !mask[i] ? a0 : a1) * NA_TONE.k);
-        if (hatch && (!mask || mask[i])) hatch.push(i);
-        if (drawn) drawn.na++;
-      } else out[4 * i + 3] = 0;
-      continue;
+  const nk = rgb.length;
+  const faint = (k, a) => (sc.faintFirst && k === 0 && sc.breaks.length ? Math.round(a * 0.3) : a);
+  const has = Uint8Array.from(rgb, (c) => (c ? 1 : 0));
+  const seen = new Uint8Array(nk);
+  // the colour of each class inside the selection, then outside it
+  const inside = Uint32Array.from(rgb, (c, k) => (c ? word(c, faint(k, a1)) : 0));
+  const outside = Uint32Array.from(rgb, (c, k) => (c ? word(c, faint(k, a0)) : 0));
+  const na1 = word(NA_TONE.rgb, Math.round(a1 * NA_TONE.k));
+  const na0 = word(NA_TONE.rgb, Math.round(a0 * NA_TONE.k));
+  const cat = !!sc?.cat;
+  const br = Float64Array.from((!cat && sc?.breaks) || []);
+  const nb = br.length;
+  const v = vals && sc ? vals : null;
+  const flag = vals?.na || null;
+  for (let i = 0; i < n; i++) {
+    if (v) {
+      const x = v[i];
+      if (x - x === 0) { // a finite number
+        let k = 0;
+        if (cat) k = x;
+        else while (k < nb && x >= br[k]) k++; // the class, as scales.js classIndex
+        if (k < nk && has[k]) { seen[k] = 1; px[i] = mask && !mask[i] ? outside[k] : inside[k]; continue; }
+      }
     }
-    if (drawn && sc.cat) drawn.present.add(vals[i]);
-    let a = mask && !mask[i] ? a0 : a1;
-    if (sc.faintFirst && vals[i] < sc.breaks[0]) a = Math.round(a * 0.3);
-    out[4 * i] = c[0]; out[4 * i + 1] = c[1]; out[4 * i + 2] = c[2]; out[4 * i + 3] = a;
+    // NA (the cell's flag, or its AC's booth data incomplete) (other missing cells stay clear)
+    if ((flag && flag[i]) || (naAcs && naAcs.has(cs.a[i]))) {
+      px[i] = mask && !mask[i] ? na0 : na1;
+      if (hatch && (!mask || mask[i])) hatch.push(i);
+      if (drawn) drawn.na++;
+    }
   }
-  return out;
+  if (drawn && cat) seen.forEach((on, k) => { if (on) drawn.present.add(k); });
+  return new Uint8Array(px.buffer);
 }
 
 function elevations(vals, sc, cs) {
@@ -348,7 +406,8 @@ async function paint(v, lens, st) {
     let coverage = null;
     if (vals) {
       let fin = 0; let n = 0;
-      for (let i = 0; i < cs.n; i++) if ((!mask || mask[i]) && (!scoped || scoped.has(cs.s[i]))) { n++; if (Number.isFinite(vals[i])) fin++; }
+      const inScope = scoped ? Uint8Array.from(U.state, (u) => (scoped.has(u.id) ? 1 : 0)) : null; // by state id
+      for (let i = 0, s = cs.s; i < cs.n; i++) if ((!mask || mask[i]) && (!inScope || inScope[s[i]])) { n++; if (vals[i] - vals[i] === 0) fin++; }
       coverage = { fin, n, scoped: scoped ? scopeName(lens) : '' };
       sc = shared || hexScale(vals, cs, lens, st, mask);
       scopeLabel = st.sel ? unit(st.sel).name : 'the hexagons in view';
@@ -394,7 +453,8 @@ function outlineFill(cs, mask) {
   return out;
 }
 
-async function recolour() {
+function recolour() { return working(coloursNow()); }
+async function coloursNow() {
   const t = ++colTok;
   const st = S.get();
   const lens = lensOf(st);
@@ -582,7 +642,7 @@ async function showSelection() {
   if (!st.sel) { views().forEach((v) => v.setSelection(null, false)); return; }
   const { level, id } = st.sel;
   await ensureGeo(level);
-  const f = ctx.feat[level].get(id);
+  const f = outlineOf(level, id);
   rt.selFeat = f;
   views().forEach((v) => v.setSelection(f, st.mask));
   xfetch(`data/detail/${level}/${id}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null)).then((geom) => {
@@ -682,7 +742,7 @@ async function setCompare(on) {
     await cv.ready;
     if (!S.get().compare) { cv.map.remove(); mapB.hidden = true; return; } // switched off while it loaded
     ctx.cview = cv; // only once its layers exist: views() feeds every update to it from here on
-    for (const [level, fc] of Object.entries(ctx.geo)) ctx.cview.setBoundaryData(level, fc);
+    for (const [level, text] of Object.entries(ctx.geo)) ctx.cview.setBoundaryData(level, text);
     mirror();
     view.map.on('move', syncCompare);
     $('#swipe').hidden = false;
@@ -923,9 +983,16 @@ function pickAt(point, level) {
 function wireMap() {
   const tip = $('#tip');
   const m = view.map;
+  const place = (at) => {
+    const box = m.getCanvas();
+    const w = tip.offsetWidth; const h = tip.offsetHeight;
+    tip.style.left = `${Math.min(at.x + 14, box.clientWidth - w - 8)}px`;
+    tip.style.top = `${Math.min(at.y + 14, box.clientHeight - h - 8)}px`;
+  };
   m.on('mousemove', (e) => {
     const st = S.get();
     if (st.measuring) return; // the ruler owns the pointer: no hover, no picking
+    if (m.dragPan.isActive()) { if (!tip.hidden) place(e.point); return; } // the ground moves with the pointer: the hover text goes along
     const p = pickAt(e.point, st.level);
     const bt = boothTarget(e.point, p.hex != null);
     const hl = bt ? bt.f.properties.loc : null;
@@ -935,9 +1002,7 @@ function wireMap() {
     if (bt) {
       tip.innerHTML = boothTip(bt.kind, bt.f);
       tip.hidden = false;
-      const r = m.getContainer().getBoundingClientRect();
-      tip.style.left = `${Math.min(e.point.x + 14, r.width - tip.offsetWidth - 8)}px`;
-      tip.style.top = `${Math.min(e.point.y + 14, r.height - tip.offsetHeight - 8)}px`;
+      place(e.point);
       return;
     }
     if (p.hex == null && p.unit == null) { tip.hidden = true; return; }
@@ -961,9 +1026,7 @@ function wireMap() {
     }
     tip.innerHTML = html;
     tip.hidden = false;
-    const r = m.getContainer().getBoundingClientRect();
-    tip.style.left = `${Math.min(e.point.x + 14, r.width - tip.offsetWidth - 8)}px`;
-    tip.style.top = `${Math.min(e.point.y + 14, r.height - tip.offsetHeight - 8)}px`;
+    place(e.point);
   });
   m.getCanvas().addEventListener('mouseleave', () => {
     tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.bulk?.setHover(-1);
@@ -1029,8 +1092,9 @@ function hexFirst() {
 let tipVals = null;
 function hexTipValue(i, lens) {
   if (!tipVals || tipVals.cs !== ctx.cs || tipVals.key !== JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density])) {
-    tipVals = { cs: ctx.cs, key: JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density]), vals: null };
-    hexValues(ctx.cs, lens).then((v) => { if (tipVals) tipVals.vals = v; });
+    const mine = { cs: ctx.cs, key: JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density]), vals: null };
+    tipVals = mine;
+    hexValues(ctx.cs, lens).then((v) => { mine.vals = v; }); // `mine`: another variable may be asked for by then
   }
   const v = tipVals.vals ? tipVals.vals[i] : null;
   if (tipVals.vals && ctx.poc?.naAcs?.(lens)?.has(ctx.cs.a[i])) return `<div class="t3">${esc(naText(lens))}</div>`;
@@ -1145,6 +1209,7 @@ S.on(['sel', 'hex'], () => updateCurState());
 S.on(['threeD'], (st) => {
   view.map.easeTo({ pitch: st.threeD ? (cfg.hex.pitch_3d ?? 52) : 0, duration: 900 });
 });
+view.map.on('no3d', () => toast('3D could not be loaded. Check the connection and try again.', { ttl: 6000 }));
 S.on(['compare'], async (st, prev) => {
   if (!!st.compare !== !!prev.compare) await setCompare(!!st.compare);
   else { mirror(); recolour(); }
@@ -1203,6 +1268,7 @@ if (S.get().hex) views().forEach((v) => v.setHexSelection(S.get().hex)); // from
 updateCurState();
 renderLens();
 renderTimeline();
+initPrefetch(ctx);
 // warm the other boundary layers once the first view is done, so they don't compete with it
 const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));
 setTimeout(() => idle(() => ['district', 'pc', 'ac'].forEach((l, i) => setTimeout(() => ensureGeo(l), i * 1500))), 6000);

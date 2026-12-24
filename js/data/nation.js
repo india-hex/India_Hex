@@ -5,6 +5,7 @@
 // value is read from the state's own files, each cell from the layer of the state it lies in (CellSet `s`), each seat
 // from its own state's. A state with no hexagon map for the year stays unshaded. Categories (parties, alliances) are
 // matched by their id across states and get one colour each across India.
+import '../whole.js';
 import * as HX from './hexstore.js';
 import { rawUnitValues, units } from './units.js';
 
@@ -166,26 +167,14 @@ const stateId = (key) => {
 };
 
 /** Float32Array for every cell of a CellSet: each cell from the series of its own state (NaN elsewhere). */
-export async function nationValues(cs, s, year) {
-  const parts = s.nation.parts.get(year) || [];
-  const got = await Promise.all(parts.map((p) => ((p.s.res_years?.[String(cs.res)] || []).includes(year)
-    ? HX.values(cs, p.s, year).catch(() => null) : null)));
-  const out = new Float32Array(cs.n).fill(NaN);
-  let na = null;
-  parts.forEach((p, j) => {
-    const v = got[j];
-    if (!v) return;
-    const sid = stateId(p.st);
-    for (let i = 0; i < cs.n; i++) {
-      if (cs.s ? cs.s[i] !== sid : Number.isFinite(out[i])) continue;   // without a state per cell: the first state with a value
-      const x = v[i];
-      out[i] = p.map ? (Number.isFinite(x) && p.map[x] >= 0 ? p.map[x] : NaN) : x;
-      if (v.na && v.na[i]) { na ||= new Uint8Array(cs.n); na[i] = 1; }
-    }
-  });
-  out.na = na;
-  return out;
+export function nationValues(cs, s, year) {
+  const parts = (s.nation.parts.get(year) || []).filter((p) => (p.s.res_years?.[String(cs.res)] || []).includes(year));
+  return HX.joinedValues(cs, parts.map((p) => ({ series: p.s, sid: stateId(p.st), map: p.map || null })), s, year);
 }
+
+/** Fetch what an all-India layer needs for a set ahead of time (hexstore.js warmValues). */
+export const warmNation = (cs, s, year) => Promise.all((s.nation.parts.get(year) || [])
+  .filter((p) => (p.s.res_years?.[String(cs.res)] || []).includes(year)).map((p) => HX.warmValues(cs, p.s, year).catch(() => {})));
 
 /** Values of every unit of a level (index = unit id): each unit from the series of its own state, or null. */
 export async function nationUnitValues(s, level, year) {

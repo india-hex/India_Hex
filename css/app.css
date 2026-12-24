@@ -352,6 +352,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .coordline:hover { color: var(--accent-ink); }
 
 /* ruler */
+.map .maplibregl-canvas { cursor: grab !important; } /* the open hand everywhere on the map, whatever lies under the pointer */
 .map.measuring .maplibregl-canvas-container, .map.measuring canvas { cursor: crosshair !important; }
 .measure-card { position: absolute; left: 50%; transform: translateX(-50%); bottom: 76px; z-index: 6; width: max-content; max-width: calc(100% - 24px); display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 14px; background: var(--float); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--hair); border-radius: 14px; box-shadow: var(--float-shadow); }
 .mc-num { font-family: var(--display); font-size: 25px; line-height: 1.05; white-space: nowrap; font-variant-numeric: tabular-nums; }

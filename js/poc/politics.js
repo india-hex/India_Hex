@@ -631,7 +631,7 @@ export async function render() {
   }
   if (!place) {
     const where = sel && !st.hex ? unit(sel).name : (many() ? model().state?.name : U().state[0]?.name) || '';
-    place = `${escName(where)}<small>${esc(!sel || st.hex || sel.level === 'state' ? 'Whole state' : one(sel.level))}</small>`;
+    place = `${escName(where)}<small>${esc(!sel || st.hex || sel.level === 'state' ? 'Whole state' : unit(sel).nod ? '' : one(sel.level))}</small>`;
   }
   if (!st.hex) wait(t, key, () => mkHead(place));
   let body = Promise.resolve('');

@@ -1,6 +1,7 @@
 // A "lens" is what the map is showing: a series, a year, and how to read it (value, change
 // between years, per km²). Hex and unit numbers are both computed through it, so every view,
 // legend, ranking and tooltip agrees.
+import './whole.js';
 import * as HX from './data/hexstore.js';
 import { periodLabel, scaleKind } from './scales.js';
 import { rawUnitValues } from './data/units.js';
@@ -106,6 +107,7 @@ function combine(v, v0, lens, area) {
     } else if (lens.density) x /= a;
     out[i] = x;
   }
+  if (v.partial || v0?.partial) out.partial = true;
   // NA cells (no data) stay flagged through change and density views
   if (v.na || v0?.na) { out.na = new Uint8Array(v.length); for (let i = 0; i < v.length; i++) out.na[i] = (v.na?.[i] || v0?.na?.[i]) ? 1 : 0; }
   return out;
@@ -119,6 +121,7 @@ export async function hexValues(cs, lens) {
     lens.mode === 'change' ? seriesValues(cs, lens.series, lens.from) : null,
   ]);
   if (!v) return null;
+  if (lens.mode !== 'change' && !lens.density) return v; // the stored values themselves: shared, never written to
   return combine(v, v0, lens, lens.density ? cs.area : null);
 }
 
