@@ -171,14 +171,14 @@ const fact = ([k, v, s = '']) => `<div class="pr-fact"><span>${k}</span><b>${v}<
 const facts = (xs) => (xs.length ? `<div class="pr-facts">${xs.map(fact).join('')}</div>` : '');
 const stack = (f, won, maj = 0, total = 0) => `<div class="pr-stackw"><div class="pr-stack">${won.map(([p, k]) => `<i style="flex:${k};background:${colourOf(f, p)}" title="${esc(pname(p))}: ${k}"></i>`).join('')}</div>${maj && total ? `<i class="pr-maj" style="left:${((100 * maj) / total).toFixed(2)}%" title="Majority: ${maj}"></i>` : ''}</div>`;
 
-/** Seats won (or segments led) by party over a set of units, with votes summed; null without a file. */
-async function tally(e, level, ids) {
+/** Seats won (or segments led) by party over a set of units, with votes summed; null without a file. whole: the whole state,
+ *  with the seats that have no area on the map (Sikkim's Sangha; the file's `off`). */
+async function tally(e, level, ids, whole = false) {
   const f = await fileOf(e, level);
   if (!f) return null;
   const seats = new Map(); const votes = new Map();
   let tv = 0; let e0 = 0; let vp = 0; let got = 0;
-  for (const id of ids) {
-    const u = f.u?.[String(id)];
+  for (const u of [...ids.map((id) => f.u?.[String(id)]), ...(whole ? Object.values(f.off || {}) : [])]) {
     if (!u || !u.w || !u.tv) continue;
     got++;
     seats.set(u.w, (seats.get(u.w) || 0) + 1);
@@ -199,9 +199,9 @@ function absentLine(t, t0, e) {
 }
 
 // ---- state, district, a Lok Sabha seat in an Assembly election: seats and votes by party ----------------------
-async function aggregate(e, level, ids) {
+async function aggregate(e, level, ids, whole = false) {
   const p0 = prevOf(e);
-  const [t, t0] = await Promise.all([tally(e, level, ids), p0 ? tally(p0, level, ids) : null]);
+  const [t, t0] = await Promise.all([tally(e, level, ids, whole), p0 ? tally(p0, level, ids, whole) : null]);
   if (!t || !t.got) return null;
   const hasV = t.votes.size > 0 && t.tv > 0;
   const vsh = (x, p) => (x && x.tv ? (100 * (x.votes.get(p) || 0)) / x.tv : null);
@@ -485,12 +485,14 @@ async function stateView(e) {
   const all = mine(lvl).map((x) => x.id);
   const bs = bypolls().filter((b) => b.house === e.house);
   const q = HL.ask(e, 'state', many() ? model().state?.id : 0);
-  const [A, cl, f] = await Promise.all([aggregate(e, lvl, all), closest(e, lvl, all), fileOf(e, lvl), HL.ready(q)]);
+  const [A, cl, f] = await Promise.all([aggregate(e, lvl, all, true), closest(e, lvl, all), fileOf(e, lvl), HL.ready(q)]);
   const bl = bs.map((b) => { const bu = unitOfBypoll(b); return `<button class="pr-row" data-psel="${b.level}:${bu ? bu.id : ''}"${bu ? '' : ' disabled'}><span class="pr-nm">${bu ? escName(bu.name) : esc(b.unit)}</span>${tag(f, b.winner)}<span class="pr-m">${fmtDate(b.date)}</span></button>`; }).join('');
   if (A) CTX.poc.bar?.lead(e, wonBy(A)[0]?.[0]);
   // a majority mark only for a whole house: an Assembly of one state (the POC marks its Lok Sabha seats too)
   const majority = !many() || (e.house === 'ae' && mine('ac').length === Object.keys(f?.u || {}).length);
-  return [A ? aggSummary(A, { majority }) : `<p class="pr-none">No result here for ${esc(e.label)}.</p>`, HL.card(q), A ? aggCard(A) : '', section('close', 'Closest contests', cl, false, 'margin'),
+  const off = Object.values(f?.off || {}).filter((u) => u.w);
+  const offLine = off.map((u) => `<p class="pr-none">Seat ${u.no}, ${escName(u.n)} (won by ${tag(f, u.w)}), has no area on the map; it is counted above.</p>`).join('');
+  return [A ? aggSummary(A, { majority }) + offLine : `<p class="pr-none">No result here for ${esc(e.label)}.</p>`, HL.card(q), A ? aggCard(A) : '', section('close', 'Closest contests', cl, false, 'margin'),
     section('bypolls', 'By-polls', bl, false, String(bs.length))].join('');
 }
 

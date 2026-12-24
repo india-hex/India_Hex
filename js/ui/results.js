@@ -230,7 +230,7 @@ export async function resultFigs(sel, lens) {
     const lvl = el.house === 'LS' ? 'pc' : 'ac';
     const f = await load(el, lvl);
     const seats = U[lvl].filter((x) => x.st === st.id);
-    const us = seats.map((x) => f?.u?.[String(x.id)]);
+    const us = [...seats.map((x) => f?.u?.[String(x.id)]), ...Object.values(f?.off || {})]; // off: seats without an area on the map
     if (!seats.length || us.some((x) => !x || x.e == null || x.vp == null || x.tv == null)) return [];
     const sum = (k) => us.reduce((t, x) => t + x[k], 0);
     u = { e: sum('e'), vp: sum('vp'), tv: sum('tv') };
