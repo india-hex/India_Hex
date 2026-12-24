@@ -2,7 +2,7 @@
 // key figures, land cover, rankings of the units inside it, the clicked hexagon, pinned-unit
 // comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
 import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
-import { units, unit, stateName, childrenOf, rawUnitValues } from '../data/units.js';
+import { units, unit, stateName, districtName, childrenOf, rawUnitValues } from '../data/units.js';
 import { lensOf, seriesById, unitValues, yearLabel, markOf } from '../lens.js';
 import { fmtCoord } from './statusbar.js';
 import { plain, nameFinder } from './names.js';
@@ -85,7 +85,7 @@ function crumbs(st) {
     const u = unit(st.sel);
     if (st.sel.level !== 'state' && !one) parts.push([stateName(u.st), `state:${u.st}`]);
     if (st.sel.level === 'ac') {
-      if (st.level === 'district' && u.d >= 0) parts.push([U().district[u.d].name, `district:${u.d}`]);
+      if (st.level === 'district' && u.d >= 0) parts.push([districtName(u), `district:${u.d}`]);
       else if (u.pc >= 0) parts.push([U().pc[u.pc].name, `pc:${u.pc}`]);
     }
     if (!one || st.sel.level !== 'state') parts.push([u.name, null]);
@@ -429,7 +429,7 @@ function hero(st) {
   if (st.sel.level !== 'state') links.push(`<button data-sel="state:${u.st}">${esc(stateName(u.st))}</button>`);
   if (st.sel.level === 'ac') {
     if (u.pc >= 0) links.push(`<span>PC</span><button data-sel="pc:${u.pc}">${esc(U().pc[u.pc].name)}</button>`);
-    if (u.d >= 0) links.push(`<span>District</span><button data-sel="district:${u.d}">${esc(U().district[u.d].name)}</button>`);
+    if (u.d >= 0) links.push(`<span>District</span><button data-sel="district:${u.d}">${esc(districtName(u))}</button>`);
   }
   const pinned = st.pinned.includes(`${st.sel.level}:${st.sel.id}`);
   const z = { state: 7, district: 9, pc: 9, ac: 11 }[st.sel.level];

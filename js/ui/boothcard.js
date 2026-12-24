@@ -1,7 +1,7 @@
 // Booth and polling-location (catchment) cards for the sidebar, and the booth counts every place card
 // shows for the election in effect (variable on the map, election chip, or the state's latest).
 import { esc } from '../scales.js';
-import { units, rawUnitValues, unitExtras } from '../data/units.js';
+import { units, districtName, rawUnitValues, unitExtras } from '../data/units.js';
 import { seriesById } from '../lens.js';
 import { electionById, detailFor, resultOf } from '../booths.js';
 
@@ -28,7 +28,7 @@ function placeLinks(el, d) {
   const out = [];
   out.push(`<span>AC</span>${ac ? `<button data-sel="ac:${ac.id}">${esc(ac.name)} · ${d.ac_no}</button>` : `<b>${esc(d.ac_name)} · ${d.ac_no}</b>`}`);
   out.push(`<span>PC</span>${pc ? `<button data-sel="pc:${pc.id}">${esc(pc.name)} · ${pc.no}</button>` : `<b>${esc(d.pc_name || '')} · ${d.pc_no ?? ''}</b>`}`);
-  if (dist) out.push(`<span>District</span><button data-sel="district:${dist.id}">${esc(dist.name)}</button>`);
+  if (dist) out.push(`<span>District</span><button data-sel="district:${dist.id}">${esc(districtName(ac))}</button>`);
   return `<div class="meta">${out.join('')}</div>`;
 }
 
@@ -134,7 +134,8 @@ export async function electionFigs(sel) {
           // booths without coordinates: their votes from the AC's detail file
           const d = await detailFor(el, u.no);
           const votes = d?.unlocated?.votes;
-          note = loc ? `located ${n(loc)} · ${n(unloc)} without location${votes ? ` (${n(votes)} votes)` : ''}`
+          const near = d?.placed_by_name?.n;   // booths placed at their village or school: on the hexagons, no pin
+          note = loc ? `located ${n(loc)}${near ? ` (${near >= loc ? 'all' : n(near)} only near their place: no pin)` : ''} · ${n(unloc)} without location${votes ? ` (${n(votes)} votes)` : ''}`
             : `no booth has coordinates (${n(unloc)} booths${votes ? `, ${n(votes)} votes` : ''}): no pins or catchments`;
         }
       } else {

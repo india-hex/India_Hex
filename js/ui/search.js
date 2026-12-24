@@ -141,7 +141,7 @@ function run(q, box) {
   const byName = !hq && NAMES.api ? NAMES.api.find(q) : [];
   const more = !hq && NAMES.api ? NAMES.api.hexagons(q, byName) : null;
   if (!hits.length && !hq && NAMES.near && (!byName.length || byName[0].near)) { // nothing is spelt so: the places spelt nearly so
-    hits = NAMES.near.near(fold(ql), 6).filter((x) => !byName.length || x.d <= byName[0].d).map(({ k }) => ({ ...NAMES.near_[k], i: -1 })); // not when a hexagon's name is nearer
+    hits = NAMES.near.near(fold(ql), 6).filter((x) => !byName.length || x.d <= byName[0].d + 0.25).map(({ k }) => ({ ...NAMES.near_[k], i: -1 })); // not when a hexagon's name is clearly nearer
   }
   active = 0;
   const vars = hits.filter((h) => h.kind === 'var');

@@ -29,6 +29,9 @@ export const displayName = (n) => String(n)
 export const units = () => U;
 export const unit = (sel) => (sel ? U[sel.level][sel.id] : null);
 export const stateName = (i) => (i >= 0 ? U.state[i].name : '');
+/** The district of a seat as its cards name it, with the state where that is another one: Bhadrachalam votes in Telangana, but
+ *  since 2014 most of the area inside its outline is in Andhra Pradesh. */
+export const districtName = (ac) => { const d = U.district[ac.d]; return d.st === ac.st ? d.name : `${d.name} (${stateName(d.st)})`; };
 
 /** A file stored for one id range ("o": first unit id, "n": units at the level; results series) as full arrays. */
 function expand(f) {

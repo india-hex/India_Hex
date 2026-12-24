@@ -10,7 +10,7 @@ import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 import { unit, units } from '../data/units.js';
 import { nameSets } from '../data/hexnames.js';
-import { boothElections, boothColour } from '../booths.js';
+import { boothElections, boothColour, pinless } from '../booths.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
 
 let CTX = null;
@@ -246,7 +246,8 @@ function boothRows(st) {
   // India: only the booth elections of the state in view; the whole list folds away until there is one
   const here = !SCOPE.env && st.sel ? units().state[st.sel.level === 'state' ? st.sel.id : unit(st.sel).st]?.key : null;
   const states = [...new Set(els.map((e) => e.state))].filter((k) => !here || k === here);
-  const cur = bv?.el?.id;
+  const none = pinless(lensOf(st));
+  const cur = none ? null : bv?.el?.id;   // no chip is lit for a map without pins
   const chips = `<div class="echips">${states.map((k) => {
     const es = els.filter((e) => e.state === k).sort((a, b) => a.year - b.year);
     return `<div class="erow"><span>${esc(es[0].state_name)}</span>${es.map((e) => `<button data-k="bel" data-v="${e.id}" class="${e.id === cur ? 'on' : ''}" title="${esc(e.state_name)} ${esc(e.label)}">${e.house === 'Lok Sabha' ? 'LS' : 'AS'} ${e.year}</button>`).join('')}</div>`;
@@ -255,6 +256,13 @@ function boothRows(st) {
   const anyCatch = els.some((e) => e.catchments !== false);   // a team environment's booth layers carry no catchments
   const on = pinsOn || mode !== 'off';
   const open = CTX.rt.boothsOpen ?? (!!SCOPE.env || !!here || on);
+  if (none) { // no switches; the chips still lead to the elections with pins
+    return `<details class="stack-row bgroup" id="boothGroup"${open ? ' open' : ''}>
+      <summary class="lab"><span>Booths</span><span class="hint2"></span></summary>
+      <div class="lab row">No booth pins for this election</div>
+      ${chips}
+    </details>`;
+  }
   return `<details class="stack-row bgroup" id="boothGroup"${open ? ' open' : ''}>
       <summary class="lab"><span>Booths</span><span class="hint2">${on && bv?.el ? esc(`${bv.el.state_name} ${bv.el.label}`) : ''}</span></summary>
       <div class="lab row">${tog('pins', 'Booth pins', pinsOn)}</div>

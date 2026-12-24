@@ -204,6 +204,14 @@ function list(D, res, kind, q) {
   return `<div class="hl-list" role="table" aria-label="${esc(`Hexagons led by ${what}, H${res}${q.mark ? ` (${q.markNote})` : ''}`)}"><div class="hl-sr" role="row"><span role="columnheader">${kind === 'p' ? 'Party' : 'Alliance'}</span><span role="columnheader">Hexagons led, of all</span><span role="columnheader">Share</span></div>${rows.join('')}${end.join('')}</div>`;
 }
 
+/** Where NOTA goes. The leader is looked for among parties only; but Karnataka's own maps from 2018 on (India's data), and
+ *  a team's list that says so in its name ("Others (incl. NOTA)"), have NOTA inside Others. */
+function notaText(q, f, kind, one) {
+  const ka = !CTX.cfg.env && q.year > 2014;
+  if ((ka && /^ka_/.test(f.key)) || (f[kind] || []).some(([id, label]) => OTHERS.has(id) && /NOTA/.test(label))) return 'its votes are part of Others here.';
+  return `where it has the most votes, the ${one} with the next most leads the hexagon${ka && q.level === 'india' ? '; in Karnataka its votes are part of Others' : ''}.`;
+}
+
 /** What the numbers mean, in plain words. */
 function note(q, f, D, res, kind) {
   const one = kind === 'p' ? 'party' : 'alliance';
@@ -214,7 +222,8 @@ function note(q, f, D, res, kind) {
     ['Tied', `the two largest are level to one decimal of a percentage point (0.0 points apart). A tied hexagon counts for no ${one}.`],
   ];
   if (q.level === 'india' && kind === 'b') out.push(['Alliances', 'as each state\'s own election data defines them; a party that had no partners in a state is listed as "without partners".']);
-  if (!D || D.others) out.push(['Others', 'all other parties and candidates, as on the map.']);
+  if (!D || D.others) out.push(['Others', 'all parties and candidates not listed one by one, as on the map. Together they can have the most votes in a hexagon where none of them alone does; it then counts for Others.']);
+  if (q.year > 2013) out.push(['NOTA', notaText(q, f, kind, one)]); // the choice "none of the above" came in October 2013
   const nd = (D && [D.grey && `${n(D.grey)} where results are incomplete or most booths could not be placed (grey on the map)`, D.none && `${n(D.none)} where the map has no votes (nobody lives there, or the booths of that place are not on the map)`].filter(Boolean).join(' and ')) || 'results are incomplete, booths could not be placed, or the map has no votes there';
   out.push(['No data', `${nd}. It does not mean zero votes for anyone.`]);
   if (D?.noMap) {

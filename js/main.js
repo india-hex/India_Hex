@@ -528,7 +528,9 @@ function applyBooths() {
   const st = S.get();
   const lens = lensOf(st);
   const bv = boothView(st, lens, curStateKey());
+  const shown = rt.booth?.el?.id;
   rt.booth = bv;
+  if (bv?.el?.id !== shown) renderLens();   // the Layers panel names the election: it was drawn before this one was known
   views().forEach((v, i) => {
     const l = i === 0 ? lens : rt.cmpLens || lens;
     const bvi = i === 0 ? bv : boothView(st, l, curStateKey());

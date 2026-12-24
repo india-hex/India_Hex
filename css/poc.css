@@ -594,6 +594,8 @@ html.poc-ui .pr-hist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .rg-t td { padding: 7px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
 .rg-t td.rg-w { min-width: 220px; }
 .rg-bt td:last-child { min-width: 260px; }
+.rg-lay td { min-width: 120px; }
+.rg-lay td:nth-child(n+3):nth-child(-n+6) { min-width: 200px; }
 .rg-note { padding: 24px 0; color: var(--ink-3); }
 @media (max-width: 640px) {
   .rg-back { padding: 8px; }

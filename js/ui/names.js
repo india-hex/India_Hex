@@ -97,24 +97,33 @@ export const fold = (n) => n.split(' ').map(foldWord).join('');
 export function distance(a, b, max) {
   const n = a.length;
   const m = Math.min(b.length, n + max);
-  if (n > b.length + max) return { whole: Infinity, start: Infinity };
-  let p2 = null;
-  let p1 = Array.from({ length: m + 1 }, (_, j) => j);
+  if (n > b.length + max || n > 250) return { whole: Infinity, start: Infinity };
+  let [p2, p1, row] = ROWS;
+  for (let j = 0; j <= m; j++) p1[j] = j;
   for (let i = 1; i <= n; i++) {
-    const row = [i];
+    const x = a.charCodeAt(i - 1);
+    const x1 = i > 1 ? a.charCodeAt(i - 2) : -1;
+    row[0] = i;
     let least = i;
+    let y1 = -1;
     for (let j = 1; j <= m; j++) {
-      let x = Math.min(p1[j] + 1, row[j - 1] + 1, p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) x = Math.min(x, p2[j - 2] + 1);
-      row.push(x);
-      if (x < least) least = x;
+      const y = b.charCodeAt(j - 1);
+      let d = p1[j - 1] + (x === y ? 0 : 1);
+      if (p1[j] + 1 < d) d = p1[j] + 1;
+      if (row[j - 1] + 1 < d) d = row[j - 1] + 1;
+      if (x === y1 && x1 === y && p2[j - 2] + 1 < d) d = p2[j - 2] + 1;
+      row[j] = d;
+      if (d < least) least = d;
+      y1 = y;
     }
     if (least > max) return { whole: Infinity, start: Infinity };
-    p2 = p1; p1 = row;
+    [p2, p1, row] = [p1, row, p2];
   }
-  const ok = (x) => (x <= max ? x : Infinity);
-  return { whole: b.length > m ? Infinity : ok(p1[m]), start: ok(Math.min(...p1)) };
+  let start = Infinity;
+  for (let j = 0; j <= m; j++) if (p1[j] < start) start = p1[j];
+  return { whole: b.length > m || p1[m] > max ? Infinity : p1[m], start: start > max ? Infinity : start };
 }
+const ROWS = [0, 1, 2].map(() => new Uint16Array(256)); // the last three rows of the comparison, used again each time
 
 /** The mistakes allowed in a text of n letters. */
 const slips = (n) => (n < 5 ? 0 : n < 8 ? 1 : n < 11 ? 2 : 3);

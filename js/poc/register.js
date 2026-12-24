@@ -115,6 +115,7 @@ function draw(r) {
     <h3>Sources <small>pick one to show its variables</small></h3>
     <div class="rg-tw"><table class="rg-t rg-src"><thead><tr><th>Source</th><th>Variables</th></tr></thead>
       <tbody>${r.summary.sources.map(([s, n]) => `<tr data-src="${esc(s)}"><td>${esc(s)}</td><td>${n}</td></tr>`).join('')}</tbody></table></div>
+    ${r.layers?.length ? `<h3>Other layers <small>names, counts and outlines: not variables</small></h3>${table(r.columns.layers, r.layers, 'rg-lay')}` : ''}
     ${r.booths.length ? `<h3>Booths</h3>${table(r.columns.booths, r.booths, 'rg-bt')}` : ''}
     ${r.left_out.length ? `<h3>Left out</h3>${table(r.columns.left_out, r.left_out)}` : ''}
     <h3>Releases</h3>${table(r.columns.releases, r.releases)}`;

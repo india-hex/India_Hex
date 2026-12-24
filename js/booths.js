@@ -6,6 +6,7 @@
 // chips (`bel`) decide, and the layers stay off until switched on (`pins`, `catch`).
 
 import { base, xfetch, inSession } from './data/shards.js';
+import { SCOPE } from './data/env.js';
 
 let CFG = null;
 let BY_ID = new Map();
@@ -69,6 +70,9 @@ export function electionOfLens(lens) {
   return boothElections().find((e) => e.prefix && lens.id.startsWith(e.prefix) && e.year === lens.year) || null;
 }
 
+/** An election map of India whose election has no booth pins (hexagons only: no booth has an exact place). */
+export const pinless = (lens) => !SCOPE.env && !!lens && !lens.none && !lens.series?.nation && !!lens.series?.coverage?.[String(lens.year)] && !electionOfLens(lens);
+
 /**
  * The election in effect for a state key: the one on the map (election variable), else the chip
  * choice if it is in that state, else the state's latest election. null when the state has none.
@@ -88,6 +92,7 @@ export function electionFor(stateKey, st, lens) {
  */
 export function boothView(st, lens, curStateKey) {
   if (!CFG.booths) return null;
+  if (pinless(lens)) return null;   // never another election's pins over this election's hexagons
   const onMap = electionOfLens(lens);
   const el = onMap || electionById(st.bel) || (curStateKey ? electionFor(curStateKey, st, lens) : null);
   if (!el) return null;

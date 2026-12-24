@@ -3,13 +3,15 @@
 // (search.json: one row per place name and seat) is turned once, in short slices, into an index:
 //   plain   every name and other name (plain form, js/ui/names.js) in one text: finds any part of a name at once
 //   folded  the same names with their spellings levelled (fold: "Malleswaram" = "Malleshwaram"), one text of distinct keys
-//   grams   three-letter pieces -> keys: the few names worth comparing letter by letter for a misspelt query
+//   tight   the names without their spaces, by length: those one letter away from the query (missing, extra, wrong, swapped)
+//   grams   three-letter pieces -> keys: the few names worth comparing letter by letter for a query with more mistakes
 // find() answers a query in a few milliseconds; the hexagons of a place (hex/<bucket>.json) load when one is chosen.
 import { unit, units, stateName, displayName } from '../data/units.js';
 import { nameSets, nameFile, loadNames, nameNow } from '../data/hexnames.js';
 import { flat, fold, variants, Grams } from './names.js';
 
 const SHOWN = 12; // places listed for one query
+const SLIPS = 3; // of them, at least, names one letter away from a text that is found only inside words
 const MOST = 2500; // matches ranked for one query
 
 let CTX = null;
@@ -46,7 +48,44 @@ async function build(set) {
   const list = [...keys.keys()];
   const grams = new Grams();
   await grams.build(list, breathe);
-  return { set, rows, rowOf, plainOf, entries, keys, seats, own, grams, best: new Float32Array(rows.length).fill(99), plain: lines(plainOf), folded: lines(list) };
+  await breathe();
+  const tight = tights(plainOf);
+  return { set, rows, rowOf, plainOf, entries, keys, seats, own, tight, grams, best: new Float32Array(rows.length).fill(99), plain: lines(plainOf), folded: lines(list) };
+}
+
+/** Names without spaces, by length: [n]: {e: their entries, c: their letters, n for each}. */
+function tights(plainOf) {
+  const by = [];
+  plainOf.forEach((p, e) => { const t = tightOf(p); (by[t.length] ||= []).push([e, t]); });
+  return by.map((l, n) => {
+    const c = new Uint16Array(l.length * n);
+    l.forEach(([, t], k) => { for (let i = 0; i < n; i++) c[k * n + i] = t.charCodeAt(i); });
+    return { e: Uint32Array.from(l, (x) => x[0]), c };
+  });
+}
+const tightOf = (p) => p.replace(/ /g, '');
+
+/** Calls hit(entry, first letters agree) for every name one mistake away from `text`: a letter missing, extra or wrong, or two swapped. */
+function oneOff(tight, text, hit) {
+  const n = text.length;
+  const q = Uint16Array.from(text, (x) => x.charCodeAt(0));
+  for (let m = n - 1; m <= n + 1; m++) {
+    const { e, c } = tight[m] || { e: [] };
+    const dq = m < n ? 1 : 0; // the letter to step over after the first difference: in the query,
+    const dc = m > n ? 1 : 0; // or in the name
+    const end = Math.min(n, m);
+    for (let k = 0, o = 0; k < e.length; k++, o += m) {
+      let p = 0;
+      while (p < end && q[p] === c[o + p]) p++;
+      let i = p;
+      if (m === n) {
+        i++;
+        if (i < n && q[i] === c[o + p] && q[p] === c[o + i]) i++;
+        while (i < n && q[i] === c[o + i]) i++;
+      } else while (i < end && q[i + dq] === c[o + i + dc]) i++;
+      if (i >= end) hit(e[k], p > 0);
+    }
+  }
 }
 
 /** Texts as lines of one text, and where each starts. */
@@ -79,8 +118,11 @@ export function parts(q) {
 }
 
 // how a name matched, best first: the whole name, its start, the whole name with levelled spellings or (a long one) one
-// letter wrong, the start of a word, inside it; misspelt last. Another name of the place counts just after its own.
-const RANK = { whole: 0, start: 2, foldWhole: 4, nearWhole: 6, word: 8, foldStart: 10, inside: 12, foldInside: 14, near: 16 };
+// letter wrong, the start of a word, all its words in the name with others between them or in another order ("Mantri Mall":
+// "Mantri Square Mall"), a short name with one letter wrong, inside a word; more mistakes last. A text that is
+// part of a name as typed is taken as right first: names with one letter wrong come after it (slip). Another name of the
+// place counts just after its own.
+const RANK = { whole: 0, start: 2, foldWhole: 4, nearWhole: 6, word: 8, words: 9, nearShort: 10, foldStart: 12, inside: 14, slip: 16, foldInside: 18, near: 20 };
 
 const whole = (score) => score < 2 || score >> 1 === RANK.foldWhole >> 1;
 const COUNT = { 6: 4, 7: 5, 8: 6 };
@@ -101,9 +143,11 @@ function findIn(ix, { res, no, text }, few) {
   const how = new Map(); // row -> the matching entry, and where in its text
   let sure = false; // a name written in full
   let top = Infinity; // the best score so far
+  let typed = false; // a name holds the text just as it was typed
   const add = (e, s, i = -1, len = 0, d = null) => {
     const r = rowOf[e];
     if (no != null && rows[r][2] !== no) return;
+    if (len) typed = true;
     const score = e >= rows.length ? s + 1 : s;
     if (score >= best[r]) return;
     if (best[r] === 99) got.push(r);
@@ -117,27 +161,61 @@ function findIn(ix, { res, no, text }, few) {
     let left = MOST * 2;
     for (let p = s.indexOf(q); p >= 0 && left-- > 0 && got.length < MOST; p = s.indexOf(q, p + 1)) { const l = lineAt(at, p + off); hit(l, p + off - at[l]); }
   };
+  const allWords = (v, hit) => { // names with every word of v at the start of one of their words; a word of one or two letters is a word of its own there
+    const [w, ...more] = v.split(' ').sort((x, y) => y.length - x.length); // the longest is looked for in all names, the others in the names that have it
+    if (!more.length || w.length < 4) return;
+    const rest = more.map((x) => (x.length < 3 ? ` ${x} ` : ` ${x}`));
+    const { s, at } = ix.plain;
+    let last = -1;
+    for (let p = s.indexOf(w); p >= 0 && got.length < MOST; p = s.indexOf(w, p + w.length)) {
+      if (s[p - 1] !== ' ' && s[p - 1] !== '\n') continue;
+      const e = lineAt(at, p);
+      if (e === last) continue;
+      last = e;
+      const t = ` ${plainOf[e]} `;
+      if (rest.every((x) => t.includes(x))) hit(e);
+    }
+  };
   for (const v of text ? variants(text) : []) {
     scan(ix.plain, `\n${v}`, 1, (e) => add(e, plainOf[e].length === v.length ? RANK.whole : RANK.start, 0, v.length));
     scan(ix.plain, ` ${v}`, 1, (e, i) => add(e, RANK.word, i, v.length));
+    if (few >= 0) allWords(v, (e) => add(e, plainOf[e].length === v.length ? RANK.foldWhole : RANK.words));
     const f = fold(v);
+    const long = f.length > 7;
+    const far = []; // the same once levelled, but not much alike: "Takali" for "Takkaahalli" (Takkanahalli)
     if (f.length > 2) {
       const each = (score) => (k) => { for (const e of ix.entries[k]) add(e, score); };
-      if (ix.keys.has(f)) each(RANK.foldWhole)(ix.keys.get(f));
+      if (ix.keys.has(f)) for (const e of ix.entries[ix.keys.get(f)]) if (Math.abs(plainOf[e].length - v.length) > 2) far.push(e); else add(e, RANK.foldWhole);
       scan(ix.folded, `\n${f}`, 1, each(RANK.foldStart));
       if (got.length < 60) scan(ix.plain, v, 0, (e, i) => add(e, RANK.inside, i, v.length));
       if (got.length < 60) scan(ix.folded, f, 0, each(RANK.foldInside));
     }
+    let slip = false; // names one letter away from what was typed
+    const t = tightOf(v);
+    if (few >= 0 && top >= RANK.start && t.length > 3) {
+      const d = 1 + Math.min(1, 3 / (t.length - 1)); // as Grams.near counts one mistake
+      oneOff(ix.tight, t, (e, same) => {
+        if (no != null && rows[rowOf[e]][2] !== no) return;
+        slip = true;
+        add(e, typed ? RANK.slip : long ? RANK.nearWhole : RANK.nearShort, -1, 0, same ? d : d + 0.5);
+      });
+    }
+    for (const e of far) add(e, slip ? RANK.foldStart : RANK.foldWhole);
     const many = got.length >= few; // then only a long name one letter wrong is worth a look, and only when none starts so
-    const long = f.length > 7;
-    if (sure || (many && (!long || top < RANK.nearWhole))) continue;
-    for (const { k, d, one } of ix.grams.near(f)) if (!many || one) for (const e of ix.entries[k]) add(e, one && long ? RANK.nearWhole : RANK.near + 2 * d, -1, 0, d);
+    if (few < 0 || sure || (many && (!long || top < RANK.nearWhole))) continue;
+    for (const { k, d, one } of ix.grams.near(f, no == null ? 40 : 400)) if (!many || one) for (const e of ix.entries[k]) add(e, one && long ? RANK.nearWhole : RANK.near + 2 * d, -1, 0, d);
   }
   const sel = CTX.S.get().sel;
   const mine = sel?.level === 'ac' ? unit(sel) : null;
   const box = inView();
   const at = COUNT[res || CTX.rt.shownRes || 8]; // places with hexagons of the size on the map first, then the larger ones
   const out = []; // the first SHOWN in order
+  const slips = []; // the first SLIPS of the names one letter away
+  const put = (list, most, x) => {
+    let k = list.length;
+    while (k > 0 && order(x, list[k - 1]) < 0) k--;
+    if (k < most) { list.splice(k, 0, x); if (list.length > most) list.pop(); }
+  };
   for (const r of got) {
     const row = rows[r];
     const score = best[r];
@@ -145,18 +223,20 @@ function findIn(ix, { res, no, text }, few) {
     if (res && !row[COUNT[res]]) continue;
     const u = seats.get(row[2]);
     const here = u && mine === u ? 0 : u && box && u.bbox[0] <= box[2] && u.bbox[2] >= box[0] && u.bbox[1] <= box[3] && u.bbox[3] >= box[1] ? 1 : 2; // the selected seat, the seats on the map, the rest
-    const x = { ix, r, score, d: how.get(r)[3], own: 1 - ix.own[r], here, city: u && u.area < CITY ? 0 : 1, n: row[at] * 1000 + row[4] * 49 + row[5] * 7 + row[6] };
-    let k = out.length;
-    while (k > 0 && order(x, out[k - 1]) < 0) k--;
-    if (k < SHOWN) { out.splice(k, 0, x); if (out.length > SHOWN) out.pop(); }
+    const full = no != null && plainOf[r] === text ? 0 : 1; // seat number and name as the hexagons carry them: before other names and spellings
+    const x = { ix, r, score, d: how.get(r)[3], full, own: 1 - ix.own[r], here, city: u && u.area < CITY ? 0 : 1, n: row[at] * 1000 + row[4] * 49 + row[5] * 7 + row[6] };
+    put(out, SHOWN, x);
+    if (step(score) === step(RANK.slip) && top >= RANK.inside) put(slips, SLIPS, x);
   }
+  const cut = slips.filter((x) => !out.includes(x)); // the text is only part of a word: it may as well be a misspelt name, so some of these are shown too
+  out.splice(out.length - cut.length, cut.length, ...cut);
   for (const x of out) { const [e, i, len] = how.get(x.r); x.other = e >= rows.length ? e : -1; x.i = x.other >= 0 ? -1 : i; x.len = len; }
   return out;
 }
 
 /** Whole step of the score: a name and another name of a place, matched the same way, stand together. */
 const step = (s) => (s < RANK.near ? s >> 1 : s);
-const order = (a, b) => step(a.score) - step(b.score) || (a.d || 0) - (b.d || 0) || a.own - b.own || a.here - b.here || a.score - b.score || a.city - b.city || b.n - a.n || a.r - b.r;
+const order = (a, b) => step(a.score) - step(b.score) || (a.d || 0) - (b.d || 0) || a.full - b.full || a.own - b.own || a.here - b.here || a.score - b.score || a.city - b.city || b.n - a.n || a.r - b.r;
 
 /** The size a place opens at: the one asked for, else the map's, else the nearest one it has (the smaller hexagon first). */
 function sizeOf(row, res) {
@@ -166,20 +246,20 @@ function sizeOf(row, res) {
 
 export const ready = () => INDEX.length > 0;
 
-/** Places for a query, best first, as search results; `few`: misspelt names are looked for below this many matches. */
+/** Places for a query, best first, as search results; `few`: names with several mistakes are looked for below this many matches, none misspelt when it is negative. */
 export function find(q, few = 4) {
   const ps = parts(q);
   let list = [];
   const look = (p, n) => { for (const ix of INDEX) for (const x of findIn(ix, p, n)) list.push({ ...x, res: p.res }); };
   for (const p of ps) {
     look(p, few);
-    if (p.no != null && list.some((x) => x.d == null)) break; // a seat number and a name that fits
+    if (p.no != null && list.some((x) => x.score < RANK.near)) break; // a seat number and a name that fits, or all but one letter of it
   }
   if (list.every((x) => x.d != null)) { // the words in another order: "1st block koramangala"
     const w = ps[0]?.text.split(' ') || [];
     for (let k = 1; k < w.length && k < 5; k++) {
       const n = list.length;
-      look({ ...ps[0], text: [...w.slice(k), ...w.slice(0, k)].join(' ') }, 0);
+      look({ ...ps[0], text: [...w.slice(k), ...w.slice(0, k)].join(' ') }, -1);
       if (list.length > n) { list = list.slice(n); break; }
     }
   }
@@ -208,12 +288,13 @@ function item(x) {
   };
 }
 
-/** A place's hexagons of one size with their labels: [{id, label, full, no}], the one named exactly like the place first. */
-async function hexesOf(ix, r, res) {
+/** A place's hexagons of one size with their labels: [{id, label, full, no}], the one named exactly like the place first.
+ *  `idOnly`: a single hexagon is given without its label (it may carry a second name: "Aluru (Karekatte)"). */
+async function hexesOf(ix, r, res, idOnly = false) {
   const row = ix.rows[r];
   const f = await nameFile(ix.set, `hex/${row[3]}.json`);
   const ids = (f?.[String(r)] || []).filter((id) => h3.getResolution(id) === res);
-  if (ids.length < 2) return ids.map((id) => ({ id, label: row[0], no: row[2] }));
+  if (idOnly && ids.length < 2) return ids.map((id) => ({ id, label: row[0], no: row[2] }));
   await loadNames(ix.set, ids).catch(() => {});
   const list = ids.map((id) => nameNow(ix.set, id) || { id, label: row[0], no: row[2] });
   return [...list.filter((x) => x.label === row[0]), ...list.filter((x) => x.label !== row[0])];
@@ -224,7 +305,7 @@ const hexItem = (ix, x, under) => ({ kind: 'hex', id: x.id, name: x.label, i: -1
 /** The hexagon a chosen result ("<state>:<row>:<size>") goes to. */
 export async function hexFor(id) {
   const [i, r, res] = id.split(':').map(Number);
-  return (await hexesOf(INDEX[i], r, res))[0]?.id || null;
+  return (await hexesOf(INDEX[i], r, res, true))[0]?.id || null;
 }
 
 /**
@@ -235,35 +316,48 @@ export async function hexFor(id) {
  */
 export function hexagons(q, found) {
   const first = found[0];
-  const exact = /\(.+\)\s*$/.test(q);
+  const [, name, second] = /^(.*?)\s*\((.+)\)\s*$/.exec(q) || [];
+  const exact = !!second;
   if (!exact && first?.whole && first.n > 1) {
     const [i, r, res] = first.id.split(':').map(Number);
     return hexesOf(INDEX[i], r, res).then((l) => ({ after: first.id, items: l.slice(1, 9).map((x) => hexItem(INDEX[i], x, true)) }));
   }
   if (!exact && found.length && first.i !== -1) return null;
-  for (const { res, no, text } of parts(q)) {
+  const tries = []; // the ways to read the query as a place and a second name, best first: [places, second name, size]
+  for (const { res, no, text } of parts(exact ? name : q)) {
     const w = text.split(' ');
-    for (const [a, b] of w.slice(1).flatMap((_, k) => { const at = w.length - 1 - k; return [[w.slice(0, at), w.slice(at)], [w.slice(at), w.slice(0, at)]]; })) { // "jayanagar 4th block", "4th block jayanagar"
+    const splits = exact ? [[w, [flat(second)]]] // "jayanagar 4th block", "4th block jayanagar":
+      : w.slice(1).flatMap((_, k) => { const at = w.length - 1 - k; return [[w.slice(0, at), w.slice(at)], [w.slice(at), w.slice(0, at)]]; });
+    for (const [a, b] of splits) {
       const head = fold(a.join(' '));
       const tail = fold(b.join(' '));
-      if (head.length < 3 || !tail) continue;
-      const got = [];
+      if ((!exact && head.length < 3) || !head || !tail) continue;
+      const said = a.join(' ');
+      const got = []; // [names of a state, row, 0 when the place's own name was typed so]
       for (const ix of INDEX) {
         const key = ix.keys.get(head);
-        for (const e of key == null ? [] : ix.entries[key]) { const r = ix.rowOf[e]; if (no == null || ix.rows[r][2] === no) got.push([ix, r]); }
+        for (const e of key == null ? [] : ix.entries[key]) { const r = ix.rowOf[e]; if (no == null || ix.rows[r][2] === no) got.push([ix, r, ix.plainOf[r] === said ? 0 : 1]); }
       }
-      if (!got.length) continue;
-      got.sort(([a, x], [b, y]) => b.rows[y][6] - a.rows[x][6]);
-      return Promise.all(got.slice(0, 6).map(async ([ix, r]) => {
-        for (const s of res ? [res] : [...new Set([sizeOf(ix.rows[r], null), 8, 7, 6])]) {
-          const l = (await hexesOf(ix, r, s)).filter((x) => { const f = fold(flat(x.label)); return exact ? f === head + tail : f.length > head.length && f.slice(head.length).includes(tail); });
-          if (l.length) return l.map((x) => hexItem(ix, x, false));
-        }
-        return [];
-      })).then((x) => ({ after: '', exact, items: x.flat().slice(0, 12) }));
+      if (got.length) tries.push([got.sort(([a, x, i], [b, y, j]) => i - j || b.rows[y][6] - a.rows[x][6]).slice(0, 6), tail, res]);
     }
   }
-  return null;
+  if (!tries.length) return null;
+  const typed = flat(second || '');
+  return (async () => {
+    for (const [places, tail, res] of tries.slice(0, 4)) {
+      const x = await Promise.all(places.map(async ([ix, r]) => {
+        const own = ix.rows[r][0].length;
+        for (const s of res ? [res] : [...new Set([sizeOf(ix.rows[r], null), 8, 7, 6])]) {
+          const l = (await hexesOf(ix, r, s)).filter((h) => { const f = fold(flat(h.label.slice(own))); return exact ? f === tail : f.includes(tail); });
+          const as = (h) => (flat(h.label.slice(own)) === typed ? 0 : 1); // two spellings of one second name: the one typed first
+          if (l.length) return l.sort((a, b) => as(a) - as(b)).map((h) => hexItem(ix, h, false));
+        }
+        return [];
+      }));
+      if (x.some((l) => l.length)) return { after: '', exact, items: x.flat().slice(0, 12) };
+    }
+    return { after: '', exact, items: [] };
+  })();
 }
 
 let started = null;
