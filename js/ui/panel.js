@@ -417,6 +417,12 @@ function districtNote(u) {
   return t.length ? `<p class="note">${esc(t.join(' '))}</p>` : '';
 }
 
+/** Under an Assembly seat's name: what to know about its outline, when that is an estimate (config.json seats). */
+function seatNote(u) {
+  const g = CTX.cfg.seats?.groups.find((x) => x.ac?.includes(u.id));
+  return g ? `<p class="note">${esc(g.note)}</p>` : '';
+}
+
 function hero(st) {
   if (!st.sel) {
     const pop = CTX.rt.indiaPop;
@@ -436,7 +442,7 @@ function hero(st) {
   const f = CTX.cfg.features;
   return `<div class="kicker">${isPlace(u) ? esc(L.one) : 'No district'}${u.no != null ? ` · No. <b>${u.no}</b>` : ''}${u.area ? ` · ${Math.round(u.area).toLocaleString('en-IN')} km²` : ''}</div>
     <h1 class="title${u.name.length > 22 ? ' small' : ''}">${esc(u.name)}</h1>
-    <div class="meta">${links.join('')}</div>${st.sel.level === 'district' ? districtNote(u) : ''}
+    <div class="meta">${links.join('')}</div>${st.sel.level === 'district' ? districtNote(u) : st.sel.level === 'ac' ? seatNote(u) : ''}
     <div class="acts">
       ${f.pin_compare ? `<button class="icon${pinned ? ' on' : ''}" data-act="pin" title="${pinned ? 'Unpin' : 'Pin to compare'}">${ICON.pin}</button>` : ''}
       <button class="icon" data-act="zoom" title="Zoom to">${ICON.zoom}</button>
