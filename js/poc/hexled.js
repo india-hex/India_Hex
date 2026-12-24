@@ -129,7 +129,7 @@ const line = (t) => `<p class="pr-none hl-msg">${t}</p>`;
 /** [HTML, hexagon size, kind] of a question's block. */
 function inner(q) {
   if (!q.path) return [`${head(q)}${line('No hexagon map for this election.')}`, '', ''];
-  if (!files.has(q.path)) return [`${head(q)}<div class="pr-loading">Loading…</div>`, '', ''];
+  if (!files.has(q.path)) return [`${head(q)}<div class="ph pr-ph" role="status" aria-label="Loading"><i></i><i></i><i></i></div>`, '', ''];
   const f = files.get(q.path);
   if (!f) return [`${head(q)}${line('The hexagon counts could not be loaded.')}`, '', ''];
   const at = (r) => f.r[r]?.[q.level];

@@ -150,6 +150,18 @@ function toast(msg, { spin = false, ttl = 0 } = {}) {
   if (ttl) toastTimer = setTimeout(() => { el.hidden = true; }, ttl);
 }
 
+/** Copy, say so, and show a tick in the button that was pressed. */
+function copyText(text, said, btn) {
+  const failed = () => toast("Couldn't copy to the clipboard", { ttl: 2500 });
+  if (!navigator.clipboard) { failed(); return; }
+  navigator.clipboard.writeText(text).then(() => {
+    toast(said, { ttl: 1800 });
+    if (!btn?.isConnected) return;
+    clearTimeout(+btn.dataset.done);
+    btn.dataset.done = setTimeout(() => { delete btn.dataset.done; }, 1400);
+  }, failed);
+}
+
 function padding() {
   const own = ctx.poc?.padding?.(); // team environments (js/poc): clear of their map bar
   if (own) return own;
@@ -863,15 +875,15 @@ ctx.act = {
     else if (id === 'measure') S.set({ measuring: !st.measuring });
     else if (id === 'north') m.easeTo({ bearing: 0, pitch: st.threeD ? (cfg.hex.pitch_3d ?? 52) : 0, duration: 600 });
   },
-  run(action, data) {
+  run(action, data, btn) {
     const st = S.get();
     if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
-    else if (action === 'copy') navigator.clipboard?.writeText(location.href).then(() => toast('Link copied', { ttl: 1800 }));
-    else if (action === 'copyhex') navigator.clipboard?.writeText(st.hex).then(() => toast('Hexagon ID copied', { ttl: 1800 }));
-    else if (action === 'copyname') navigator.clipboard?.writeText(`${nameAt(st.hex)?.full ?? ''}\t${st.hex}`).then(() => toast('Name and hexagon ID copied', { ttl: 1800 })); // two columns in a spreadsheet
+    else if (action === 'copy') copyText(location.href, 'Link copied', btn);
+    else if (action === 'copyhex') copyText(st.hex, 'Hexagon ID copied', btn);
+    else if (action === 'copyname') copyText(`${nameAt(st.hex)?.full ?? ''}\t${st.hex}`, 'Name and hexagon ID copied', btn); // two columns in a spreadsheet
     else if (action === 'copycoord') {
       const text = plainLatLng(+data.lng, +data.lat);
-      navigator.clipboard?.writeText(text).then(() => toast(`Copied ${text}`, { ttl: 2000 }));
+      copyText(text, `Copied ${text}`, btn);
     }
     else if (action === 'closehex') S.set({ hex: null, here: null });
     else if (action === 'closebooth') S.set({ booth: null });
@@ -925,7 +937,9 @@ function downloadHexes() {
 /** Load the names of a set's hexagons for a file; false when none of them is in a state with names. */
 async function namesFor(cs, mask) {
   let any = false;
-  for (const set of nameSets()) {
+  const there = new Set();
+  for (let i = 0; i < cs.n; i++) if (!mask || mask[i]) there.add(cs.s[i]);
+  for (const set of nameSets().filter((x) => there.has(x.unit.id))) {
     const ids = [];
     for (let i = 0; i < cs.n; i++) if (cs.s[i] === set.unit.id && (!mask || mask[i])) ids.push(cs.id(i));
     if (!ids.length) continue;

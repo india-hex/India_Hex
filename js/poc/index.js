@@ -378,7 +378,7 @@ function zoomTip() {
   const stage = document.getElementById('stage');
   if (!stage) return;
   try { localStorage.setItem(KEY, '1'); } catch { /* storage off */ }
-  const mac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
+  const mac = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || ''); // Chrome says "macOS", Safari "MacIntel"
   const k = mac ? '⌘' : 'Ctrl';
   const tip = document.createElement('div');
   tip.className = 'poc-ztip';
@@ -390,4 +390,9 @@ function zoomTip() {
   tip.querySelector('button').addEventListener('click', bye);
   window.addEventListener('resize', onSize);
   stage.appendChild(tip);
+  // between the Layers panel and the tools, so that it covers neither; where that is too narrow, above the map's bar
+  const lens = document.getElementById('lens');
+  const from = lens?.offsetParent ? lens.offsetLeft + lens.offsetWidth + 10 : 54;
+  if (stage.clientWidth - from - 64 < 270) tip.classList.add('low');
+  else { tip.style.left = `${from}px`; tip.style.right = '64px'; }
 }

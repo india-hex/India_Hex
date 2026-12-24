@@ -46,7 +46,7 @@ export function initPanel(ctx) {
     else if (t.dataset.var) {
       // a figure puts its variable on the map; the one already there stays (no toggling the map off)
       if (ctx.S.get().var !== t.dataset.var) ctx.S.set({ var: t.dataset.var, mode: 'value', density: false });
-    } else act.run(t.dataset.act, t.dataset);
+    } else act.run(t.dataset.act, t.dataset, t);
   };
   document.getElementById('panel').addEventListener('click', click);
   document.getElementById('crumbs').addEventListener('click', click);
@@ -133,6 +133,10 @@ async function figures(sel, lens) {
     return { s, v, v0, last, first };
   }));
 }
+
+// key figures still on their way: blocks as large as the last figures (css .ph shows them after 0.2 s), so nothing below moves
+let figsH = 111;
+const PH_FIGS = '<span class="sr-only" role="status">Loading</span>' + '<div class="ph" aria-hidden="true"><i></i><i></i></div>'.repeat(2);
 
 function figHTML(f, st, area) {
   if (f.res) return resultFigHTML(f);
@@ -462,6 +466,14 @@ function coordLine(st, info) {
 }
 
 /** The hexagon's name, or null; the card does not wait long for it: when its file comes later, the panel is drawn again. */
+/** "Hexagons", or "Hexagons in …" with the shorter list: the states with names, or all but those without. */
+function namedStates() {
+  const have = new Set(nameSets().map((x) => x.unit.id));
+  const list = (on) => esc(U().state.filter((s) => have.has(s.id) === on).map((s) => s.name).join(', '));
+  const without = U().state.length - have.size;
+  return have.size <= without ? `Hexagons in ${list(true)}` : `Hexagons${without ? ` (not in ${list(false)})` : ''}`;
+}
+
 function hexName(h3id, state) {
   if (!namesOfState(state)) return null;
   let late = false;
@@ -552,7 +564,7 @@ function about() {
       <li>Turn on H6, H7 or H8 hexagons. Auto picks one from the zoom.</li>
       <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it.</li>
       <li>Click a hexagon for its values. Pin places to compare them. Export PNG, CSV or GeoJSON.</li>
-      ${nameSets().length ? `<li>Hexagons in ${esc(nameSets().map((x) => x.unit.name).join(', '))} have names (H8-173-Jayanagar: size, Assembly seat, place). Search one, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
+      ${nameSets().length ? `<li>${namedStates()} have names (H8-173-Jayanagar: size, Assembly seat, place). Search one with its state on the map, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
     ${aboutElections()}
@@ -601,7 +613,7 @@ export async function renderPanel() {
   if (place !== lastPlace || !document.getElementById('sec-figs') || (HOOK && !document.getElementById('sec-topics'))) {
     lastPlace = place;
     panel.innerHTML = `<div id="sec-band"></div><div id="sec-hero">${hero(st)}</div><div id="sec-results"></div><div id="sec-block"></div>
-      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs"><div class="note">Loading…</div></div>${HOOK ? '<div id="sec-topics"></div>' : ''}
+      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs" style="min-height:${figsH}px">${PH_FIGS}</div>${HOOK ? '<div id="sec-topics"></div>' : ''}
       <details class="more" id="sec-more"${moreOpen() ? ' open' : ''} hidden><summary><span class="more-l">Show more</span><small id="sec-more-what"></small></summary>
         <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details>
       <div id="sec-list"></div>`;
@@ -617,6 +629,7 @@ export async function renderPanel() {
     if (!el) return;
     const focused = document.activeElement?.id === 'listFilter';
     el.innerHTML = wrap(html);
+    if (id === 'sec-figs') { el.style.minHeight = ''; figsH = el.offsetHeight || figsH; }
     if (focused) { const f = document.getElementById('listFilter'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   }).catch((e) => console.error(e));
   fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : Promise.resolve(''));

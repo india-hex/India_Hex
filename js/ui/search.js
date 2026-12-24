@@ -20,16 +20,21 @@ export function boothSearch(h) { BOOTHS = h; }
 let SEQ = 0;
 // Hexagons' names (js/ui/namesearch.js), where there are any: {find, hexagons, hexFor} once their index is made; until then
 // `loading`. `near`: the places' own names for misspelt queries that find nothing.
-const NAMES = { api: null, loading: null, near: null, near_: [] };
+const NAMES = { api: null, loading: null, busy: false, near: null, near_: [] };
+let names = () => {}; // load the names of the state on the map, unless they are there
 
-/** Load the names and make their index: with the first use of the search box, or (team environments) when the page is idle. */
+/** Load the names and make their index: with the first use of the search box, or (team environments) when the page is idle; again once the map is on another state. */
 function loadNames(ctx, again) {
+  NAMES.busy = true;
   NAMES.loading = import('./namesearch.js').then(async (m) => {
     await m.initNameSearch(ctx);
-    NAMES.near_ = index.filter((e) => PLACES.includes(e.kind)).flatMap((e) => [e, ...(e.was || []).map((w, j) => ({ ...e, n: e.wasN[j], sub: formerly(e, w) }))]);
-    NAMES.near = await new Grams().build(NAMES.near_.map((e) => fold(e.n)), () => new Promise((r) => { setTimeout(r, 0); }));
+    if (!NAMES.near) await nearPlaces();
     NAMES.api = m;
-  }).catch((e) => { console.warn(e); NAMES.loading = null; }).then(again); // a failed download: tried again with the next use
+  }).catch((e) => { console.warn(e); NAMES.loading = null; }).then(() => { NAMES.busy = false; again(); }); // a failed download: tried again with the next use
+}
+async function nearPlaces() {
+  NAMES.near_ = index.filter((e) => PLACES.includes(e.kind)).flatMap((e) => [e, ...(e.was || []).map((w, j) => ({ ...e, n: e.wasN[j], sub: formerly(e, w) }))]);
+  NAMES.near = await new Grams().build(NAMES.near_.map((e) => fold(e.n)), () => new Promise((r) => { setTimeout(r, 0); }));
 }
 const PLACES = ['state', 'pc', 'district', 'ac'];
 const formerly = (e, was) => [e.sub, `formerly ${was}`].filter(Boolean).join(' · ');
@@ -61,15 +66,16 @@ export function initSearch(ctx) {
     else if (kind === 'booth') BOOTHS?.choose(id);
     else ctx.act.select(kind, +id);
   };
-  input.addEventListener('input', () => run(input.value, box));
+  input.addEventListener('input', () => { run(input.value, box); names(); });
   input.addEventListener('focus', () => input.value && run(input.value, box));
   if (nameSets().length) {
     input.placeholder = 'Place, variable, hexagon name';
     input.title = 'Search a place, a hexagon by its name (H8-173-Jayanagar, or part of it) or its ID (H3 index: starts with 86, 87 or 88), or a variable';
     const again = () => { if (document.activeElement === input && input.value) run(input.value, box); };
-    input.addEventListener('focus', () => { if (!NAMES.loading) loadNames(ctx, again); });
+    names = () => { if (!NAMES.loading || (NAMES.api && !NAMES.busy && NAMES.api.stale())) loadNames(ctx, again); };
+    input.addEventListener('focus', names);
     // the state's own view: ready before the first letter (India's visitors load the list only when they search)
-    if (ctx.cfg.env && !navigator.connection?.saveData) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { if (!NAMES.loading) loadNames(ctx, again); }), 8000);
+    if (ctx.cfg.env && !navigator.connection?.saveData) setTimeout(() => (window.requestIdleCallback || setTimeout)(() => { names(); }), 8000);
   }
   input.addEventListener('keydown', (e) => {
     const items = [...box.querySelectorAll('.sr')];
@@ -159,9 +165,9 @@ function run(q, box) {
     return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
-  const none = `<div class="sr-empty">${esc(hq?.hint || 'No place, variable or hexagon matches')}</div>`;
+  const none = `<div class="sr-empty">${esc(hq?.hint || `No place, variable or hexagon matches${NAMES.api?.where() ? `. Hexagon names are searched in the state on the map (${NAMES.api.where()})` : ''}`)}</div>`;
   const wait = `<div class="sr-empty">${more ? 'Looking up hexagons…' : 'Loading the hexagons’ names…'}</div>`;
-  const named = () => (byName.length || more ? `<div class="sr-names"${byName.length ? '' : ' hidden'}><div class="sr-head">Hexagons by name</div>${byName.map((h) => item(h, k++)).join('')}</div>` : '');
+  const named = () => (byName.length || more ? `<div class="sr-names"${byName.length ? '' : ' hidden'}><div class="sr-head">Hexagons by name${NAMES.api?.where() ? ` · ${esc(NAMES.api.where())}` : ''}</div>${byName.map((h) => item(h, k++)).join('')}</div>` : '');
   box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
     + (!hits.length ? (bq || byName.length ? '' : more || (NAMES.loading && !NAMES.api && !hq) ? wait : none)
     : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`) + named();

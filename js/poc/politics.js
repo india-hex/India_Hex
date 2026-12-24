@@ -595,7 +595,7 @@ function put(html, key) {
  *  another place its own header and "Loading…" take over when that takes longer. */
 function wait(t, key, head) {
   waits.forEach(clearTimeout);
-  const loading = () => { if (t === tok) { shown = ''; box.classList.remove('pr-wait'); box.innerHTML = `${head()}<div class="pr-loading">Loading…</div>`; } };
+  const loading = () => { if (t === tok) { shown = ''; box.classList.remove('pr-wait'); box.innerHTML = `${head()}<div class="ph pr-ph" role="status" aria-label="Loading"><i></i><i></i><i></i></div>`; } };
   if (!shown) { loading(); waits = []; return; }
   waits = [setTimeout(() => { if (t === tok) { box.classList.add('pr-wait'); box.setAttribute('aria-busy', 'true'); } }, 180)];
   if (key !== lastKey) waits.push(setTimeout(loading, 500));

@@ -1,5 +1,6 @@
 /* global h3 */
-// Search of the hexagons' names (js/data/hexnames.js), loaded with the first use of the search box. A state's list
+// Search of the hexagons' names (js/data/hexnames.js), loaded with the first use of the search box, for the state on the
+// map (wanted): the selected one, else the one in the middle of the map, else the one searched last, at first Karnataka. A state's list
 // (search.json: one row per place name and seat) is turned once, in short slices, into an index:
 //   plain   every name and other name (plain form, js/ui/names.js) in one text: finds any part of a name at once
 //   folded  the same names with their spellings levelled (fold: "Malleswaram" = "Malleshwaram"), one text of distinct keys
@@ -8,6 +9,7 @@
 // find() answers a query in a few milliseconds; the hexagons of a place (hex/<bucket>.json) load when one is chosen.
 import { unit, units, stateName, displayName } from '../data/units.js';
 import { nameSets, nameFile, loadNames, nameNow } from '../data/hexnames.js';
+import { findCell } from '../data/hexstore.js';
 import { flat, fold, variants, Grams } from './names.js';
 
 const SHOWN = 12; // places listed for one query
@@ -15,7 +17,9 @@ const SLIPS = 3; // of them, at least, names one letter away from a text that is
 const MOST = 2500; // matches ranked for one query
 
 let CTX = null;
-const INDEX = []; // one per state
+let INDEX = []; // of the states searched now
+const BUILT = new Map(); // state (nameSets) -> its index, or the promise of it; the last KEPT used
+const KEPT = 3;
 
 /** Let the page work between slices of a long loop. */
 const breathe = () => new Promise((r) => { setTimeout(r, 0); });
@@ -245,6 +249,42 @@ function sizeOf(row, res) {
 }
 
 export const ready = () => INDEX.length > 0;
+/** The number of a state in a result's id, and back. */
+const numberOf = (ix) => nameSets().indexOf(ix.set);
+const indexOf = (n) => { const set = nameSets()[n]; return INDEX.find((ix) => ix.set === set) || null; };
+
+/** What the choice of the states to search hangs on: the selected place, else the middle of a map zoomed in to a state or closer. */
+function spot() {
+  const { sel } = CTX.S.get();
+  if (sel) return `${sel.level}:${sel.id}`;
+  const m = CTX.view?.map;
+  if (!m || m.getZoom() < 5.5) return '';
+  const { lng, lat } = m.getCenter();
+  return h3.latLngToCell(lat, lng, 7);
+}
+let at = null; // the spot of the states in INDEX
+
+/** The states whose names are to be searched now. */
+async function wanted() {
+  const sets = nameSets();
+  if (sets.length < 2) return sets;
+  const { sel } = CTX.S.get();
+  const u = sel ? unit(sel) : null;
+  const chosen = u && sets.find((s) => s.unit.id === (sel.level === 'state' ? u.id : u.st));
+  if (chosen) return [chosen];
+  const m = CTX.view?.map;
+  if (m && m.getZoom() >= 5.5) {
+    const { lng, lat } = m.getCenter();
+    const c = await findCell(h3.latLngToCell(lat, lng, CTX.rt.shownRes || 6)).catch(() => null); // of the size on the map: its list is loaded already
+    const here = c && sets.find((s) => s.unit.id === c.s);
+    if (here) return [here];
+  }
+  return INDEX.length ? INDEX.map((ix) => ix.set) : [sets[0]]; // the whole country, or the sea: as before
+}
+/** Has the map moved on, so that another state may have to be searched? */
+export const stale = () => nameSets().length > 1 && at !== spot();
+/** The states searched now, for the heading of the results; '' where there is only one to search. */
+export const where = () => (nameSets().length > 1 ? INDEX.map((ix) => stateName(ix.set.unit.id)).join(', ') : '');
 
 /** Places for a query, best first, as search results; `few`: names with several mistakes are looked for below this many matches, none misspelt when it is negative. */
 export function find(q, few = 4) {
@@ -265,14 +305,14 @@ export function find(q, few = 4) {
   }
   list.sort(order);
   const seen = new Set();
-  list = list.filter((x) => { const k = `${INDEX.indexOf(x.ix)}:${x.r}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  list = list.filter((x) => { const k = `${numberOf(x.ix)}:${x.r}`; if (seen.has(k)) return false; seen.add(k); return true; });
   return list.slice(0, SHOWN).map(item);
 }
 
 const place = (ix, no) => {
   const s = ix.seats.get(no);
   const pc = s && s.pc >= 0 ? units().pc[s.pc] : null;
-  return [`Seat ${no}${s ? ` ${displayName(s.name)}` : ''}`, pc ? `LS ${displayName(pc.name)}` : '', CTX.cfg.env ? '' : stateName(ix.set.unit.id)].filter(Boolean).join(' · ');
+  return [no ? `Seat ${no}${s ? ` ${displayName(s.name)}` : ''}` : '', pc ? `LS ${displayName(pc.name)}` : '', CTX.cfg.env ? '' : stateName(ix.set.unit.id)].filter(Boolean).join(' · ');
 };
 
 function item(x) {
@@ -282,7 +322,7 @@ function item(x) {
   let other = x.other >= 0 ? row[1].find((a) => flat(a) === x.ix.plainOf[x.other]) : '';
   if (other && fold(flat(other)) === fold(x.ix.plainOf[x.r])) other = ''; // the same name in another spelling
   return {
-    kind: 'name', id: `${INDEX.indexOf(x.ix)}:${x.r}:${res}`, name: row[0], i: x.i, len: x.len, tag: `H${res}`,
+    kind: 'name', id: `${numberOf(x.ix)}:${x.r}:${res}`, name: row[0], i: x.i, len: x.len, tag: `H${res}`,
     sub: `${other ? `also ${other} · ` : ''}${place(x.ix, row[2])}${n > 1 ? ` · ${n} hexagons` : ''}`,
     whole: whole(x.score), near: x.d != null, d: x.d, n,
   };
@@ -300,12 +340,13 @@ async function hexesOf(ix, r, res, idOnly = false) {
   return [...list.filter((x) => x.label === row[0]), ...list.filter((x) => x.label !== row[0])];
 }
 
-const hexItem = (ix, x, under) => ({ kind: 'hex', id: x.id, name: x.label, i: -1, sub: under ? x.id : `Seat ${x.no} ${displayName(ix.seats.get(x.no)?.name || '')} · ${x.id}`, tag: `H${h3.getResolution(x.id)}` });
+const hexItem = (ix, x, under) => ({ kind: 'hex', id: x.id, name: x.label, i: -1, sub: under || !x.no ? x.id : `Seat ${x.no} ${displayName(ix.seats.get(x.no)?.name || '')} · ${x.id}`, tag: `H${h3.getResolution(x.id)}` });
 
 /** The hexagon a chosen result ("<state>:<row>:<size>") goes to. */
 export async function hexFor(id) {
   const [i, r, res] = id.split(':').map(Number);
-  return (await hexesOf(INDEX[i], r, res, true))[0]?.id || null;
+  const ix = indexOf(i) || await BUILT.get(nameSets()[i]);
+  return ix ? (await hexesOf(ix, r, res, true))[0]?.id || null : null;
 }
 
 /**
@@ -320,7 +361,8 @@ export function hexagons(q, found) {
   const exact = !!second;
   if (!exact && first?.whole && first.n > 1) {
     const [i, r, res] = first.id.split(':').map(Number);
-    return hexesOf(INDEX[i], r, res).then((l) => ({ after: first.id, items: l.slice(1, 9).map((x) => hexItem(INDEX[i], x, true)) }));
+    const ix = indexOf(i);
+    return hexesOf(ix, r, res).then((l) => ({ after: first.id, items: l.slice(1, 9).map((x) => hexItem(ix, x, true)) }));
   }
   if (!exact && found.length && first.i !== -1) return null;
   const tries = []; // the ways to read the query as a place and a second name, best first: [places, second name, size]
@@ -360,11 +402,24 @@ export function hexagons(q, found) {
   })();
 }
 
-let started = null;
-/** Read the lists and make the index; resolves when names can be found. */
-export function initNameSearch(ctx) {
+/** Read the lists of the states on the map and make their index; resolves when their names can be found. */
+export async function initNameSearch(ctx) {
   CTX = ctx;
-  started ||= (async () => { for (const set of nameSets()) INDEX.push(await build(set)); })();
-  started.catch(() => { started = null; INDEX.length = 0; });
-  return started;
+  const here = spot();
+  const sets = await wanted();
+  const got = [];
+  for (const set of sets) {
+    const p = BUILT.get(set) || build(set);
+    BUILT.delete(set); // the last used stands last
+    BUILT.set(set, p);
+    try { got.push(await p); } catch (e) { BUILT.delete(set); throw e; } // tried again with the next use
+  }
+  for (const set of [...BUILT.keys()]) {
+    if (BUILT.size <= KEPT || sets.includes(set)) continue;
+    BUILT.delete(set);
+    set.files.delete('search.json');
+    set.got.delete('search.json');
+  }
+  INDEX = got;
+  at = here;
 }

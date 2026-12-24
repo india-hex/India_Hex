@@ -215,7 +215,7 @@ function finish(cfg, app, env) {
   if (env && cfg.hex === app.hex) { cfg.hex = { ...app.hex }; delete cfg.hex.res_base; }
   cfg.site = { ...app.site, ...cfg.site, title: app.site.title };
   // their sources are credited in every view that shows them (India's build writes them into its own credit line)
-  const names = (cfg.hexnames || []).filter((x) => x.credit && (!env?.state || env.state === x.state)).map((x) => x.credit);
+  const names = [...new Set((cfg.hexnames || []).filter((x) => x.credit && (!env?.state || env.state === x.state)).map((x) => x.credit))];
   cfg.site.data_credit = [cfg.site.data_credit, ...names.filter((c) => !cfg.site.data_credit?.includes(c))].filter(Boolean).join(' · ');
   cfg.environments = app.environments || [];
   cfg.env = env ? env.id : '';

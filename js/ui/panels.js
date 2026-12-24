@@ -25,7 +25,7 @@ const PANELS = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5
 function resizeMaps() {
   const go = () => { CTX.view.map.resize(); CTX.cview?.map?.resize(); };
   requestAnimationFrame(go);
-  setTimeout(go, 320); // after CSS transitions
+  if (isMobile()) setTimeout(go, 320); // the phone's sheet slides
 }
 
 // ---- sidebar (desktop) ----------------------------------------------------------------------------

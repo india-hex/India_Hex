@@ -106,7 +106,7 @@ export class HexLabels {
     const m = view.map;
     if (!m.getSource(SRC)) {
       if (!feats.length) return;
-      const credit = nameSets().map((s) => s.credit).filter(Boolean).join('; '); // shown under the map's "i" while names are on it
+      const credit = [...new Set(nameSets().map((s) => s.credit).filter(Boolean))].join('; '); // shown under the map's "i" while names are on it
       m.addSource(SRC, { type: 'geojson', data: EMPTY, attribution: credit && `${credit[0].toUpperCase()}${credit.slice(1)}` });
       // above the map's own place names (these win where both want the room), below booth numbers and the ruler
       const top = ['pin-label', 'ms-fill'].find((id) => m.getLayer(id));

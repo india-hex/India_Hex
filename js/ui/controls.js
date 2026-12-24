@@ -389,7 +389,7 @@ function namesLine(st) {
   const b = nameSets().length ? CTX.view.map.getBounds() : null;
   if (!b || !nameSets([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]).length) return '';
   const hint = CTX.hexLabels?.hint() || '';
-  return `<label class="tog" title="The name of each hexagon${CTX.cfg.env ? '' : ` (${esc(nameSets().map((s) => s.unit.name).join(', '))})`}">Hexagon names<input type="checkbox" data-hxn${st.hexNames ? ' checked' : ''}><i></i></label>${hint ? `<div class="ov-hint">${esc(hint)}</div>` : ''}`;
+  return `<label class="tog" title="The name of each hexagon${CTX.cfg.env || nameSets().length > 3 ? '' : ` (${esc(nameSets().map((s) => s.unit.name).join(', '))})`}">Hexagon names<input type="checkbox" data-hxn${st.hexNames ? ' checked' : ''}><i></i></label>${hint ? `<div class="ov-hint">${esc(hint)}</div>` : ''}`;
 }
 
 function renderBases() {

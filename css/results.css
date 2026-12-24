@@ -14,14 +14,14 @@
 .rs-topn { display: inline-flex; border: 1px solid var(--hair-2); border-radius: 999px; overflow: hidden; }
 .rs-topn button { min-width: 30px; padding: 3px 8px; font-size: 12px; color: var(--ink-2); letter-spacing: 0; }
 .rs-topn button + button { border-left: 1px solid var(--hair-2); }
-.rs-topn button.on { background: var(--accent-wash); color: var(--accent-ink); font-weight: 600; }
+.rs-topn button.on { background: var(--sel); color: var(--on-sel); font-weight: 600; }
 .rs-bars { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
 .rs-bar { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(40px, 1fr) 46px 62px; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .rs-bars.chg .rs-bar { grid-template-columns: minmax(0, 1.25fr) minmax(36px, 1fr) 44px 58px 40px; }
 .rs-l { overflow-wrap: break-word; color: var(--ink); }
 .rs-l small { color: var(--ink-3); margin-left: 3px; }
-.rs-t { height: 8px; border-radius: 4px; background: var(--paper-3); overflow: hidden; }
-.rs-t i { display: block; height: 100%; border-radius: 4px; }
+.rs-t { height: 8px; border-radius: var(--r-bar); background: var(--paper-3); overflow: hidden; }
+.rs-t i { display: block; height: 100%; border-radius: var(--r-bar); }
 .rs-v { text-align: right; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .rs-n { text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .rs-d { text-align: right; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
