@@ -12,7 +12,7 @@ import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
 import { openExplorer, matches } from '../ui/explorer.js';
 import { togglePlay, isPlaying } from '../ui/controls.js';
-import { model, many, seriesFor, partiesIn, readLens, HOUSE_NAME } from './model.js';
+import { model, many, seriesFor, partiesIn, readLens, sameIn, HOUSE_NAME } from './model.js';
 
 let CTX = null;
 let el = null;
@@ -128,11 +128,8 @@ export function setElection(e) {
   const lens = lensOf(CTX.S.get());
   const r = readLens(lens);
   if (r && !r.view) {
-    const M = model();
-    const from = M.houseOfId(lens.id);
-    const id = from ? `${M.prefix[e.house]}${lens.id.slice(M.prefix[from].length)}` : null;
-    const s = id && seriesById(id);
-    if (s && (s.years || []).includes(e.year)) {
+    const s = sameIn(lens.id, e);
+    if (s) {
       pref.e = e;
       if (CTX.S.get().var !== s.id) CTX.act.pickVar(s.id);
       CTX.S.set({ year: e.year, mode: 'value', level: e.house === 'ge' ? 'pc' : 'ac' });
@@ -156,9 +153,8 @@ function peek(b) {
   const e = k === 'view' ? pref.e : M.list[+b.dataset.i];
   const level = e?.house === 'ge' ? 'pc' : 'ac';
   if (k === 'etick' && r && !r.view) { // another series of an election: the same one in that election (setElection)
-    const from = M.houseOfId(lens.id);
-    const s = from && seriesById(`${M.prefix[e.house]}${lens.id.slice(M.prefix[from].length)}`);
-    if (s && (s.years || []).includes(e.year)) return { var: s.id, year: e.year, mode: 'value', level };
+    const s = sameIn(lens.id, e);
+    if (s) return { var: s.id, year: e.year, mode: 'value', level };
   }
   const v = k === 'view' ? b.dataset.v : r?.view || pref.view || 'seats';
   const x = seriesFor(e, pref.party, v) || seriesFor(e, pref.party, 'share') || seriesFor(e, pref.party, 'seats');
@@ -270,7 +266,7 @@ function varList(anchor) {
     // elections: the same measure exists for both houses, so each house under its own sub-header
     const by = new Map();
     for (const s of vs) { const h = M.houseOfId(s.id) || ''; if (!by.has(h)) by.set(h, []); by.get(h).push(s); }
-    return `<div class="pp-h">${esc(t.title)}</div>${[...by].map(([h, xs]) => `${HOUSE_NAME[h] ? `<div class="pp-sh">${esc(HOUSE_NAME[h])}</div>` : ''}${rows(xs)}`).join('')}`;
+    return `<div class="pp-h">${esc(t.title)}</div>${[...by].map(([h, xs]) => `${HOUSE_NAME[h] ? `<div class="pp-sh">${esc(HOUSE_NAME[h])}</div>` : ''}${M.prefixes[h]?.length > 1 ? xs.map((s) => varRow(s, cur, s.group)).join('') : rows(xs)}`).join('')}`;
   }).join('');
   const p = openPop(anchor, 'var', `<div class="pp-q"><input type="text" id="pocVarQ" placeholder="Search variables" autocomplete="off" spellcheck="false" aria-label="Search variables" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other"></div><div class="pp-list" role="listbox">${groups}${ALL}</div>`);
   const list = p.querySelector('.pp-list');

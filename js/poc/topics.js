@@ -93,7 +93,9 @@ async function topics(st, lens) {
       const p = barPref();
       const r = readLens(lens);
       const views = [['seats', 'Seats'], ['share', `${p.party || ''} vote share`], ['swing', `${p.party || ''} swing`]];
-      const extra = await Promise.all(t.vars.filter((id) => M.houseOfId(id) === (p.e?.house || 'ae')).slice(0, 4).map((id) => value(id, sel, p.e?.year)));
+      const h = p.e?.house || 'ae';
+      const two = M.prefixes[h]?.length > 1; // two sets of series in one house: the one that has the year
+      const extra = await Promise.all(t.vars.filter((id) => M.houseOfId(id) === h && (!two || M.cfg.variables.find((s) => s.id === id)?.years?.includes(p.e?.year))).slice(0, 4).map((id) => value(id, sel, p.e?.year)));
       return `<details class="pt-card pt-el" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, n, p.e?.label || '')}
         <div class="pt-rows">${views.map(([v, l]) => `<button class="pt-row${r?.view === v ? ' on' : ''}" data-pbv="${v}"><span class="pt-l">${esc(l.trim())}</span><span class="pt-v">${ARROW}</span></button>`).join('')}
         ${extra.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;

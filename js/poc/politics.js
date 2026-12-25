@@ -16,7 +16,7 @@ import { nameOf } from '../data/hexnames.js';
 import { seriesById, markOf, lensOf } from '../lens.js';
 import { esc, escName, compact } from '../scales.js';
 import { load } from '../ui/results.js';
-import { model, many, heldIn, homeState, partiesIn, readLens, HOUSE_NAME } from './model.js';
+import { model, many, heldIn, homeState, partiesIn, shareOf, readLens, HOUSE_NAME } from './model.js';
 import { barPref } from './bar.js';
 import * as HL from './hexled.js';
 
@@ -417,7 +417,7 @@ async function hexData(h3id, e) {
   const M = model();
   const p0 = e.prev;
   const has = (s, y) => y != null && (s.res_years?.[String(c.res)] || []).includes(y);
-  const parties = partiesIn(e).map((p) => ({ p, s: M.hexShare[e.house].get(p) })).filter((x) => x.s && has(x.s, e.year));
+  const parties = partiesIn(e).map((p) => ({ p, s: shareOf(e, p) })).filter((x) => x.s && has(x.s, e.year));
   const read = (s, y) => hexRaw(cs, s, y).then((v) => (v ? v[0] : NaN)).catch(() => NaN);
   const [now, then] = await Promise.all([
     Promise.all(parties.map((x) => read(x.s, e.year))),

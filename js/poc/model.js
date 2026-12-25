@@ -50,32 +50,39 @@ export function buildModel(cfg, state = null) {
   const R = cfg.results || { elections: [], prefixes: {} };
   const all = many();
   const here = (s) => !all || (!!state && (s.states || []).includes(state.key));
-  const prefix = {};
-  if (!all) for (const [p, v] of Object.entries(R.prefixes || {})) if (HOUSE[v.house]) prefix[HOUSE[v.house]] = p;
+  const prefixes = {}; // house -> how its hexagon series begin: one set, or two (Bihar Assembly: 2010 to 2020 by party, br_vs_; 2025 by alliance, br_ae_)
+  const know = (h, p) => { const l = (prefixes[h] ||= []); if (!l.includes(p)) l.push(p); };
+  if (!all) for (const [p, v] of Object.entries(R.prefixes || {})) if (HOUSE[v.house]) prefixes[HOUSE[v.house]] = [p];
   // India: a state's hexagon elections say their house in their menu (Elections > state > house)
   if (all && state) {
     for (const s of allSeries()) {
       if (s.results || !isElection(s) || s.menu.length !== 3 || !here(s)) continue;
       const h = MENU_HOUSE[s.menu[2]];
-      const p = /^[a-z]{2}_[ag]e_/.exec(s.id)?.[0];
-      if (h && p) prefix[h] ||= p;
+      const p = /^[a-z]{2}_(?:[ag]e|vs)_/.exec(s.id)?.[0];
+      if (h && p) know(h, p);
     }
+    for (const l of Object.values(prefixes)) l.sort((a, b) => /_vs_$/.test(a) - /_vs_$/.test(b));
   }
-  const houseOfId = (id) => Object.keys(prefix).find((h) => id.startsWith(prefix[h])) || null;
+  const prefix = Object.fromEntries(Object.entries(prefixes).map(([h, l]) => [h, l[0]]));
+  const prefixOfId = (id) => Object.values(prefixes).flat().find((p) => id.startsWith(p)) || null;
+  const houseOfId = (id) => Object.keys(prefixes).find((h) => prefixes[h].some((p) => id.startsWith(p))) || null;
 
-  // hexagon vote share series of each house's own list (Elections > state > house), by party
+  // hexagon vote share series of each house's own list (Elections > state > house), by party: one, or one for each set of series
   const hexShare = { ae: new Map(), ge: new Map() };
   for (const s of allSeries()) {
     if (s.results || s.unit_levels || !isElection(s) || s.menu.length !== 3 || s.format !== 'pct' || !here(s) || (all && /_bloc_/.test(s.id))) continue;
     const h = houseOfId(s.id);
     const p = h && partyOf(s.label);
-    if (p && !hexShare[h].has(p)) hexShare[h].set(p, s);
+    if (!p) continue;
+    const l = hexShare[h].get(p);
+    if (!l) hexShare[h].set(p, [s]);
+    else if (!l.some((x) => prefixOfId(x.id) === prefixOfId(s.id))) l.push(s);
   }
 
   // elections: the official ones, plus any year that only the hexagon series have
   const list = (R.elections || []).filter((e) => HOUSE[e.house] && (!all || (state && heldIn(e, state.key)))).map((e) => ({ key: e.key, house: HOUSE[e.house], year: e.year, el: e }));
   for (const h of ['ae', 'ge']) {
-    const ys = new Set([...hexShare[h].values()].flatMap((s) => s.years || []));
+    const ys = new Set([...hexShare[h].values()].flat().flatMap((s) => s.years || []));
     for (const y of ys) if (!list.some((e) => e.house === h && e.year === y)) list.push({ key: null, house: h, year: y, el: null });
   }
   list.sort((a, b) => a.year - b.year || (a.house === 'ae' ? -1 : 1));
@@ -101,7 +108,7 @@ export function buildModel(cfg, state = null) {
   for (const e of list) for (const p of e.official.keys()) add(p);
   parties.sort((a, b) => (a === OTHERS) - (b === OTHERS));
 
-  M = { cfg, state, list, parties, prefix, hexShare, houseOfId, topics: [] };
+  M = { cfg, state, list, parties, prefix, prefixes, hexShare, houseOfId, prefixOfId, topics: [] };
   M.topics = firstTopics(topics(cfg));
   if (all) for (const t of M.topics) if (t.elections) t.vars = electionVars();
   return M;
@@ -110,17 +117,28 @@ export function buildModel(cfg, state = null) {
 /** India: the measures of the state's hexagon elections besides the parties' shares, Assembly first. */
 function electionVars() {
   const want = ['lead', 'bloc_lead', 'margin_pp', 'votes', 'nota_share', 'booths'];
-  return ['ae', 'ge'].filter((h) => M.prefix[h]).flatMap((h) => {
-    const ss = allSeries().filter((s) => !s.results && s.id.startsWith(M.prefix[h]));
-    return want.map((w) => ss.find((s) => s.id === M.prefix[h] + w) || (w === 'margin_pp' ? ss.find((s) => s.id.endsWith(w)) : null)).filter(Boolean).map((s) => s.id);
+  return ['ae', 'ge'].flatMap((h) => M.prefixes[h] || []).flatMap((pre) => {
+    const ss = allSeries().filter((s) => !s.results && s.id.startsWith(pre));
+    return want.map((w) => ss.find((s) => s.id === pre + w) || (w === 'margin_pp' ? ss.find((s) => s.id.endsWith(w)) : null)).filter(Boolean).map((s) => s.id);
   });
+}
+
+/** The hexagon vote share series of a party for an election: the one that has its year, else the first; undefined without any. */
+export const shareOf = (e, party) => { const l = M.hexShare[e.house].get(party) || []; return l.find((s) => (s.years || []).includes(e.year)) || l[0]; };
+
+/** The same measure as series `id`, in election `e` (e.g. Leading party of the Assembly for the Lok Sabha); null when it has none. */
+export function sameIn(id, e) {
+  const from = M.prefixOfId(id);
+  if (!from) return null;
+  const l = (M.prefixes[e.house] || []).map((p) => seriesById(p + id.slice(from.length))).filter(Boolean);
+  return l.find((s) => (s.years || []).includes(e.year)) || null;
 }
 
 /** The series (and year, start year) that show a party in an election, by view; null when there is none. */
 export function seriesFor(e, party, view) {
   if (!e) return null;
   if (view === 'seats') return e.seats ? { id: e.seats, year: e.year } : null;
-  const hs = M.hexShare[e.house].get(party);
+  const hs = shareOf(e, party);
   if (view === 'swing') {
     const from = e.prev?.year;
     return hs && from != null && hs.years.includes(e.year) && hs.years.includes(from) ? { id: hs.id, year: e.year, from, mode: 'change' } : null;
@@ -151,7 +169,7 @@ export function readLens(lens) {
   if (!h || !isElection(s)) return null;
   const e = M.list.find((x) => x.house === h && x.year === lens.year) || null;
   const p = partyOf(s.label);
-  if (e && p && M.hexShare[h].get(p) === s) {
+  if (e && p && shareOf(e, p) === s) {
     if (lens.mode === 'change') return lens.from === e.prev?.year ? { e, party: p, view: 'swing' } : { e, party: p };
     return { e, party: p, view: 'share' };
   }
