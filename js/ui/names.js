@@ -126,7 +126,7 @@ export function distance(a, b, max) {
 const ROWS = [0, 1, 2].map(() => new Uint16Array(256)); // the last three rows of the comparison, used again each time
 
 /** The mistakes allowed in a text of n letters. */
-const slips = (n) => (n < 5 ? 0 : n < 8 ? 1 : n < 11 ? 2 : 3);
+export const slips = (n) => (n < 5 ? 0 : n < 8 ? 1 : n < 11 ? 2 : 3);
 
 /** Folded names by their three-letter pieces: near() finds those within a few mistakes of a text without reading them all. */
 export class Grams {

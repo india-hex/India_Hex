@@ -211,6 +211,7 @@ function finish(cfg, app, env) {
     if (cfg[k] == null) cfg[k] = app[k];
   }
   if (cfg.hexnames == null && app.hexnames) cfg.hexnames = app.hexnames; // names of hexagons (data/hexnames.js): the same files for every view
+  if (cfg.hexnames_all == null && app.hexnames_all) cfg.hexnames_all = app.hexnames_all; // and the lists for a search of all of India (ui/namesearch.js)
   // India's own data sites (hex.res_base) never apply to an environment that has its own files
   if (env && cfg.hex === app.hex) { cfg.hex = { ...app.hex }; delete cfg.hex.res_base; }
   cfg.site = { ...app.site, ...cfg.site, title: app.site.title };

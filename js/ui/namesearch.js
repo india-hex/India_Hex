@@ -8,9 +8,10 @@
 //   grams   three-letter pieces -> keys: the few names worth comparing letter by letter for a query with more mistakes
 // find() answers a query in a few milliseconds; the hexagons of a place (hex/<bucket>.json) load when one is chosen.
 import { unit, units, stateName, displayName } from '../data/units.js';
-import { nameSets, nameFile, loadNames, nameNow } from '../data/hexnames.js';
+import { nameSets, allSets, nameFile, loadNames, nameNow } from '../data/hexnames.js';
 import { findCell } from '../data/hexstore.js';
-import { flat, fold, variants, Grams } from './names.js';
+import { flat, fold, variants, distance, slips, Grams } from './names.js';
+import { xfetch } from '../data/shards.js';
 
 const SHOWN = 12; // places listed for one query
 const SLIPS = 3; // of them, at least, names one letter away from a text that is found only inside words
@@ -250,8 +251,8 @@ function sizeOf(row, res) {
 
 export const ready = () => INDEX.length > 0;
 /** The number of a state in a result's id, and back. */
-const numberOf = (ix) => nameSets().indexOf(ix.set);
-const indexOf = (n) => { const set = nameSets()[n]; return INDEX.find((ix) => ix.set === set) || null; };
+const numberOf = (ix) => allSets().indexOf(ix.set);
+const indexOf = (n) => { const set = allSets()[n]; return INDEX.find((ix) => ix.set === set) || null; };
 
 /** What the choice of the states to search hangs on: the selected place, else the middle of a map zoomed in to a state or closer. */
 function spot() {
@@ -284,7 +285,7 @@ async function wanted() {
 /** Has the map moved on, so that another state may have to be searched? */
 export const stale = () => nameSets().length > 1 && at !== spot();
 /** The states searched now, for the heading of the results; '' where there is only one to search. */
-export const where = () => (nameSets().length > 1 ? INDEX.map((ix) => stateName(ix.set.unit.id)).join(', ') : '');
+export const where = () => (allSets().length > 1 ? INDEX.map((ix) => stateName(ix.set.unit.id)).join(', ') : '');
 
 /** Places for a query, best first, as search results; `few`: names with several mistakes are looked for below this many matches, none misspelt when it is negative. */
 export function find(q, few = 4) {
@@ -309,10 +310,11 @@ export function find(q, few = 4) {
   return list.slice(0, SHOWN).map(item);
 }
 
+const titled = (key) => key.toLowerCase().replace(/(^|[\s,-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/,(?=\S)/g, ', '); // a state this environment has no unit for
 const place = (ix, no) => {
   const s = ix.seats.get(no);
   const pc = s && s.pc >= 0 ? units().pc[s.pc] : null;
-  return [no ? `Seat ${no}${s ? ` ${displayName(s.name)}` : ''}` : '', pc ? `LS ${displayName(pc.name)}` : '', CTX.cfg.env ? '' : stateName(ix.set.unit.id)].filter(Boolean).join(' · ');
+  return [no ? `Seat ${no}${s ? ` ${displayName(s.name)}` : ''}` : '', pc ? `LS ${displayName(pc.name)}` : '', ix.set.unit.id < 0 ? displayName(titled(ix.set.state)) : CTX.cfg.env ? '' : stateName(ix.set.unit.id)].filter(Boolean).join(' · ');
 };
 
 function item(x) {
@@ -342,11 +344,98 @@ async function hexesOf(ix, r, res, idOnly = false) {
 
 const hexItem = (ix, x, under) => ({ kind: 'hex', id: x.id, name: x.label, i: -1, sub: under || !x.no ? x.id : `Seat ${x.no} ${displayName(ix.seats.get(x.no)?.name || '')} · ${x.id}`, tag: `H${h3.getResolution(x.id)}` });
 
+/** The state of a chosen result that a team environment does not cover (its hexagon opens in the view of India), or ''. */
+export const outside = (id) => { const s = allSets()[+id.split(':')[0]]; return s && s.unit.id < 0 ? s.state : ''; };
+
 /** The hexagon a chosen result ("<state>:<row>:<size>") goes to. */
 export async function hexFor(id) {
   const [i, r, res] = id.split(':').map(Number);
-  const ix = indexOf(i) || await BUILT.get(nameSets()[i]);
-  return ix ? (await hexesOf(ix, r, res, true))[0]?.id || null : null;
+  const ix = indexOf(i) || await BUILT.get(allSets()[i]);
+  const far = ix || FAR.get(allSets()[i]);
+  return far ? (await hexesOf(far, r, res, true))[0]?.id || null : null;
+}
+
+// ---- all of India ------------------------------------------------------------------------------------------------
+// Ready lists (config.json "hexnames_all", pipeline/hexnames.py): all/<abc>.json holds the names of every state with a word
+// that starts, levelled, with these three letters; a search reads one of them, or a few for a text with a mistake there.
+const FAR = new Map(); // state (nameSets) -> {set, rows, seats} of its places found so
+const LISTS = new Map(); // file -> the promise of its rows; the last 12 used
+let ALL = null; // index.json
+export const hasAll = () => !!CTX?.cfg.hexnames_all && allSets().length > 1;
+
+function list(name) {
+  const { base, version } = CTX.cfg.hexnames_all;
+  const p = LISTS.get(name) || xfetch(`${base}${name}.json?v=${version}`).then((r) => { if (!r.ok) throw new Error(`${r.status} ${name}`); return r.json(); });
+  LISTS.delete(name);
+  LISTS.set(name, p);
+  p.catch(() => LISTS.delete(name));
+  if (LISTS.size > 12) LISTS.delete(LISTS.keys().next().value);
+  return p;
+}
+
+/** How well a name fits a typed text: [score as RANK, mistakes or null], or null. */
+function fit(n, v, f, words) {
+  if (n === v) return [RANK.whole, null];
+  if (n.startsWith(v)) return [RANK.start, null];
+  const g = fold(n);
+  if (g === f) return [RANK.foldWhole, null];
+  if (` ${n}`.includes(` ${v}`)) return [RANK.word, null];
+  if (words.length > 1 && words.every((w) => ` ${n}`.includes(` ${w}`))) return [RANK.words, null];
+  if (f.length > 2 && g.startsWith(f)) return [RANK.foldStart, null];
+  const max = slips(f.length);
+  if (!max) return null;
+  const { whole: w, start: s } = distance(f, g, max);
+  const d = Math.min(w, s + 0.5);
+  return d === Infinity ? null : [w <= 1 ? (f.length > 7 ? RANK.nearWhole : RANK.nearShort) : RANK.near + 2 * d, d];
+}
+
+/** Places of all other states for a query, best first, as search results: {items, short: the text is too short for it}. */
+export async function findAll(q) {
+  ALL ||= list('index');
+  const ix = await ALL.catch((e) => { ALL = null; throw e; });
+  const have = new Set(ix.files);
+  const here = new Set(INDEX.map((x) => x.set.state));
+  const sets = ix.states.map((s) => (here.has(s) ? null : allSets().find((x) => x.state === s) || null));
+  const got = new Map(); // state and row -> its best match
+  let short = true;
+  for (const { res, no, text } of parts(q)) {
+    for (const v of variants(text)) {
+      const words = v.split(' ').filter(Boolean);
+      const f = fold(v);
+      const long = words.map(fold).sort((a, b) => b.length - a.length)[0] || '';
+      const w = long.length > 2 ? long : f;
+      if (w.length < 3) continue;
+      short = false;
+      const look = async (name) => {
+        if (!have.has(name)) return;
+        for (const row of await list(name)) {
+          const [place, other, s, ac, r] = row;
+          if (!sets[s] || (no != null && ac !== no) || (res && !row[res - 1])) continue; // row[5], [6], [7]: its hexagons of H6, H7, H8
+          const m = fit(flat(other || place), v, f, words);
+          if (!m) continue;
+          const score = m[0] + (other ? 1 : 0);
+          const key = `${s}:${r}`;
+          if (!got.has(key) || got.get(key).score > score) got.set(key, { row, set: sets[s], score, d: m[1], res });
+        }
+      };
+      await look(w.slice(0, 3));
+      if (![...got.values()].some((x) => x.score < RANK.near) && w.length > 4) { // a mistake in the first letters: two swapped, one too many, one missing
+        const near = [w[0] + w[2] + w[1], w[0] + w[2] + w[3], w[1] + w[2] + w[3], w[1] + w[0] + w[2], w[0] + w[1] + w[3], ...'aeiou'.split('').flatMap((x) => [w[0] + x + w[1], w[0] + x + w[2], w[0] + w[1] + x])];
+        await Promise.all([...new Set(near)].filter((x) => x !== w.slice(0, 3)).map(look));
+      }
+    }
+    if (got.size) break; // a seat number and a name that fits
+  }
+  const size = ({ row }) => row[7] + row[6] * 7 + row[5] * 49;
+  const out = [...got.values()].sort((a, b) => step(a.score) - step(b.score) || (a.d || 0) - (b.d || 0) || a.score - b.score || size(b) - size(a) || a.row[4] - b.row[4]).slice(0, SHOWN);
+  return { short, items: out.map(({ row, set, score, d, res }) => {
+    const [name, other, , ac, r, ...n] = row;
+    if (!FAR.has(set)) FAR.set(set, { set, rows: {}, seats: new Map(units().ac.filter((a) => a.st === set.unit.id).map((a) => [a.no, a])) });
+    const far = FAR.get(set);
+    far.rows[r] = [name, [], ac, Math.floor(r / ix.part), ...n];
+    const x = item({ ix: { ...far, plainOf: { [r]: flat(name) } }, r, res, score, d, i: -1, len: 0, other: -1 });
+    return { ...x, sub: `${other && fold(flat(other)) !== fold(flat(name)) ? `also ${other} · ` : ''}${x.sub}` };
+  }) };
 }
 
 /**

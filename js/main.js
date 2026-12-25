@@ -730,7 +730,12 @@ async function hexInfo(h3id) {
   return info;
 }
 
-async function goToHex(h3id) {
+async function goToHex(h3id, outside = '') {
+  if (outside && SCOPE.env) { // of a state this environment does not cover: the view of India, with the state and the hexagon chosen
+    const res = h3.getResolution(h3id);
+    switchEnv('', { sel: `state:${outside}`, hex: { id: h3id, res, at: [{ 6: 9.5, 7: 11.5, 8: 13.5 }[res], ...h3.cellToLatLng(h3id).map((x) => +x.toFixed(5))] } });
+    return;
+  }
   const c = await findCell(h3id);
   if (!c) { toast(`That hexagon is not in this dataset (H6–H8 cells inside ${SCOPE.name} only)`, { ttl: 4000 }); return; }
   const lvl = c.a >= 0 ? 'ac' : c.d >= 0 ? 'district' : 'state';

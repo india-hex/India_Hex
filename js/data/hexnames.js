@@ -12,17 +12,21 @@ import { units } from './units.js';
 import { findCell } from './hexstore.js';
 
 const SETS = []; // {state, base, version, unit, files, got}
+const FAR = []; // in a team environment: the other states' lists, for the search of all of India only (no unit there: id -1)
 
 /** Once the units are loaded. */
 export function initHexNames(cfg) {
   for (const x of cfg.hexnames || []) {
     const u = units().state.find((s) => s.key === x.state);
     if (u && x.base && (!SCOPE.env?.state || SCOPE.env.state === x.state)) SETS.push({ ...x, unit: u, files: new Map(), got: new Map() });
+    else if (SCOPE.env?.state && x.base) FAR.push({ ...x, unit: { id: -1 }, files: new Map(), got: new Map() });
   }
 }
 
 /** The states with names (none: the feature is not there at all), all or those touching a box [west, south, east, north]. */
 export const nameSets = (b = null) => (b ? SETS.filter(({ unit: { bbox: u } }) => u[0] <= b[2] && u[2] >= b[0] && u[1] <= b[3] && u[3] >= b[1]) : SETS);
+/** All states with names, those outside a team environment too. */
+export const allSets = () => (FAR.length ? [...SETS, ...FAR] : SETS);
 /** The names of the state with this unit id, or null. */
 export const namesOfState = (id) => SETS.find((s) => s.unit.id === id) || null;
 

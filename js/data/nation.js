@@ -36,7 +36,7 @@ function spare(i) {
 
 /** A state's own Lok Sabha hexagon series (not results, not booth counts). */
 const isStateLs = (s) => s.menu?.[0] === 'Elections' && s.menu.length === 3 && s.menu[2] === 'Lok Sabha'
-  && (s.states || []).length === 1 && !s.unit_levels && !s.results && s.q && !s.id.startsWith(PREFIX);
+  && [1, 2].includes((s.states || []).length) && !s.unit_levels && !s.results && s.q && !s.id.startsWith(PREFIX);
 
 /** The national layer a state series joins, or null: {key, kind, name}. */
 function kindOf(s) {
@@ -102,12 +102,12 @@ export function expandNation(cfg) {
     const years = (s.years || []).filter((y) => YEARS.includes(y));
     if (!k || !years.length) continue;
     if (!groups.has(k.key)) groups.set(k.key, { ...k, parts: [] });
-    groups.get(k.key).parts.push({ s, st: s.states[0], years });
+    for (const st of s.states) groups.get(k.key).parts.push({ s, st, years }); // two: Jammu & Kashmir 2014, held in Ladakh too
     // a state whose "Leading party" map holds alliances in some years (Karnataka 2019, 2024) is on the alliance map too
     const ally = k.key === 'lead' ? years.filter((y) => (s.categories || []).some((c) => ALLIANCE[c.id] && (c.years || []).includes(y))) : [];
     if (ally.length) {
       if (!groups.has('bloc_lead')) groups.set('bloc_lead', { key: 'bloc_lead', kind: 'cat', parts: [] });
-      groups.get('bloc_lead').parts.push({ s, st: s.states[0], years: ally });
+      for (const st of s.states) groups.get('bloc_lead').parts.push({ s, st, years: ally });
     }
   }
   const order = ['lead', 'bloc_lead', 'votes'];

@@ -21,6 +21,7 @@ let SEQ = 0;
 // Hexagons' names (js/ui/namesearch.js), where there are any: {find, hexagons, hexFor} once their index is made; until then
 // `loading`. `near`: the places' own names for misspelt queries that find nothing.
 const NAMES = { api: null, loading: null, busy: false, near: null, near_: [] };
+const WIDE = { on: false, q: '' }; // all of India's names are searched too, from the click on that line until the box is empty or a result is chosen
 let names = () => {}; // load the names of the state on the map, unless they are there
 
 /** Load the names and make their index: with the first use of the search box, or (team environments) when the page is idle; again once the map is on another state. */
@@ -57,11 +58,13 @@ export function initSearch(ctx) {
   const choose = (el) => {
     if (!el) return;
     const [kind, id] = [el.dataset.kind, el.dataset.id];
+    if (kind === 'wide') { WIDE.on = true; run(input.value, box); input.focus(); return; }
+    WIDE.on = false;
     box.hidden = true;
     input.blur();
     if (kind === 'var') ctx.S.set({ var: id, mode: 'value', density: false });
     else if (kind === 'hex') ctx.act.goToHex(id);
-    else if (kind === 'name') NAMES.api.hexFor(id).then((h) => (h ? ctx.act.goToHex(h) : ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }))).catch(() => ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }));
+    else if (kind === 'name') NAMES.api.hexFor(id).then((h) => (h ? ctx.act.goToHex(h, NAMES.api.outside(id)) : ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }))).catch(() => ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }));
     else if (kind === 'story') onExtra?.(id);
     else if (kind === 'booth') BOOTHS?.choose(id);
     else ctx.act.select(kind, +id);
@@ -89,7 +92,7 @@ export function initSearch(ctx) {
     } else if (e.key === 'Enter') choose(items[active]);
     else if (e.key === 'Escape') { box.hidden = true; input.blur(); }
   });
-  box.addEventListener('click', (e) => choose(e.target.closest('.sr')));
+  box.addEventListener('click', (e) => { e.stopPropagation(); choose(e.target.closest('.sr')); }); // the clicked line may be gone by then: not a click outside
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) box.hidden = true; });
   // Ctrl K / Cmd K: the place search ("/" opens the variable explorer, js/ui/explorer.js)
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -116,10 +119,21 @@ export function hexQuery(q) {
 }
 const SIZES = [6, 7, 8];
 
+/** Fills the last part of the results with the places of all other states (NAMES.api.findAll). */
+async function wide(q, seq, box, item) {
+  const got = await NAMES.api.findAll(q).catch((e) => { console.warn(e); return null; });
+  const slot = box.querySelector('.sr-wide');
+  if (seq !== SEQ || !slot) return;
+  const line = got ? (got.short ? 'Type three letters or more of the name' : 'No hexagon of another state has this name') : 'The names of all of India could not be loaded. Try again';
+  slot.innerHTML = `<div class="sr-head">Hexagons by name · all of India</div>${got?.items.length ? got.items.map((h) => item(h, -1)).join('') : `<div class="sr-empty">${line}</div>`}`;
+  if (got?.items.length) box.querySelector(':scope > .sr-empty')?.remove();
+  if (!box.querySelector('.sr.on')) box.querySelector('.sr')?.classList.add('on');
+}
+
 function run(q, box) {
   q = q.trim();
   const seq = ++SEQ;
-  if (!q) { box.hidden = true; return; }
+  if (!q) { box.hidden = true; WIDE.on = false; return; }
   const bq = BOOTHS?.parse(q) || null;
   const ql = plain(q);
   let hits = [];
@@ -165,13 +179,16 @@ function run(q, box) {
     return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
-  const none = `<div class="sr-empty">${esc(hq?.hint || `No place, variable or hexagon matches${NAMES.api?.where() ? `. Hexagon names are searched in the state on the map (${NAMES.api.where()})` : ''}`)}</div>`;
+  const none = `<div class="sr-empty">${esc(hq?.hint || `No place, variable or hexagon matches${NAMES.api?.where() ? `. Of the hexagons’ names, those of ${NAMES.api.where()} were searched` : ''}`)}</div>`;
+  const all = !hq && !bq && NAMES.api?.hasAll() && ql.replace(/[\s\d]/g, '').length > 2; // the last line: the names of all other states too
   const wait = `<div class="sr-empty">${more ? 'Looking up hexagons…' : 'Loading the hexagons’ names…'}</div>`;
   const named = () => (byName.length || more ? `<div class="sr-names"${byName.length ? '' : ' hidden'}><div class="sr-head">Hexagons by name${NAMES.api?.where() ? ` · ${esc(NAMES.api.where())}` : ''}</div>${byName.map((h) => item(h, k++)).join('')}</div>` : '');
   box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
     + (!hits.length ? (bq || byName.length ? '' : more || (NAMES.loading && !NAMES.api && !hq) ? wait : none)
-    : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`) + named();
+    : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`) + named()
+    + (all ? `<div class="sr-wide">${WIDE.on ? '<div class="sr-head">Hexagons by name · all of India</div><div class="sr-empty">Searching all of India…</div>' : `<button class="sr${k === 0 ? ' on' : ''}" data-kind="wide" data-id=""><span class="t">All</span><span><div class="n">Search all of India</div><div class="m">The hexagons’ names in every other state</div></span></button>`}</div>` : '');
   box.hidden = false;
+  if (all && WIDE.on) wide(q, seq, box, item);
   more?.catch(() => ({ items: [] })).then(({ after, exact, items }) => {
     const slot = box.querySelector('.sr-names');
     if (seq !== SEQ || !slot) return;
