@@ -8,6 +8,15 @@
 //
 // A new module belongs in one of the two lists (tools/test_config.py checks it).
 (() => {
+  // A link opened in a tab that already shows the website changes only the part of the address after "#", and the browser
+  // does not load the page again. The modules read that part once, at the start: so load it again. The website's own
+  // changes of the address (history.replaceState) do not come here. newURL: a page still starting may already have
+  // written its own view over the link.
+  window.addEventListener('hashchange', (e) => {
+    history.replaceState(null, '', e.newURL);
+    location.reload();
+  });
+
   // needed at every start: without this list each is found only when the one before it has arrived
   const FIRST = ['main.js', 'data/env.js', 'whole.js', 'data/crypt.js', 'data/shards.js', 'data/hexstore.js', 'data/units.js',
     'data/nation.js', 'data/hexnames.js', 'store.js', 'lens.js', 'scales.js', 'booths.js', 'prefetch.js', 'map/view.js',

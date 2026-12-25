@@ -270,7 +270,7 @@ export function envLinks(envs) {
   if (SCOPE.id) return '';
   const others = (envs || []).filter((e) => e.id !== 'india');
   if (!others.length) return '';
-  // on the locked website the passphrase is already given: the button is a plain shortcut to the state (np, 19 Dec 2026)
+  // on the locked website the passphrase is already given: the button is a plain shortcut to the state (19 Dec 2026)
   const name = (e) => (SCOPE.locked ? esc(e.label) : envName(e));
   return `<div class="env-links">${others.map((e) => `<button class="env-link" data-env="${esc(e.id)}">${e.lock && !SCOPE.locked ? LOCK : ''}<span>${name(e)}</span></button>`).join('')}</div>`;
 }

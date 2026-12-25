@@ -1196,7 +1196,7 @@ S.on(['level', 'stateLines', 'labels', 'lines'], async (st, prev, changed) => {
 });
 S.on(['sel'], () => { showSelection(); mirror(); });
 // the whole website locked: choosing anything in a state a team environment covers (Karnataka: the POC) opens it in
-// place, with the same keys, so no passphrase is asked (np, 19 Dec 2026, decision 69)
+// place, with the same keys, so no passphrase is asked (19 Dec 2026, decision 69)
 S.on(['sel'], (st) => {
   if (SCOPE.env || !SCOPE.locked || !st.sel) return;
   const key = unit(st.sel)?.key;

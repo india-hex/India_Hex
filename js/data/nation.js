@@ -1,4 +1,4 @@
-// All-India Lok Sabha layers, joined in the browser (np, 21 Dec 2026).
+// All-India Lok Sabha layers, joined in the browser (21 Dec 2026).
 //
 // For each Lok Sabha year in YEARS, the states' own Lok Sabha hexagon layers (Elections > <state> > Lok Sabha) are drawn
 // together as one layer: Leading party, Leading alliance, Votes polled and each party's vote share. No new data: every
