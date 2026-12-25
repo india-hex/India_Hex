@@ -73,7 +73,7 @@ export function forget(env) {
 const keyFiles = new Map(); // base -> Promise<key.json> (read once per page)
 function keyFile(base) {
   if (!keyFiles.has(base)) {
-    const p = fetch(`${base}key.json`, { cache: 'no-cache' }).then(async (r) => {
+    const p = patient(() => fetch(`${base}key.json`, { cache: 'no-cache' })).then(async (r) => {
       if (!r.ok) throw new Error(`key.json: ${r.status}`);
       const k = await r.json();
       if (k.format !== FORMAT || k.kdf !== KDF) throw new Error(`key.json: unsupported format ${k.format} / ${k.kdf}`);
@@ -157,6 +157,17 @@ export async function restore(baseUrl, env, { prefetch = [] } = {}) {
   return session;
 }
 
+/** The server refuses a connection that asked for very many files in a short time (429; 503 when it is busy): ask again a
+ *  little later, three times, before the reply counts. */
+async function patient(ask) {
+  for (const wait of [1500, 4000, 9000]) {
+    const r = await ask();
+    if (r.status !== 429 && r.status !== 503) return r;
+    await new Promise((go) => setTimeout(go, wait * (0.7 + 0.6 * Math.random())));
+  }
+  return ask();
+}
+
 /** gzip-compressed plaintext (a writer may compress JSON before sealing it) -> the original bytes. */
 async function inflate(pt) {
   if (pt.length < 2 || pt[0] !== 0x1f || pt[1] !== 0x8b || typeof DecompressionStream === 'undefined') return pt;
@@ -198,7 +209,7 @@ function open(base, env, keys, prefetch = []) {
   };
 
   // the nonces of the range-read files: needed by the first hexagon read, not before (JSON files go ahead meanwhile)
-  const ivsP = urlOf('ivs.json').then((u) => fetch(u, { cache: 'no-cache' })).then(async (r) => {
+  const ivsP = urlOf('ivs.json').then((u) => patient(() => fetch(u, { cache: 'no-cache' }))).then(async (r) => {
     if (!r.ok) throw new Error(`ivs.json: ${r.status}`);
     return JSON.parse(text.decode(await gcmOpen('ivs.json', new Uint8Array(await r.arrayBuffer()))));
   });
@@ -207,7 +218,7 @@ function open(base, env, keys, prefetch = []) {
   const early = new Map(); // logical path + query -> Promise<Response | null>
   const ahead = (p) => {
     const { logical, query } = split(p);
-    if (!early.has(logical + query)) early.set(logical + query, urlOf(logical, query).then((u) => fetch(u, query ? {} : { cache: 'no-cache' })).catch(() => null));
+    if (!early.has(logical + query)) early.set(logical + query, urlOf(logical, query).then((u) => patient(() => fetch(u, query ? {} : { cache: 'no-cache' }))).catch(() => null));
   };
   prefetch.forEach(ahead);
 
@@ -229,7 +240,7 @@ function open(base, env, keys, prefetch = []) {
     const range = parseRange(headers.get('Range'));
     headers.delete('Range');
     const isBin = RANGED.test(logical);
-    const get = async () => fetch(await urlOf(logical, query), { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) });
+    const get = async () => { const u = await urlOf(logical, query); return patient(() => fetch(u, { ...init, headers, ...(query || init.cache ? {} : { cache: 'no-cache' }) })); };
     let nonce = null;
     let sent = null;
     if (isBin) {
