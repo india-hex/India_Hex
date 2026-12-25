@@ -1,6 +1,8 @@
 // Sidebar: breadcrumb, place hero, the current lens for this place (value, rank, distribution),
 // key figures, land cover, rankings of the units inside it, the clicked hexagon, pinned-unit
 // comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
+// With the topics (js/poc) its parts stand on small tabs, so that each fits on a screen: Overview (the variable on the map
+// here, key figures), Topics, and the places inside or around; a clicked hexagon or booth comes first, on a tab of its own.
 import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
 import { units, unit, stateName, districtName, childrenOf, rawUnitValues } from '../data/units.js';
 import { lensOf, seriesById, unitValues, yearLabel, markOf } from '../lens.js';
@@ -10,6 +12,7 @@ import { initBoothCards, boothBand, electionFigs, hexBoothNote } from './boothca
 import { resultsBlock, resultFigs } from './results.js'; // AC/PC election results card
 import { SCOPE, envName, envLinks, auditBadge } from '../data/env.js';
 import { nameSets, namesOfState, nameOf } from '../data/hexnames.js';
+import { seatLine } from '../data/seatfill.js';
 
 let tok = 0;
 let CTX = null;
@@ -49,6 +52,18 @@ export function initPanel(ctx) {
     } else act.run(t.dataset.act, t.dataset, t);
   };
   document.getElementById('panel').addEventListener('click', click);
+  document.getElementById('panel').addEventListener('click', (e) => { const b = e.target.closest('[data-pltab]'); if (b) setTab(b.dataset.pltab); });
+  document.getElementById('panel').addEventListener('keydown', (e) => { // the arrow keys inside the tabs
+    const b = e.target.closest('[data-pltab]');
+    if (!b || e.altKey || e.ctrlKey || e.metaKey) return;
+    const xs = [...b.parentElement.children];
+    const i = { ArrowLeft: xs.indexOf(b) - 1, ArrowRight: xs.indexOf(b) + 1, Home: 0, End: xs.length - 1 }[e.key];
+    if (i == null) return;
+    e.preventDefault();
+    const o = xs[(i + xs.length) % xs.length];
+    setTab(o.dataset.pltab);
+    document.querySelector(`#panel [data-pltab="${o.dataset.pltab}"]`)?.focus();
+  });
   document.getElementById('crumbs').addEventListener('click', click);
   document.getElementById('pins').addEventListener('click', click);
   document.getElementById('panel').addEventListener('input', (e) => {
@@ -67,7 +82,7 @@ export function initPanel(ctx) {
 const U = () => units();
 const LEVEL = (id) => CTX.cfg.boundaries.levels[id];
 const h3IsHere = (st) => !!st.here && !!st.hex;
-const PLURAL = { state: 'states & UTs', district: 'districts', pc: 'Lok Sabha constituencies', ac: 'assembly constituencies' };
+const PLURAL = { state: 'states & UTs', district: 'districts', pc: 'Lok Sabha constituencies', ac: 'Vidhan Sabha constituencies' };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /** An environment of one state (the Karnataka POC): its name is the state's, so the state is not repeated. */
 const ONE = () => U().state.length === 1;
@@ -321,6 +336,7 @@ function byWhat(s) {
   return s.menu?.[0] === 'Elections' ? ' by party' : '';
 }
 
+const ROWS = 10; // rows of a list before "Show all" (on the tabs)
 async function listBlock(st, lens) {
   let level; let items; let head = '';
   const scope = lens.none ? null : scopeOf(lens);
@@ -343,7 +359,7 @@ async function listBlock(st, lens) {
     level = 'ac';
     items = childrenOf(st.sel, 'ac');
     const u = unit(st.sel);
-    const t = st.sel.level === 'ac' ? (u.pc >= 0 ? `Other ACs in ${esc(U().pc[u.pc].name)}` : '') : 'Assembly constituencies';
+    const t = st.sel.level === 'ac' ? (u.pc >= 0 ? `Other ACs in ${esc(U().pc[u.pc].name)}` : '') : 'Vidhan Sabha constituencies';
     if (!t || !items.length) return '';
     head = `<h2 class="h2">${t}</h2>`;
   }
@@ -388,7 +404,7 @@ async function listBlock(st, lens) {
       <div><h3>Lowest</h3><div class="rows">${bottom.map((r) => row(r, bottomRows.indexOf(r))).join('')}</div></div></div>
       <button class="textbtn" data-act="csv" style="margin-top:12px">Download full ranking (CSV)</button>`;
   }
-  const lim = st.limit || 50;
+  const lim = HOOK && !(st.limit > 50) ? ROWS : st.limit || 50; // 50: nobody has asked for all yet
   if (!st.sel && (level === 'state' || (one && lens.none))) {
     // landing page: a dropdown to jump to any state / UT (one state: any unit of the map's level), the full list folded underneath
     const title = level === 'state' ? 'States & union territories' : esc(cap(PLURAL[level]));
@@ -431,7 +447,7 @@ function hero(st) {
   if (!st.sel) {
     const pop = CTX.rt.indiaPop;
     return `<h1 class="title">${SCOPE.env ? envName(SCOPE.env) : 'India'}</h1>
-      <p class="lede">${SCOPE.env ? '' : `${U().state.length} states and UTs · `}${U().district.filter(isPlace).length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Assembly${pop ? ` · ${compact(pop)} people` : ''}</p>${envLinks(CTX.cfg.environments)}`;
+      <p class="lede">${SCOPE.env ? '' : `${U().state.length} states and UTs · `}${U().district.filter(isPlace).length} districts · ${U().pc.length} Lok Sabha · ${U().ac.length.toLocaleString('en-IN')} Vidhan Sabha${pop ? ` · ${compact(pop)} people` : ''}</p>${envLinks(CTX.cfg.environments)}`;
   }
   const u = unit(st.sel);
   const L = LEVEL(st.sel.level);
@@ -497,25 +513,28 @@ async function hexBand(st) {
   for (const f of [...(info.group?.figs || []), ...(info.elect?.figs || [])]) {
     if (el && f.s.id.endsWith('_booths')) notes.set(f.s.id, await hexBoothNote(el, f.s, f.v, info.a));
   }
-  const fig = ({ s, v, year }, tag = '') => {
+  const fig = ({ s, v, year }, tag = '', plainName = false) => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false, year });
     const note = notes.get(s.id);
-    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${escName(tag ? s.label.replace(' (polling stations)', '') : s.label)}${tag ? ` · ${esc(tag)}` : year ? ` · ${yearLabel(s, year)}` : ''}</div>
+    return `<button class="fig${st.var === s.id ? ' on' : ''}" data-var="${s.id}"><div class="fl">${escName(tag ? s.label.replace(' (polling stations)', '') : s.label)}${plainName ? '' : tag ? ` · ${esc(tag)}` : year ? ` · ${yearLabel(s, year)}` : ''}</div>
       <div class="fv">${lens.categorical ? (Number.isFinite(v) ? catChip(v, lens) : '–') : fmtValue(v, lens)}${s.format === 'pp' && Number.isFinite(v) ? '<small> pp</small>' : ''}</div>${note ? `<div class="fd">${esc(note)}</div>` : s.density && Number.isFinite(v) ? `<div class="fd">${fmtValue(v / info.area, { ...lens, density: true, format: 'dec2' })} per km²</div>` : ''}</button>`;
   };
   const figs = [...(info.elect?.figs || []).map((f) => fig(f, info.elect.el.label)), ...info.figs.map((f) => fig(f))].join('');
   // a marked election year (config mark_by_year, e.g. 2013*): the mark on the heading, its note under the figures
   const gm = info.group ? info.group.figs.map((f) => f.s).find((s) => markOf(s, info.group.year)) : null;
   const grp = info.group && info.group.figs.length
-    ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name)} · ${periodLabel(info.group.year)}${gm ? esc(markOf(gm, info.group.year)) : ''}</div>
-      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`)}</p>` : ''}` : '';
+    ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name.replace(/ \([\d, *]+\)$/, ''))} · ${periodLabel(info.group.year)}${gm ? esc(markOf(gm, info.group.year)) : ''}</div>
+      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f, '', true)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`)}</p>` : ''}` : '';
+  // an all-India Lok Sabha layer coloured here by the official result of the hexagon's seat (data/seatfill.js)
+  const seat = info.seat ? `<div class="kicker" style="margin-top:14px">${esc(stateName(info.s))} Lok Sabha · ${info.seat.el.year}</div>
+      <p class="note">${escName(seatLine(info.seat))}.</p><div class="figs" style="margin-top:8px">${info.seat.figs.map((f) => fig(f)).join('')}</div>` : '';
   return `<section class="band"${namesOfState(info.s) ? ` data-hx="${info.h}"` : ''}><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     ${h3IsHere(st) ? `<div class="kicker"><b>You are here</b> · accurate to ${st.here.acc < 1000 ? `${Math.round(st.here.acc)} m` : `${(st.here.acc / 1000).toFixed(1)} km`}</div>` : ''}
     ${name ? `<h2 class="title hx-title">${esc(name.full)}</h2>` : ''}<div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
     <h2 class="title mono">${info.h}</h2><div class="meta">${links.join('')}</div>
     ${coordLine(st, info)}
     <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${name ? '<button class="textbtn" data-act="copyname" title="Copy the name and the hexagon ID, as two columns">Copy name and ID</button>' : ''}${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
-    ${grp}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
+    ${grp}${seat}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
 }
 
 async function compareTable(st) {
@@ -551,7 +570,7 @@ function aboutElections() {
   }
   const allLevels = CTX.cfg.variables.some((v) => v.official && !v.results);
   const txt = allLevels ? 'Constituency, district and state figures for votes, shares, leads and turnout are the official ECI results.'
-    : CTX.cfg.results ? 'Assembly and Lok Sabha constituency results are the official ECI results.' : '';
+    : CTX.cfg.results ? 'Vidhan Sabha and Lok Sabha constituency results are the official ECI results.' : '';
   return txt ? `<p class="note">Elections: ${txt}</p>` : '';
 }
 
@@ -564,7 +583,7 @@ function about() {
       <li>Turn on H6, H7 or H8 hexagons. Auto picks one from the zoom.</li>
       <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it.</li>
       <li>Click a hexagon for its values. Pin places to compare them. Export PNG, CSV or GeoJSON.</li>
-      ${nameSets().length ? `<li>${namedStates()} have names (H8-173-Jayanagar: size, Assembly seat, place). Search one with its state on the map, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
+      ${nameSets().length ? `<li>${namedStates()} have names (H8-173-Jayanagar: size, Vidhan Sabha seat, place). Search one with its state on the map, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
     ${aboutElections()}
@@ -574,6 +593,54 @@ function about() {
 }
 
 let lastPlace = null;
+
+// ---- the tabs (with the topics only) -------------------------------------------------------------------------
+const TABS = 'indiahex.pltab';
+/** The tab the reader chose, kept for the visit: one for places, one for what was clicked on the map (hexagon, booth). */
+const chosen = { place: null, spot: null };
+try { Object.assign(chosen, JSON.parse(sessionStorage.getItem(TABS) || '{}')); } catch { /* storage off */ }
+const spotOf = (st) => (st.booth || st.hex ? 'spot' : 'place');
+let lastKind = null;
+/** A first click on a hexagon or a booth shows its own tab; from one to the next the chosen tab stays. */
+function followSpot(st) {
+  const kind = st.booth ? 'booth' : st.hex ? 'hex' : '';
+  if (kind && lastKind !== null && kind !== lastKind) chosen.spot = null;
+  lastKind = kind;
+}
+
+function tabsOf(st, lens) {
+  const lvl = st.sel?.level;
+  const seats = { state: 'States', district: 'Districts' }[st.level] || 'Seats';
+  const list = lvl === 'state' ? 'Inside' : lvl === 'ac' ? 'Nearby' : lvl ? 'Seats' : lens.none && !ONE() ? 'States' : lens.none || lens.categorical ? seats : 'Ranking';
+  const over = { state: 'State', district: 'District', pc: 'Seat', ac: 'Seat' }[lvl] || SCOPE.name;
+  const spot = spotOf(st) === 'spot';
+  return [...(spot ? [['spot', st.booth ? 'Booth' : 'Hexagon']] : []), ['over', spot ? over : 'Overview'], ['topics', 'Topics'], ['list', list]];
+}
+/** The tab on show: the reader's, else what was clicked, else the topics for India or a state and the figures for a seat. */
+function tabNow(st) {
+  const spot = spotOf(st);
+  return chosen[spot] || (spot === 'spot' ? 'spot' : !st.sel || st.sel.level === 'state' ? 'topics' : 'over');
+}
+function setTab(id) {
+  chosen[spotOf(CTX.S.get())] = id;
+  try { sessionStorage.setItem(TABS, JSON.stringify(chosen)); } catch { /* storage off */ }
+  drawTabs();
+  document.getElementById('panel').scrollTop = 0;
+}
+function drawTabs() {
+  const box = document.getElementById('sec-tabs');
+  if (!box) return;
+  const st = CTX.S.get();
+  const now = tabNow(st);
+  const html = tabsOf(st, lensOf(st)).map(([id, l]) => `<button type="button" role="tab" id="plTab-${id}" data-pltab="${id}" class="${id === now ? 'on' : ''}" aria-selected="${id === now}" aria-controls="plPage-${id}" tabindex="${id === now ? 0 : -1}">${esc(l)}</button>`).join('');
+  if (box.innerHTML !== html) {
+    const at = box.contains(document.activeElement) ? document.activeElement.dataset.pltab : '';
+    box.innerHTML = html;
+    if (at) box.querySelector(`[data-pltab="${at}"]`)?.focus();
+  }
+  for (const x of document.querySelectorAll('#panel > .pl-page')) x.hidden = x.dataset.pg !== now;
+}
+const page = (id, html) => (HOOK ? `<div class="pl-page" id="plPage-${id}" data-pg="${id}" role="tabpanel" aria-labelledby="plTab-${id}">${html}</div>` : html);
 
 const isElectionLens = (lens) => !lens.none && lens.series?.menu?.[0] === 'Elections';
 
@@ -612,16 +679,22 @@ export async function renderPanel() {
   const place = JSON.stringify([st.sel, st.hex, st.booth]);
   if (place !== lastPlace || !document.getElementById('sec-figs') || (HOOK && !document.getElementById('sec-topics'))) {
     lastPlace = place;
-    panel.innerHTML = `<div id="sec-band"></div><div id="sec-hero">${hero(st)}</div><div id="sec-results"></div><div id="sec-block"></div>
-      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs" style="min-height:${figsH}px">${PH_FIGS}</div>${HOOK ? '<div id="sec-topics"></div>' : ''}
+    followSpot(st);
+    const spot = HOOK && spotOf(st) === 'spot'; // clicked on the map: the place's name goes with its figures
+    const band = '<div id="sec-band"></div>';
+    const name = `<div id="sec-hero">${hero(st)}</div>`;
+    const tabs = HOOK ? '<div class="pl-tabs" id="sec-tabs" role="tablist" aria-label="Parts of this panel"></div>' : '';
+    panel.innerHTML = `${spot ? tabs + page('spot', band) : band + name + tabs}${page('over', `${spot ? name : ''}<div id="sec-results"></div><div id="sec-block"></div>
+      <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs" style="min-height:${figsH}px">${PH_FIGS}</div>
       <details class="more" id="sec-more"${moreOpen() ? ' open' : ''} hidden><summary><span class="more-l">Show more</span><small id="sec-more-what"></small></summary>
-        <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details>
-      <div id="sec-list"></div>`;
+        <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details>`)}
+      ${HOOK ? page('topics', '<div id="sec-topics"></div>') : ''}${page('list', '<div id="sec-list"></div>')}`;
     document.getElementById('sec-more').addEventListener('toggle', (e) => { try { localStorage.setItem('indiahex.more', e.target.open ? '1' : '0'); } catch { /* private mode */ } });
     panel.scrollTop = 0;
   } else {
     document.getElementById('sec-hero').innerHTML = hero(st);
   }
+  drawTabs();
   const area = st.sel ? unit(st.sel).area : null;
   const fill = (id, promise, wrap = (x) => x) => promise.then((html) => {
     if (t !== tok) return;

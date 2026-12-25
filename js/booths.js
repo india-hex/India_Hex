@@ -103,10 +103,22 @@ export function boothView(st, lens, curStateKey) {
 }
 
 // ---- colours -------------------------------------------------------------------------------------
+/** The leading party behind a lead code at a booth. A code can stand for two partners (c.of: Karnataka 2019, INC + JD(S));
+ *  one of them stood in each seat: the one with votes. votes: party id -> its votes or share there. */
+function leader(el, c, votes) {
+  return c?.of ? { ...c.of.map((id) => el.parties.find((p) => p.id === id)).reduce((a, b) => (votes(b.id) > votes(a.id) ? b : a)), code: c.code } : c;
+}
+/** The leading party at a booth from the tiles' fields: {label, color}, or undefined (no votes). */
+export const leadAt = (el, p) => leader(el, el.lead.find((c) => c.code === p.lead_code), (id) => p[`${id}_pm`] ?? 0);
+
 /** match expression on lead_code: party colours, ties grey, no votes transparent. */
 export function leadExpr(el, none = NONE) {
   const m = ['match', ['get', 'lead_code']];
-  for (const c of el.lead) m.push(c.code, c.color);
+  const pm = (id) => ['coalesce', ['get', `${id}_pm`], 0];
+  for (const c of el.lead) {
+    const [a, b] = (c.of || []).map((id) => el.parties.find((p) => p.id === id));
+    m.push(c.code, b ? ['case', ['>', pm(b.id), pm(a.id)], b.color, a.color] : c.color);
+  }
   m.push(none);
   return m;
 }
@@ -118,18 +130,18 @@ export function leadExpr(el, none = NONE) {
  */
 export function boothColour(el, lens, sc) {
   const lead = { expr: leadExpr(el), pinExpr: leadExpr(el, '#ffffff'), kind: 'lead' };
-  // the leading-alliance map of this election: pins and catchments by the tiles' alliance code, in its colours
-  if (el.bloc_lead && lens && !lens.none && lens.mode === 'value' && lens.id === `${el.prefix}bloc_lead` && electionOfLens(lens)?.id === el.id) {
+  // the leading-alliance map of this election: a pin takes the alliance of its leading party (el.lead[].side), as the
+  // hexagons do; led by Others, the tiles' own alliance code tells whose smaller partner it was
+  if (lens && !lens.none && lens.mode === 'value' && lens.id === `${el.prefix}bloc_lead` && electionOfLens(lens)?.id === el.id) {
     const cats = new Map(lens.series.categories.map((c) => [c.id, c]));
-    const oth = cats.get('oth')?.color || '#999999';
-    const m = ['match', ['get', 'bloc_lead_code']];
-    for (const c of el.bloc_lead) m.push(c.code, c.id === 'tie' ? c.color : cats.get(c.id)?.color || oth);
+    const oth = cats.get('oth') || { label: 'Others', color: '#999999' };
+    const small = new Map((el.bloc_lead || []).map((c) => [c.code, cats.get(c.id) || oth]));
+    const by = new Map(el.lead.map((c) => [c.code, c.id === 'tie' ? c : c.id === 'oth' ? null : cats.get(c.side || c.id) || { label: c.label, color: c.color }]));
+    const few = small.size ? ['match', ['get', 'bloc_lead_code'], ...[...small].flatMap(([k, c]) => [k, c.color]), oth.color] : oth.color;
+    const m = ['match', ['get', 'lead_code'], ...[...by].flatMap(([k, c]) => [k, c ? c.color : few])];
     return {
       expr: [...m, NONE], pinExpr: [...m, '#ffffff'], kind: 'bloc',
-      label: (code) => {
-        const c = el.bloc_lead.find((x) => x.code === code);
-        return !c ? null : c.id === 'tie' ? c.label : cats.get(c.id)?.label || 'Others';
-      },
+      label: (p) => (by.has(p.lead_code) ? (by.get(p.lead_code) || small.get(p.bloc_lead_code) || oth).label : null),
     };
   }
   if (!lens || lens.none || lens.mode !== 'value' || lens.density || !sc || sc.cat || !electionOfLens(lens) || electionOfLens(lens).id !== el.id) return lead;
@@ -244,5 +256,5 @@ export function resultOf(el, row) {
     return { cats, lead, total, margin: total > 0 && x && y ? ((v(x) - v(y)) / total) * 100 : null, marginLabel: A ? `${A} − ${B}` : '' };
   }
   const margin = total > 0 && a && b ? ((a.votes - b.votes) / total) * 100 : null;
-  return { cats, lead, margin, total };
+  return { cats, lead: leader(el, lead, v), margin, total };
 }

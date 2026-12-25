@@ -1,6 +1,7 @@
 // Variable explorer: what the map shows. Opens from the lens bar's "Map shows" button, or with "/".
 //   Tree     None (boundaries only), Elections > state > house > variables (and "<year> results"),
-//            Featured > the headline variables, then a sub-list per theme
+//            Featured > the headline variables, then a sub-list per theme with all of its variables. A theme or house
+//            says under its name what is inside (ui/categories.js); a theme of one variable is that variable's row
 //   A category with parts (a series others name as `parent`, e.g. Health facilities: Hospitals, Clinics...) is a
 //   variable like any other, with its parts in a sub-list under it (Tree) or in a column of their own (Columns).
 //   Columns  the same catalogue as drill columns, left to right: Category > State or Theme >
@@ -12,6 +13,7 @@ import { esc, escName, escChar, breakAfter, periodLabel } from '../scales.js';
 import { allSeries, seriesById, partsOf, yearLabel, markOf } from '../lens.js';
 import { units } from '../data/units.js';
 import { SCOPE, auditBadge } from '../data/env.js';
+import { houseText, rowName, exampleName, examples, isVoteShare } from './categories.js';
 
 let CTX = null;
 let root = null;
@@ -169,7 +171,7 @@ export function toggleExplorer() {
 // ------------------------------------------------------------------------------------------------
 function pick(id, viaKey) {
   closeExplorer();
-  CTX.act.pickVar(id);
+  if (CTX.poc?.bar) CTX.poc.bar.pick(id); else CTX.act.pickVar(id); // the map bar's way keeps an election's year and seats in step
   // the lens bar redraws its button after the store flushes: focus the new one
   if (viaKey) setTimeout(() => document.getElementById('varBtn')?.focus(), 0);
 }
@@ -262,6 +264,8 @@ function coverage(s) {
       if (own?.label) c = { kind: 'part', label: own.label, title: own.areas?.length ? `Covers ${own.areas.join(', ')} only` : `Covers ${own.label} only` };
       else if (x.states?.length) {
         const names = x.states.map(stateLabel);
+        // an all-India layer (data/nation.js) that colours every state
+        if (x.nation && names.length === units()?.state.length) { COV.set(x.id, { kind: 'all', label: `All ${SCOPE.name}`, title: `Covers all of ${SCOPE.name}` }); continue; }
         c = { kind: 'state', label: names.length > 2 ? `${names.length} states` : names.join(', '), title: `Covers ${names.join(', ')} only` };
       } else if (x.sparse) {
         const ci = bySparse.get(x.sparse);
@@ -276,7 +280,7 @@ function coverage(s) {
 
 function haystack(s) {
   const cov = coverage(s);
-  return [s.label, s.id, s.group, seriesById(s.parent)?.label, s.note, unitOf(s), cov.label, cov.title, ...(s.aka || []), ...(s.menu || []), ...(s.states || []).map(stateLabel)].join(' ').toLowerCase();
+  return [s.label, s.id, s.group, seriesById(s.parent)?.label, s.note, unitOf(s), cov.label, cov.title, ...(s.aka || []), ...(s.menu || []), inElections(s) && s.menu[2] !== 'Lok Sabha' ? 'assembly vidhan sabha vs' : '', ...(s.states || []).map(stateLabel)].join(' ').toLowerCase();
 }
 /** Whether a variable answers a search: every term is somewhere in its name, id, theme, category, note, other names or places. */
 export const matches = (s, terms) => !terms.length || terms.every((t) => haystack(s).includes(t));
@@ -323,7 +327,6 @@ function catalog() {
   const all = allSeries();
   if (CAT && CAT_N === all.length) return CAT;
   const headline = (CTX.cfg.featured || []).map(seriesById).filter((s) => s && !inElections(s));
-  const head = new Set(headline.map((s) => s.id));
   const states = new Map();
   const themes = new Map();
   for (const s of all) {
@@ -336,21 +339,23 @@ function catalog() {
       const h = t.houses.get(house);
       if (!h.has(sub)) h.set(sub, []);
       h.get(sub).push(s);
-    } else if (!head.has(s.id)) {
+    } else {
       if (!themes.has(s.group)) themes.set(s.group, []);
       themes.get(s.group).push(s);
     }
   }
-  // houses A–Z (Assembly, Lok Sabha); in a house the hexagon series first (the house's own list, then its named
+  // the state's own house first, then the Lok Sabha; in a house the hexagon series first (the house's own list, then its named
   // hexagon lists A–Z, e.g. "Electors by group"), then the results lists ("<year> results") latest first
   const rank = ([k, ss]) => (k === '' ? 0 : hexList(ss) ? 1 : 2);
   for (const t of states.values()) {
-    t.houses = new Map([...t.houses.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    t.houses = new Map([...t.houses.entries()].sort((a, b) => (a[0] === 'Lok Sabha') - (b[0] === 'Lok Sabha') || a[0].localeCompare(b[0]))
       .map(([h, subs]) => [h, new Map([...subs.entries()].sort((a, b) => rank(a) - rank(b) || (rank(a) === 1 ? a[0].localeCompare(b[0]) : b[0].localeCompare(a[0]))))]));
     t.n = [...t.houses.values()].reduce((a, subs) => a + [...subs.values()].reduce((b, ss) => b + ss.length, 0), 0);
   }
   const themeList = [...themes.entries()].sort((a, b) => groupRank(a[0]) - groupRank(b[0]) || a[0].localeCompare(b[0]));
-  CAT = { states, headline, themes: new Map(themeList), nEl: [...states.values()].reduce((a, t) => a + t.n, 0) };
+  // a theme's featured variables first: they lead its list and its examples
+  for (const ss of themes.values()) ss.sort((a, b) => headline.includes(b) - headline.includes(a));
+  CAT = { states, headline, themes: new Map(themeList), nFeat: [...themes.values()].reduce((a, ss) => a + ss.length, 0), nEl: [...states.values()].reduce((a, t) => a + t.n, 0) };
   CAT_N = all.length;
   return CAT;
 }
@@ -369,7 +374,7 @@ const hexList = (ss) => ss.some((s) => !s.unit_levels);
 const subLabel = (sub, ss) => sub || yearsOf(ss);
 const houseLabel = (st, hk) => {
   const [house, sub] = hk.split(SEP);
-  return `${house} ${subLabel(sub, catalog().states.get(st)?.houses.get(house)?.get(sub) || [])}`;
+  return `${houseText(house)} ${subLabel(sub, catalog().states.get(st)?.houses.get(house)?.get(sub) || [])}`;
 };
 const themeLabel = (k) => (k === HEADLINE ? 'Headline' : k);
 
@@ -379,7 +384,6 @@ function pathOf(id) {
   const s = seriesById(id);
   if (!s) return [];
   if (inElections(s)) return ['el', s.menu[1], houseKey(s.menu[2], s.menu[3] || '')];
-  if (catalog().headline.includes(s)) return ['feat', HEADLINE];
   const top = topOf(s);
   return ['feat', s.group, ...(partsOf(top.id).length ? [top.id] : [])];
 }
@@ -402,11 +406,20 @@ function render() {
   footEl.innerHTML = `<span><kbd>↑</kbd><kbd>↓</kbd>${cols ? '<kbd>←</kbd><kbd>→</kbd>' : ''} move</span><span><kbd>Enter</kbd> ${cols ? 'open / show' : 'show on map'}</span><span><kbd>Esc</kbd> ${ui.view === 'cols' && ui.terms.length ? 'clear search' : 'close'}</span><span class="ex-foot-r">${n} variables</span>`;
 }
 
-function rowHTML(s, st, { within = false } = {}) {
+/** A category's examples, as wide as its line in the list allows. */
+function exLine(ss, less) {
+  const top = tops(ss);
+  const names = [...top, ...ss.filter((s) => !top.includes(s))].map((s) => (isVoteShare(s) ? 'Vote share' : exampleName(s.label)));
+  return `<small class="ex-eg">${examples(names, (bodyEl.clientWidth || 700) - less)}</small>`;
+}
+/** An election house's variables, the measures ahead of the parties' shares. */
+const leadFirst = (ss) => [...ss].sort((a, b) => /^leading/i.test(b.label) - /^leading/i.test(a.label));
+
+function rowHTML(s, st, { within = false, theme = '', heads = [] } = {}) {
   const on = st.var === s.id;
   const yr = years(s);
   return `<button class="ex-row${on ? ' on' : ''}" data-v="${esc(s.id)}"${on ? ' aria-current="true"' : ''}>
-    <span class="ex-l"><span class="ex-lt">${within && s.parent ? `<span class="ex-in">${hl(topOf(s).label)} › </span>` : ''}${hl(s.label)}</span>${yr ? `<span class="ex-y">${esc(yr)}</span>` : ''}</span>
+    <span class="ex-l"><span class="ex-lt">${within && s.parent ? `<span class="ex-in">${hl(topOf(s).label)} › </span>` : ''}${hl(rowName(s.label, heads))}</span>${theme ? `<span class="ex-y">${esc(theme)}</span>` : ''}${yr ? `<span class="ex-y">${esc(yr)}</span>` : ''}</span>
     <span class="ex-meta">${covBadge(s)}${auditBadge(s)}${resChips(s)}</span>
   </button>`;
 }
@@ -425,9 +438,9 @@ function renderTree() {
   const curVar = seriesById(st.var);
   const has = (ss) => ss.some((s) => s.id === st.var);
   // a category's row, then its parts in a sub-list
-  const family = (s) => {
+  const family = (s, g) => {
     const parts = partsOf(s.id);
-    if (!parts.length) return row(s);
+    if (!parts.length) return rowHTML(s, st, { heads: [g] });
     const nk = `Kinds/${s.id}`;
     return `${row(s)}<details class="ex-g4 ex-kinds" data-node="${esc(nk)}"${open(nk, has(parts)) ? ' open' : ''}><summary>${parts.length} kinds</summary>${parts.map(row).join('')}</details>`;
   };
@@ -445,22 +458,22 @@ function renderTree() {
       const hk = `${nodeKey}/${house}`;
       const plain = subs.get('') || [];
       const nested = [...subs.entries()].filter(([k]) => k);
-      return `<details class="ex-g3" data-node="${esc(hk)}"${open(hk, stName === here || varIn(stName, house)) ? ' open' : ''}><summary>${esc(house)}<small>${esc(yearsOf(plain))}</small></summary>
+      return `<details class="ex-g3" data-node="${esc(hk)}"${open(hk, varIn(stName, house)) ? ' open' : ''}><summary><span class="ex-st">${esc(houseText(house))}${exLine(leadFirst([...subs.values()].flat()), 230)}</span><small>${esc(yearsOf(plain))}</small></summary>
           ${plain.map(row).join('')}${nested.map(([k, ss]) => {
         const nk = `${hk}/${k}`;
-        return `<details class="ex-g4" data-node="${esc(nk)}"${open(nk, has(ss)) ? ' open' : ''}><summary>${esc(k)}<small>${ss.length}</small></summary>${ss.map(row).join('')}</details>`;
+        return `<details class="ex-g4" data-node="${esc(nk)}"${open(nk, has(ss)) ? ' open' : ''}><summary>${esc(k)}<small>${ss.length}</small></summary>${ss.map((s) => rowHTML(s, st, { heads: [k] })).join('')}</details>`;
       }).join('')}</details>`;
     }).join('')}</details>`;
   }).join('')}</details>` : '';
 
-  // Featured: the headline variables, then a sub-list per theme
-  const nFeat = C.headline.length + [...C.themes.values()].reduce((a, ss) => a + ss.length, 0);
+  // Featured: the headline variables (each also stands in its theme), then a sub-list per theme
   const featured = `<details class="ex-g ex-lv-ft" data-node="Featured"${open('Featured', true) ? ' open' : ''}>
-      <summary><span class="ex-gt">Featured</span><small>${nFeat}</small></summary>
-      ${C.headline.map(row).join('')}
+      <summary><span class="ex-gt">Featured</span><small>${C.nFeat}</small></summary>
+      ${C.headline.length ? `<details class="ex-g2 ex-theme" data-node="Featured/${HEADLINE}"${open(`Featured/${HEADLINE}`, false) ? ' open' : ''}><summary><span class="ex-st">Headline${exLine(C.headline, 110)}</span><small>${C.headline.length}</small></summary>${C.headline.map(row).join('')}</details>` : ''}
       ${[...C.themes.entries()].map(([g, ss]) => {
+    if (ss.length === 1) return `<div class="ex-theme">${rowHTML(ss[0], st, { theme: g })}</div>`;
     const nk = `Featured/${g}`;
-    return `<details class="ex-g2 ex-theme" data-node="${esc(nk)}"${open(nk, has(ss)) ? ' open' : ''}><summary>${esc(g)}<small>${ss.length}</small></summary>${tops(ss).map(family).join('')}</details>`;
+    return `<details class="ex-g2 ex-theme" data-node="${esc(nk)}"${open(nk, has(ss)) ? ' open' : ''}><summary><span class="ex-st">${esc(g)}${exLine(ss, 110)}</span><small>${ss.length}</small></summary>${tops(ss).map((s) => family(s, g)).join('')}</details>`;
   }).join('')}</details>`;
 
   bodyEl.innerHTML = `<div class="ex-sec ex-toprow">${noneRow(st)}</div>${elections}${featured}`;
@@ -478,11 +491,10 @@ function renderSearch() {
   const el = stateOrder().order.map((stName) => [...C.states.get(stName).houses.entries()].map(([house, subs]) => [...subs.entries()].map(([k, ss]) => {
     const m = ss.filter((s) => matches(s, terms));
     nEl += m.length;
-    return sub(`${stName} · ${house} ${subLabel(k, ss)}`, m);
+    return sub(`${stName} · ${houseText(house)} ${subLabel(k, ss)}`, m);
   }).join('')).join('')).join('');
-  const head = C.headline.filter((s) => matches(s, terms));
-  let nFt = head.length;
-  const ft = sub('Headline', head) + [...C.themes.entries()].map(([g, ss]) => {
+  let nFt = 0;
+  const ft = [...C.themes.entries()].map(([g, ss]) => {
     const m = ss.filter((s) => matches(s, terms));
     nFt += m.length;
     return sub(g, m);
@@ -505,7 +517,7 @@ function columns(path = ui.path) {
   cols.push({ title: 'Category', lv: 1, rows: [
     item('none', NONE_LABEL, { v: 'none', on: st.var === 'none' }),
     item('el', 'Elections', { n: `${C.states.size} states`, next: true }),
-    item('feat', 'Featured', { n: `${C.headline.length + [...C.themes.values()].reduce((a, ss) => a + ss.length, 0)}`, next: true }),
+    item('feat', 'Featured', { n: `${C.nFeat}`, next: true }),
   ] });
   const [c0, c1, c2] = path; // feat: theme, then a category of the theme that has parts
   if (c0 === 'none') p.push('none');
@@ -518,7 +530,7 @@ function columns(path = ui.path) {
       p.push(c1);
       const rows = [];
       for (const [house, subs] of t.houses) {
-        rows.push({ head: house });
+        rows.push({ head: houseText(house) });
         for (const [k, ss] of subs) rows.push(item(houseKey(house, k), subLabel(k, ss), { n: `${ss.length}`, tag: hexList(ss) ? 'Hexagons' : '', next: true }));
       }
       cols.push({ title: 'House · year', lv: 3, rows });
@@ -530,7 +542,7 @@ function columns(path = ui.path) {
     p.push('feat');
     const rows = [];
     if (C.headline.length) rows.push(item(HEADLINE, 'Headline', { n: `${C.headline.length}`, next: true }));
-    for (const [g, ss] of C.themes) rows.push(item(g, g, { n: `${ss.length}`, next: true }));
+    for (const [g, ss] of C.themes) rows.push(item(g, g, { n: `${ss.length}`, next: true, eg: ss }));
     cols.push({ title: 'Theme', lv: 2, rows });
     const ss = c1 === HEADLINE ? C.headline : C.themes.get(c1);
     if (ss?.length) {
@@ -585,14 +597,14 @@ function renderCols() {
   const colHTML = (c, i) => {
     const sel = path[i];
     let body;
-    if (c.vars) body = c.vars.map((s) => rowHTML(s, st).replace('class="ex-row', `data-c="${i}" class="ex-row ex-ci`)).join('');
+    if (c.vars) body = c.vars.map((s) => rowHTML(s, st, { heads: path[0] === 'feat' && path[1] !== HEADLINE ? [path[1]] : [s.menu?.[3]] }).replace('class="ex-row', `data-c="${i}" class="ex-row ex-ci`)).join('');
     else {
       body = c.rows.map((r) => {
         if (r.head) return `<h4 class="ex-chd">${esc(r.head)}</h4>`;
         if (r.s) return rowHTML(r.s, st).replace('class="ex-row', `data-c="${i}" class="ex-row ex-ci`);
         const on = r.k === sel;
         return `<button class="ex-ci${on ? ' sel' : ''}${r.on ? ' on' : ''}" data-c="${i}" data-k="${esc(r.k)}"${r.v ? ` data-v="${esc(r.v)}"` : ''}${on ? ' aria-selected="true"' : ''}>
-          <span class="ex-cit">${escName(r.label)}${r.here ? '<em class="ex-here">here</em>' : ''}${r.tag ? `<span class="ex-tag${r.tag === 'Hexagons' ? '' : ' u'}">${esc(r.tag)}</span>` : ''}</span>
+          <span class="ex-cit">${escName(r.label)}${r.here ? '<em class="ex-here">here</em>' : ''}${r.tag ? `<span class="ex-tag${r.tag === 'Hexagons' ? '' : ' u'}">${esc(r.tag)}</span>` : ''}${r.eg ? exLine(r.eg, isPhone() ? 90 : bodyEl.clientWidth - 112) : ''}</span>
           ${r.n ? `<small>${esc(r.n)}</small>` : ''}${r.next ? '<i class="ex-chev" aria-hidden="true"></i>' : ''}</button>`;
       }).join('');
     }
@@ -649,7 +661,7 @@ function revealCurrent() {
     if (cl) cl.scrollLeft = cl.scrollWidth;
     return;
   }
-  const cur = bodyEl.querySelector('.ex-row.on');
+  const cur = [...bodyEl.querySelectorAll('.ex-row.on')].find((el) => el.getClientRects().length); // the one in an open list
   if (cur) bodyEl.scrollTop = Math.max(0, cur.getBoundingClientRect().top - bodyEl.getBoundingClientRect().top - bodyEl.clientHeight / 3);
 }
 

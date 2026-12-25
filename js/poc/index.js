@@ -6,10 +6,12 @@
 import { SCOPE } from '../data/env.js';
 import { unit, units } from '../data/units.js';
 import { findCell } from '../data/hexstore.js';
-import { lensOf } from '../lens.js';
-import { buildModel, setState, many, homeState } from './model.js';
+import { lensOf, allSeries, seriesById } from '../lens.js';
+import { nationPart } from '../data/nation.js';
+import { fillStates } from '../data/seatfill.js';
+import { buildModel, setState, many, homeState, model, seriesFor } from './model.js';
 import { initBar, barPref, resetPref, render as renderBar } from './bar.js';
-import { initPolitics, render as renderPolitics } from './politics.js';
+import { initPolitics, staysClosed, render as renderPolitics } from './politics.js';
 import { initTopics } from './topics.js';
 import { initStories } from './stories.js';
 import { initSeatHex } from './seathex.js';
@@ -81,22 +83,75 @@ function stateInView(st) {
   return s?.menu?.[0] === 'Elections' ? U.state.find((u) => u.key === s.states?.[0]) || null : null;
 }
 
+/**
+ * All India and one state show the same Lok Sabha map: a state opened from the all-India layer goes on with its own
+ * layer (its bar then has all its elections), and from there back to all India with the all-India one, where both
+ * exist. The id of that other layer, or null.
+ */
+function otherScope(st, prev) {
+  const s = lensOf(st).series;
+  if (!s || s.menu?.[0] !== 'Elections') return null;
+  if (s.nation) {
+    const u = st.sel && units().state[homeState(st.sel.level, unit(st.sel))];
+    return (u && nationPart(s, u.key, st.year)?.id) || null;
+  }
+  if (st.sel || !prev?.sel) return null;
+  const all = allSeries();
+  if (/^r_\w+_ge\d{4}_win$/.test(s.id)) return all.find((x) => x.id === 'in_ge_lead' && fillStates(x, s.years[0]).some((f) => s.id.startsWith(`r_${f.el.key}_`)))?.id || null;
+  return all.find((x) => x.nation?.parts.get(st.year)?.some((p) => p.s === s))?.id || null;
+}
+
+/**
+ * The same for a state that the all-India map colours by seat result (data/seatfill.js: Telangana 2014, Andhra Pradesh
+ * 2019 ...): its own official result, {e, party, view} for the bar. Null for a measure that results have no map of
+ * (alliances, votes): the all-India map stays.
+ */
+function ownResult(st) {
+  const s = lensOf(st).series;
+  const u = s?.nation && st.sel && units().state[homeState(st.sel.level, unit(st.sel))];
+  if (!u || !fillStates(s, st.year).some((f) => f.st === u.key)) return null;
+  const party = /^(.+) vote share$/.exec(s.label)?.[1];
+  if (s.id !== 'in_ge_lead' && !party) return null;
+  setState(u);
+  resetPref();
+  const e = model().list.find((x) => x.house === 'ge' && x.year === st.year && x.el);
+  const view = party ? 'share' : 'seats';
+  if (e && seriesFor(e, party || barPref().party, view)) return { e, party: party || barPref().party, view };
+  setState(null);
+  resetPref();
+  return null;
+}
+
 /** India: the bar, topics and politics follow the state in view (a hexagon's own state when no place is selected). */
 function followState(ctx) {
   let t = 0;
   const go = (u) => {
     const view = barPref().view;
+    const was = barPref().e;
+    const lens = lensOf(ctx.S.get());
+    const s = lens.series;
+    const pre = s && !s.results && model().prefixOfId(s.id);
     if (!setState(u)) return;
     const kept = resetPref();
+    if (staysClosed(ctx.S.get())) barPref().e = null; // "back" in the politics panel: its start page stays
     renderBar();
-    // another state's election on the map: show this state's instead, in the same view (seats unless a party was chosen)
-    const s = lensOf(ctx.S.get()).series;
-    if (u && barPref().e && s?.menu?.[0] === 'Elections' && s.states && !s.states.includes(u.key)) ctx.poc.bar?.apply(barPref().e, barPref().party, kept && view ? view : 'seats');
+    // another state's election on the map: show this state's instead: the same house, the same year or the nearest one,
+    // the same measure (leading party, leading alliance, turnout ...), else the same view (seats unless a party was chosen)
+    if (u && barPref().e && s?.menu?.[0] === 'Elections' && s.states && !s.states.includes(u.key)) {
+      const y = lens.year ?? was?.year;
+      const e = was && model().list.filter((x) => x.house === was.house).sort((a, b) => Math.abs(a.year - y) - Math.abs(b.year - y) || b.year - a.year)[0] || barPref().e;
+      const like = pre && view == null && (model().prefixes[e.house] || []).map((p) => seriesById(p + s.id.slice(pre.length))).find((x) => x && (x.years || []).includes(e.year));
+      if (like) { barPref().e = e; ctx.S.set({ var: like.id, year: e.year, mode: 'value', level: e.house === 'ge' ? 'pc' : 'ac' }); } else ctx.poc.bar?.apply(e, barPref().party, view && (kept || view === 'seats') ? view : 'seats');
+    }
     renderPolitics();
     renderPanel();
   };
-  ctx.S.on(['sel', 'hex', 'var', 'year'], async (st) => {
+  ctx.S.on(['sel', 'hex', 'var', 'year'], async (st, prev, changed) => {
     const k = ++t;
+    const twin = changed?.has('sel') && !changed.has('var') && otherScope(st, prev);
+    if (twin) { ctx.S.set({ var: twin, year: st.year }); return; }
+    const own = changed?.has('sel') && !changed.has('var') && !st.hex && ownResult(st);
+    if (own) { ctx.poc.bar.apply(own.e, own.party, own.view); renderBar(); renderPolitics(); renderPanel(); return; }
     if (lensOf(st).series?.nation) { if (setState(null)) { resetPref(); renderBar(); renderPanel(); } renderPolitics(); return; }
     if (st.hex && !st.sel) {
       const c = await findCell(st.hex).catch(() => null);

@@ -1,8 +1,8 @@
 // "Map shows": the one control for what the map shows, bottom centre of the map.
-//   the variable   a button with its name and audit badge; its list is grouped by topic, has a search box at the
-//                  top and "All variables…" (the tree / columns explorer) as its last line
+//   the variable   a button with its name and audit badge; its list (varlist.js) has a folding heading for each
+//                  category, a search box at the top and "All variables…" (the tree / columns explorer) as its last line
 //   the legend     India's own legend element (#legend), moved in here
-//   the years      large steps: every election in order, or the variable's own years
+//   the years      large steps: the elections of each house under its name (VS, LS), or the variable's own years
 //   the view       Seats | Vote share | Swing and a party (elections), else Value | Change
 // Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
@@ -10,9 +10,9 @@
 import { lensOf, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
 import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
-import { openExplorer, matches } from '../ui/explorer.js';
 import { togglePlay, isPlaying } from '../ui/controls.js';
-import { model, many, seriesFor, partiesIn, readLens, sameIn, HOUSE_NAME } from './model.js';
+import { model, many, seriesFor, partiesIn, readLens, sameIn } from './model.js';
+import { initVarList, openVarList, followVarList, pick } from './varlist.js';
 
 let CTX = null;
 let el = null;
@@ -23,6 +23,9 @@ let chosen = false;
 
 const CHEV_L = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>';
 const CHEV_R = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg>';
+/** The houses on the bar: the short name stands once, before that house's years. */
+const HOUSES = [['ae', 'VS', 'Vidhan Sabha'], ['ge', 'LS', 'Lok Sabha']];
+const HOUSE = Object.fromEntries(HOUSES.map(([h, code, name]) => [h, { code, name }]));
 const VIEWS = [['seats', 'Seats'], ['share', 'Vote share'], ['swing', 'Swing']];
 
 export const barPref = () => pref;
@@ -62,6 +65,7 @@ function lead(e, party) {
 export function initBar(ctx) {
   CTX = ctx;
   resetPref();
+  initVarList({ ctx, openPop, closePop, pref });
   el = document.createElement('section');
   el.className = 'poc-bar';
   el.id = 'pocBar';
@@ -77,16 +81,29 @@ export function initBar(ctx) {
     new ResizeObserver(() => fit()).observe(document.getElementById('stage'));
   }
   el.addEventListener('click', onClick);
-  document.addEventListener('pointerdown', (e) => { if (POP && !POP.contains(e.target) && !e.target.closest?.('[data-pp-open]')) closePop(); }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && POP) { e.stopPropagation(); closePop(); } }, true);
-  window.addEventListener('resize', () => closePop());
+  document.addEventListener('pointerdown', (e) => { if (POP && !POP.contains(e.target) && !e.target.closest?.('[data-pp-open], .pp-scrim')) closePop(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && POP) { e.stopPropagation(); closePop(true); } }, true);
+  let wide = window.innerWidth;
+  window.addEventListener('resize', () => { // a phone's keyboard makes the window lower, not narrower: its sheet stays
+    if (!POP?.classList.contains('is-sheet') || window.innerWidth !== wide) closePop();
+    wide = window.innerWidth;
+  });
   // the timer of "play the years" stops a moment after the last year: draw its button again then
   ctx.S.on(['var', 'year', 'mode', 'from', 'density', 'scale'], () => { render(); if (isPlaying()) setTimeout(render, 1500); });
+  // an election chosen by its booths (Layers) while another kind of variable is on the map: the bar and the right panel
+  // take that election too
+  ctx.S.on(['bel'], (st) => {
+    const e = st.bel && !readLens(lensOf(st)) && model().list.find((x) => x.key === st.bel);
+    if (!e || e === pref.e) return;
+    pref.e = e;
+    render();
+    ctx.poc.onElection?.();
+  });
   el.addEventListener('change', (e) => {
     if (e.target.dataset?.pbKind != null) ctx.act.pickVar(e.target.value);
     else if (e.target.dataset?.pbFrom != null) ctx.S.set({ from: +e.target.value });
   });
-  ctx.poc.bar = { apply, setElection, pref, lead, peek };
+  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick };
   // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
   // does the work)
   const bm = document.createElement('button');
@@ -162,13 +179,14 @@ function peek(b) {
 }
 
 function onClick(e) {
-  e.target.closest('.lcov')?.classList.toggle('open'); // phones show the data note's first line until it is tapped
+  const note = e.target.closest('.lcov');   // the data note shows its first sentence until it is opened
+  if (note) { const on = note.classList.toggle('open'), m = note.querySelector('.lcov-m'); if (m) { m.textContent = on ? 'Less' : 'More'; m.setAttribute('aria-expanded', on); } }
   const b = e.target.closest('[data-pb]');
   if (!b || b.disabled) return;
   const M = model();
   const k = b.dataset.pb;
   const lens = lensOf(CTX.S.get());
-  if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else varList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
+  if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
     setElection(M.list[Math.max(0, Math.min(M.list.length - 1, i + (k === 'enext' ? 1 : -1)))]);
   } else if (k === 'etick') setElection(M.list[+b.dataset.i]);
@@ -225,11 +243,16 @@ function bmList(anchor) {
 
 // ---- lists: one fixed layer above everything, opening upward from their button -----------------------------
 let POP = null;
-function closePop() {
+const OPENER = { var: '#pocVarBtn', party: '.pb-party', bm: '#pocBm' };
+/** Close the open list; `back`: the keyboard returns to the button that opened it. */
+function closePop(back = false) {
   if (!POP) return;
+  const kind = POP.dataset.kind;
   POP.remove();
   POP = null;
+  document.querySelector('.pp-scrim')?.remove();
   document.querySelectorAll('[data-pp-open]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+  if (back === true) document.querySelector(OPENER[kind])?.focus({ preventScroll: true });
 }
 function openPop(anchor, kind, html) {
   closePop();
@@ -242,52 +265,20 @@ function openPop(anchor, kind, html) {
   POP = p;
   anchor.setAttribute('aria-expanded', 'true');
   const r = anchor.getBoundingClientRect();
-  p.style.maxHeight = `${Math.max(160, Math.min(window.innerHeight * 0.6, r.top - 14))}px`;
+  if (kind === 'var' && window.innerWidth <= 820) { // a phone: a sheet from the bottom edge (css), the map dimmed behind it
+    p.classList.add('is-sheet');
+    const scrim = document.createElement('div');
+    scrim.className = 'pp-scrim';
+    scrim.addEventListener('click', () => closePop());
+    p.before(scrim);
+    return p;
+  }
+  // the list of variables keeps one height while its headings open and close, so nothing under the pointer jumps
+  if (kind === 'var') p.style.height = `${Math.max(240, Math.min(640, window.innerHeight * 0.76, r.top - 14))}px`;
+  else p.style.maxHeight = `${Math.max(160, Math.min(window.innerHeight * 0.6, r.top - 14))}px`;
   p.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
   p.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - p.offsetWidth - 8, kind === 'party' ? r.right - p.offsetWidth : r.left)))}px`;
   return p;
-}
-
-const varRow = (s, cur, sub = '') => `<button class="pp-i${s.id === cur ? ' on' : ''}" data-pv="${esc(s.id)}" role="option" aria-selected="${s.id === cur}"><span class="pp-n">${escName(s.label)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</button>`;
-/** 1 when every word is in the name itself: those come first in the search (the rest match by theme, note or place). */
-const inName = (s, words) => (words.every((w) => `${s.label} ${(s.aka || []).join(' ')}`.toLowerCase().includes(w)) ? 1 : 0);
-const ALL = '<button class="pp-i pp-all" data-pall data-ex-toggle>All variables…</button>';
-
-function varList(anchor) {
-  const cur = CTX.S.get().var;
-  const M = model();
-  const shown = new Set(); // a variable once, under its first topic
-  const groups = M.topics.map((t) => {
-    const vs = t.vars.map(seriesById).filter((s) => s && !shown.has(s.id));
-    vs.forEach((s) => shown.add(s.id));
-    if (!vs.length) return t.elections && many() ? `<div class="pp-h">${esc(t.title)}</div><div class="pp-none">${M.state ? `No votes on hexagons for ${escName(M.state.name)} yet: use Seats and Vote share in the bar.` : 'Choose a state first: elections are held state by state.'}</div>` : '';
-    const rows = (xs) => xs.map((s) => varRow(s, cur)).join('');
-    if (!t.elections) return `<div class="pp-h">${esc(t.title)}</div>${rows(vs)}`;
-    // elections: the same measure exists for both houses, so each house under its own sub-header
-    const by = new Map();
-    for (const s of vs) { const h = M.houseOfId(s.id) || ''; if (!by.has(h)) by.set(h, []); by.get(h).push(s); }
-    return `<div class="pp-h">${esc(t.title)}</div>${[...by].map(([h, xs]) => `${HOUSE_NAME[h] ? `<div class="pp-sh">${esc(HOUSE_NAME[h])}</div>` : ''}${M.prefixes[h]?.length > 1 ? xs.map((s) => varRow(s, cur, s.group)).join('') : rows(xs)}`).join('')}`;
-  }).join('');
-  const p = openPop(anchor, 'var', `<div class="pp-q"><input type="text" id="pocVarQ" placeholder="Search variables" autocomplete="off" spellcheck="false" aria-label="Search variables" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other"></div><div class="pp-list" role="listbox">${groups}${ALL}</div>`);
-  const list = p.querySelector('.pp-list');
-  const q = p.querySelector('#pocVarQ');
-  q.addEventListener('input', () => {
-    const t = q.value.trim().toLowerCase();
-    if (!t) { list.innerHTML = groups + ALL; return; }
-    const words = t.split(/\s+/);
-    const hits = CTX.cfg.variables.filter((s) => matches(s, words)).sort((a, b) => inName(b, words) - inName(a, words)).slice(0, 60);
-    list.innerHTML = (hits.length ? hits.map((s) => varRow(s, cur, s.group)).join('') : '<div class="pp-none">No variable matches</div>') + ALL;
-  });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') list.querySelector('[data-pv]')?.click(); });
-  p.addEventListener('click', (e) => {
-    const r = e.target.closest('[data-pv], [data-pall]');
-    if (!r) return;
-    closePop();
-    if (r.dataset.pall != null) openExplorer();
-    else if (r.dataset.pv !== CTX.S.get().var) CTX.act.pickVar(r.dataset.pv);
-  });
-  if (window.matchMedia('(pointer: fine)').matches) q.focus();
-  p.querySelector('.pp-i.on')?.scrollIntoView({ block: 'center' });
 }
 
 function partyList(anchor) {
@@ -353,6 +344,9 @@ function options(s, lens, st) {
   return out.join('');
 }
 
+/** An election by its full name: "Vidhan Sabha 2023". */
+const nameOf = (e) => `${HOUSE[e.house].name} ${e.year}`;
+
 export function render() {
   if (!el) return;
   const M = model();
@@ -364,7 +358,7 @@ export function render() {
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
   el.classList.toggle('is-none', lens.none);
-  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${r.e.short}${markOf(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
   let views = '';
   let years = '';
   if (elections) {
@@ -372,20 +366,24 @@ export function render() {
     const on = r?.view || null;
     views = `<div class="seg pb-views" role="group" aria-label="View">${VIEWS.map(([v, l]) => {
       const ok = !!seriesFor(e, pref.party, v);
-      const tip = !ok && v === 'swing' ? ` title="${esc(many() ? `No swing map: it needs this party's votes on hexagons in ${e?.prev ? `both ${e.prev.label} and ${e.label}` : 'an earlier election too'}` : `No ${e?.prev ? e.prev.label : 'earlier election'} figures to compare with`)}"` : '';
+      const tip = !ok && v === 'swing' ? ` title="${esc(many() ? `No swing map: it needs this party's votes on hexagons in ${e?.prev ? `both ${nameOf(e.prev)} and ${nameOf(e)}` : 'an earlier election too'}` : `No ${e?.prev ? nameOf(e.prev) : 'earlier election'} figures to compare with`)}"` : '';
       return `<button data-pb="view" data-v="${v}" class="${on === v ? 'on' : ''}"${ok ? '' : ' disabled'}${tip} aria-pressed="${on === v}">${l}</button>`;
     }).join('')}</div><button class="pb-party" data-pb="party" data-pp-open aria-haspopup="listbox" aria-expanded="false" title="Party"><span class="pb-k">Party</span><span class="pb-pn">${esc(pref.party || '')}</span>${CARET}</button>`;
     // a hexagon view (not seats) of an election whose hexagons carry a mark (e.g. 2013*: India Hex's own estimate)
     // with no view on (e.g. Leading party), the series on the map marks its own house's years
-    const sHouse = { Assembly: 'ae', 'Lok Sabha': 'ge' }[s?.menu?.[2]] || null;
+    const sHouse = s?.menu?.[2] ? (s.menu[2] === 'Lok Sabha' ? 'ge' : 'ae') : null;
     const hexOf = (x) => {
       const f = on && on !== 'seats' ? seriesFor(x, pref.party, on) : null;
       if (f) return seriesById(f.id);
       return !on && s && x.house === sHouse && (s.years || []).includes(x.year) ? s : null;
     };
-    years = `<div class="pb-steps" role="group" aria-label="Elections">${M.list.map((x) => {
+    const step = (x) => {
       const hs = hexOf(x), mk = markOf(hs, x.year);
-      return `<button data-pb="etick" data-i="${x.i}" class="pb-y ${x.house}${x === e ? ' on' : ''}" title="${esc(x.label)}${mk ? ` (${mk} ${esc(hs.mark_note || '')})` : ''}" aria-pressed="${x === e}"><small>${x.house === 'ae' ? 'AS' : 'LS'}</small><b>${x.year}${mk}</b></button>`;
+      return `<button data-pb="etick" data-i="${x.i}" class="pb-y ${x.house}${x === e ? ' on' : ''}" title="${esc(nameOf(x))}${mk ? ` (${mk} ${esc(hs.mark_note || '')})` : ''}" aria-label="${esc(nameOf(x))}" aria-pressed="${x === e}"><b>${x.year}${mk}</b></button>`;
+    };
+    years = `<div class="pb-steps pb-houses${M.list.length > 16 ? ' is-many' : ''}" role="group" aria-label="Elections">${HOUSES.map(([h, code, name]) => {
+      const xs = M.list.filter((x) => x.house === h);
+      return xs.length ? `<div class="pb-house" style="--n:${xs.length}" role="group" aria-label="${name}"><span class="pb-hk" title="${name}" aria-hidden="true">${code}</span><span class="pb-hy">${xs.map(step).join('')}</span></div>` : '';
     }).join('')}</div>`;
   } else if (s) {
     const ys = lens.years || [];
@@ -403,9 +401,16 @@ export function render() {
       years = `<div class="pb-steps pb-stepper"><button data-pb="yprev" class="pb-arrow" aria-label="Earlier year"${i <= 0 || (ch && ys[i - 1] <= lens.from) ? ' disabled' : ''}>${CHEV_L}</button><span class="pb-y on"><b>${esc(yearLabel(s, lens.year))}</b></span><button data-pb="ynext" class="pb-arrow" aria-label="Later year"${i >= ys.length - 1 ? ' disabled' : ''}>${CHEV_R}</button>${since}</div>`;
     } else if (lens.year != null) years = `<div class="pb-steps"><span class="pb-y on pb-only"><b>${esc(yearLabel(s, lens.year))}</b></span></div>`;
   }
+  // the keyboard stays on the button it was on, though the bar is drawn again
+  const at = el.contains(document.activeElement) ? document.activeElement.closest('[data-pb]')?.dataset : null;
+  const again = at && `[data-pb="${at.pb}"]${['i', 'v', 'y'].map((k) => (at[k] != null ? `[data-${k}="${at[k]}"]` : '')).join('')}`;
   el.querySelector('.pb-top').innerHTML = `${chooser}<div class="pb-view">${views}</div>`;
   el.querySelector('.pb-years').innerHTML = years;
   el.querySelector('.pb-years').hidden = !years;
+  if (again) el.querySelector(again)?.focus({ preventScroll: true });
+  // phones: a house's years run in one row that a finger moves; the chosen one is in view
+  for (const row of el.querySelectorAll('.pb-hy')) { const x = row.querySelector('.on'); if (row.scrollWidth > row.clientWidth) row.scrollLeft = x ? x.offsetLeft - row.offsetLeft - (row.clientWidth - x.offsetWidth) / 2 : row.scrollWidth; }
   fit();
   if (POP?.dataset.kind === 'party') closePop();
+  followVarList(); // the open list marks what the map shows now
 }

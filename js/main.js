@@ -20,12 +20,13 @@ import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareV
 import { initSearch } from './ui/search.js';
 import { initPrefetch } from './prefetch.js';
 import { initStatusBar } from './ui/statusbar.js';
-import { initBooths, boothView, boothColour, boothMinZoom, electionById, electionFor, electionOfLens, electionsOf, detailFor } from './booths.js';
+import { initBooths, boothView, boothColour, leadAt, boothMinZoom, electionById, electionFor, electionOfLens, electionsOf, detailFor } from './booths.js';
 import { initMeasure } from './ui/measure.js';
 import { initPanels } from './ui/panels.js';
 import { plainLatLng } from './ui/geo.js';
 import { expandSeries, initResults } from './ui/results.js';
 import { expandNation, nationPart } from './data/nation.js';
+import { seatBehind, seatLine, seatFigures } from './data/seatfill.js';
 import { initHexNames, nameSets, namesOfState, loadNames, nameNow, nameAt } from './data/hexnames.js';
 const EX = () => import('./ui/exporter.js'); // loaded on first export only
 
@@ -609,10 +610,10 @@ function boothTip(kind, f) {
     const x = (p[col.field] + (col.plus ? p[col.plus] ?? 0 : 0)) / col.factor;
     val = `${esc(lens.label)}: <b>${col.field === 'margin_pm' ? `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} pp` : `${(x * 100).toFixed(1)}%`}</b>`;
   } else if (col.kind === 'bloc') {
-    const l = col.label(p.bloc_lead_code);
+    const l = col.label(p);
     val = l ? `Leading alliance: <b>${esc(l)}</b>` : 'No votes';
   } else {
-    const c = el.lead.find((x) => x.code === p.lead_code);
+    const c = leadAt(el, p);
     val = c ? `Leading: <b>${esc(c.label)}</b>` : 'No votes';
   }
   const head = kind === 'pin'
@@ -710,6 +711,8 @@ async function hexInfo(h3id) {
     const vals = await Promise.all(ss.map((s) => hexRaw(cs, s, lens.year)));
     group = { name: gname, year: lens.year, figs: ss.map((s, j) => ({ s, v: vals[j] ? vals[j][0] : NaN, year: lens.year })) };
   }
+  // ... coloured by its seat's official result there: that result, named as the seat's (data/seatfill.js)
+  const seat = scoped && lens.series.nation && !own ? await seatFigures(lens.series, lens.year, c) : null;
   const figs = (await Promise.all(cfg.featured.map(async (id) => {
     const s = seriesById(id);
     const ys = s.res_years[String(c.res)];
@@ -725,7 +728,7 @@ async function hexInfo(h3id) {
     const vals = await Promise.all(ss.map((s) => hexRaw(cs, s, el.year)));
     elect = { el, figs: ss.map((s, j) => ({ s, v: vals[j] ? vals[j][0] : NaN, year: el.year })) };
   }
-  const info = { ...c, area: cs.area, lat, lng, figs, group, elect };
+  const info = { ...c, area: cs.area, lat, lng, figs, group, elect, seat };
   hexInfoCache.set(key, info);
   return info;
 }
@@ -1072,7 +1075,8 @@ function wireMap() {
     if (st.booth) S.set({ booth: null });
     if (p.unit != null) {
       if (st.sel && st.sel.level === st.level && st.sel.id === p.unit) { if (st.hex) S.set({ hex: null }); return; }
-      select(st.level, p.unit);
+      const home = stateFirst(st, p.unit);
+      if (home != null) select('state', home); else select(st.level, p.unit);
     }
   });
 
@@ -1097,11 +1101,23 @@ function wireMap() {
 }
 
 /**
- * With nothing selected, does a click on a hexagon open its card (else it selects the place under it)? Where the
- * home view draws no hexagons (India), any drawn hexagon does; where it does (a state's environment), only once
- * zoomed in a step past the home view, to the next resolution: the first clicks pick places, as on India's.
+ * India: a click opens the state first, with the borders of the level on the map (its Lok Sabha seats) drawn in it;
+ * the next click picks a seat. So from the whole country, and from one open state to another. A seat's neighbour across
+ * a state border is picked as it is. Returns the state's id, or null where the click picks the unit under it.
+ */
+function stateFirst(st, id) {
+  if (SCOPE.env || st.level === 'state') return null;
+  const home = U[st.level][id]?.st;
+  if (home == null || !U.state[home]) return null;
+  return !st.sel || (st.sel.level === 'state' && st.sel.id !== home) ? home : null;
+}
+
+/**
+ * With nothing selected, does a click on a hexagon open its card (else it selects the place under it)? Only once zoomed
+ * in to the next resolution: the first clicks pick places, on India's map (a state) as on a state's environment.
  */
 function hexFirst() {
+  if (!SCOPE.env) return view.map.getZoom() >= (cfg.hex.auto_zoom?.[String(cfg.hex.resolutions[1])] ?? 6.6);
   const z0 = cfg.hex.auto_zoom?.[String(cfg.hex.resolutions[0])];
   const home = view.map.cameraForBounds([[HOME[0], HOME[1]], [HOME[2], HOME[3]]], { padding: homePadding() })?.zoom;
   if (home == null || z0 == null || home < z0) return true;
@@ -1120,7 +1136,11 @@ function hexTipValue(i, lens) {
   const v = tipVals.vals ? tipVals.vals[i] : null;
   if (tipVals.vals && ctx.poc?.naAcs?.(lens)?.has(ctx.cs.a[i])) return `<div class="t3">${esc(naText(lens))}</div>`;
   if (tipVals.vals && !Number.isFinite(v) && (tipVals.vals.na?.[i] || naAcsOf(lens)?.has(ctx.cs.a[i]))) return `<div class="t3">${esc(naText(lens))}</div>`;
-  return v == null ? '' : `<div class="t3"><b>${fmtValue(v, lens)}</b> ${lens.unitLabel}</div>`;
+  if (v == null) return '';
+  // a hexagon coloured by its seat's official result (data/seatfill.js) says whose result it is
+  const at = { s: ctx.cs.s[i], a: ctx.cs.a[i], p: ctx.cs.p[i] };
+  const seat = Number.isFinite(v) && lens.series?.nation && (seatBehind(lens.series, lens.year, at) || (lens.mode === 'change' && seatBehind(lens.series, lens.from, at)));
+  return `<div class="t3"><b>${fmtValue(v, lens)}</b> ${lens.unitLabel}</div>${seat ? `<div class="t2">${esc(seatLine(seat))}</div>` : ''}`;
 }
 
 // ---- menu ------------------------------------------------------------------------------------------

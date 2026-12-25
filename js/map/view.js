@@ -118,9 +118,10 @@ export class MapView {
       // detailed AC outlines in view while booth layers are on (the national layer is simplified)
       if (l === 'ac') m.addLayer({ id: 'line-acd', type: 'line', source: 'acd', layout: { visibility: 'none', 'line-join': 'round' }, paint: {} });
     }
-    m.addLayer({ id: 'sel-casing', type: 'line', source: 'sel', layout: { 'line-join': 'round' }, paint: { 'line-color': 'rgba(0,0,0,0.45)', 'line-width': 6, 'line-blur': 3 } });
-    m.addLayer({ id: 'sel-line', type: 'line', source: 'sel', layout: { 'line-join': 'round' }, paint: { 'line-width': 2.6 } });
-    m.addLayer({ id: 'hexsel-line', type: 'line', source: 'hexsel', paint: { 'line-color': '#7dd3fc', 'line-width': 3 } });
+    m.addLayer({ id: 'sel-casing', type: 'line', source: 'sel', layout: { 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 5, 'line-opacity': 0.92 } }); // the thin white edge of the selected place
+    m.addLayer({ id: 'sel-line', type: 'line', source: 'sel', layout: { 'line-join': 'round' }, paint: { 'line-width': 3 } });
+    m.addLayer({ id: 'hexsel-casing', type: 'line', source: 'hexsel', layout: { 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 5, 'line-opacity': 0.92 } });
+    m.addLayer({ id: 'hexsel-line', type: 'line', source: 'hexsel', layout: { 'line-join': 'round' }, paint: { 'line-width': 3 } });
     // "you are here": accuracy circle, the H7 cell around you (dashed) and the dot
     m.addLayer({ id: 'here-acc', type: 'fill', source: 'here', filter: ['==', ['get', 'k'], 'acc'], paint: { 'fill-color': '#2f7de1', 'fill-opacity': 0.12 } });
     m.addLayer({ id: 'here-acc-line', type: 'line', source: 'here', filter: ['==', ['get', 'k'], 'acc'], paint: { 'line-color': '#2f7de1', 'line-width': 1, 'line-opacity': 0.6 } });
@@ -214,12 +215,15 @@ export class MapView {
       const hw = (w) => ['case', ['boolean', ['feature-state', 'hover'], false], w * k + 1.4, w * k];
       for (const id of l === 'ac' ? ['line-ac', 'line-acd'] : [`line-${l}`]) {
         m.setPaintProperty(id, 'line-color', col);
-        m.setPaintProperty(id, 'line-opacity', Math.min(1, op * this.lineScale));
-        m.setPaintProperty(id, 'line-width', ['interpolate', ['linear'], ['zoom'], 4, hw(w8 * 0.45), 8, hw(w8), 12, hw(w12), 16, hw(w12 * 1.3)]);
+        // the country in view: state borders bold, the seats and districts inside them thin and faint
+        const o = Math.min(1, op * this.lineScale);
+        m.setPaintProperty(id, 'line-opacity', l === 'state' ? o : ['interpolate', ['linear'], ['zoom'], 4.5, o * 0.6, 6.5, o]);
+        m.setPaintProperty(id, 'line-width', ['interpolate', ['linear'], ['zoom'], 4, hw(w8 * (l === 'state' ? 0.75 : 0.34)), 8, hw(w8), 12, hw(w12), 16, hw(w12 * 1.3)]);
         m.setPaintProperty(id, 'line-dasharray', dash && dash.length ? dash : [1, 0]);
       }
     }
     m.setPaintProperty('sel-line', 'line-color', p.selection);
+    m.setPaintProperty('hexsel-line', 'line-color', p.selection);
     m.setPaintProperty('mask-fill', 'fill-color', p.mask);
     m.setPaintProperty('unit-labels', 'text-color', p.label);
     m.setPaintProperty('unit-labels', 'text-halo-color', p.label_halo);
@@ -400,7 +404,7 @@ export class MapView {
     const font = [this.vs ? 'Noto Sans Bold' : 'Noto Sans Medium'];
     m.addLayer({ id: 'catch-fill', type: 'fill', ...C, paint: { 'fill-color': NONE_RGBA, 'fill-opacity': 0 } }, 'z-catch');
     m.addLayer({ id: 'catch-line', type: 'line', ...C, layout: { 'line-join': 'round' }, paint: {} }, 'z-catch');
-    m.addLayer({ id: 'catch-hl', type: 'line', ...C, filter: NOLOC, layout: { 'line-join': 'round' }, paint: { 'line-color': '#ffd166', 'line-width': 2.4 } }, 'z-catch');
+    m.addLayer({ id: 'catch-hl', type: 'line', ...C, filter: NOLOC, layout: { 'line-join': 'round' }, paint: { 'line-color': '#ff8ccb', 'line-width': 2.4 } }, 'z-catch');
     m.addLayer({ id: 'catch-sel', type: 'line', ...C, filter: NOLOC, layout: { 'line-join': 'round' }, paint: { 'line-width': 3 } }, 'z-catch');
     m.addLayer({ id: 'pin-halo', type: 'circle', ...P, paint: { 'circle-radius': PIN_R(1.4), 'circle-color': 'rgba(0,0,0,0.38)', 'circle-blur': 0.5 } }, 'unit-labels');
     m.addLayer({
@@ -408,7 +412,7 @@ export class MapView {
       paint: { 'circle-radius': PIN_R(), 'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 0.9, 17, 1.4] },
     }, 'unit-labels');
     m.addLayer({ id: 'pin-sel', type: 'circle', ...P, filter: NOLOC, paint: { 'circle-radius': PIN_R(3.2), 'circle-color': NONE_RGBA, 'circle-stroke-width': 2.6 } }, 'unit-labels');
-    m.addLayer({ id: 'pin-hl', type: 'circle', ...P, filter: NOLOC, paint: { 'circle-radius': PIN_R(2.6), 'circle-color': NONE_RGBA, 'circle-stroke-color': '#ffd166', 'circle-stroke-width': 2.2 } }, 'unit-labels');
+    m.addLayer({ id: 'pin-hl', type: 'circle', ...P, filter: NOLOC, paint: { 'circle-radius': PIN_R(2.6), 'circle-color': NONE_RGBA, 'circle-stroke-color': '#ff8ccb', 'circle-stroke-width': 2.2 } }, 'unit-labels');
     // several booths at one location: one count badge, on its first booth (the filter lists them, see
     // _markFirstPins); the location's other pins (same point, or a few metres off) carry none
     m.addLayer({

@@ -5,6 +5,7 @@
 // picks in one group mean "any of them"; groups combine), search reads every column, headers sort, and Download gives
 // the rows on show as a spreadsheet (CSV, opens in Excel).
 import { xfetch } from '../data/shards.js';
+import { reword } from '../data/wording.js';
 import { esc } from '../scales.js';
 
 let CTX = null;
@@ -46,7 +47,7 @@ export async function initRegister(ctx, probe = false) {
 
 async function load() {
   if (!REG) {
-    REG = await xfetch(`data/register.json?v=${CTX.cfg.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    REG = await xfetch(`data/register.json?v=${CTX.cfg.version}`).then((r) => (r.ok ? r.json() : null)).then(reword).catch(() => null);
     ROWS = (REG?.variables || []).map((v, i) => ({ v, i, t: v.join(' ').toLowerCase() }));
   }
   return REG;

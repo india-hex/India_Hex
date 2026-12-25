@@ -11,19 +11,21 @@
   // A link opened in a tab that already shows the website changes only the part of the address after "#", and the browser
   // does not load the page again. The modules read that part once, at the start: so load it again. The website's own
   // changes of the address (history.replaceState) do not come here. newURL: a page still starting may already have
-  // written its own view over the link.
+  // written its own view over the link. A step back or forward between the pages of the politics panel (js/poc/politics.js,
+  // which marks them) is not a new link either: the panel follows it itself.
   window.addEventListener('hashchange', (e) => {
+    if (history.state?.ihx) return;
     history.replaceState(null, '', e.newURL);
     location.reload();
   });
 
   // needed at every start: without this list each is found only when the one before it has arrived
   const FIRST = ['main.js', 'data/env.js', 'whole.js', 'data/crypt.js', 'data/shards.js', 'data/hexstore.js', 'data/units.js',
-    'data/nation.js', 'data/hexnames.js', 'store.js', 'lens.js', 'scales.js', 'booths.js', 'prefetch.js', 'map/view.js',
+    'data/wording.js', 'data/alliances.js', 'data/nation.js', 'data/seatfill.js', 'data/partycolours.js', 'data/hexnames.js', 'store.js', 'lens.js', 'scales.js', 'booths.js', 'prefetch.js', 'map/view.js',
     'map/bulkhex.js', 'map/overlays.js', 'ui/panel.js', 'ui/panels.js', 'ui/controls.js', 'ui/explorer.js', 'ui/search.js',
     'ui/results.js', 'ui/statusbar.js', 'ui/measure.js', 'ui/geo.js', 'ui/boothcard.js', 'ui/names.js', 'poc/index.js',
     'poc/bar.js', 'poc/hexled.js', 'poc/model.js', 'poc/politics.js', 'poc/seathex.js', 'poc/stories.js', 'poc/topics.js',
-    'elections/footprint.js'];
+    'poc/varlist.js', 'ui/categories.js', 'elections/footprint.js'];
   // loaded when they are first used
   const LATER = ['map/hexlabels.js', 'poc/boothsearch.js', 'poc/register.js', 'ui/exporter.js', 'ui/namesearch.js'];
   const MARK = 'indiahex.code';

@@ -2,6 +2,7 @@
 // Karnataka POC, whose data sits encrypted in its own data site (crypt.js). The hash key e= picks one.
 // Switching reloads the page: every module reads the config once at boot.
 import '../whole.js';
+import { reword } from './wording.js';
 import { useSession } from './shards.js';
 import { loadVectorStyle } from '../map/overlays.js';
 
@@ -220,6 +221,7 @@ function finish(cfg, app, env) {
   cfg.site.data_credit = [cfg.site.data_credit, ...names.filter((c) => !cfg.site.data_credit?.includes(c))].filter(Boolean).join(' · ');
   cfg.environments = app.environments || [];
   cfg.env = env ? env.id : '';
+  for (const k of ['variables', 'groups', 'results', 'booths', 'boundaries', 'seathex', 'bypolls', 'guide', 'seats']) if (cfg[k]) cfg[k] = reword(cfg[k]);
   Object.assign(SCOPE, { id: cfg.env, name: cfg.scope_name || 'India', bbox: cfg.bbox || INDIA_BBOX, env, locked: !env && !!app.locked, columns: !!env || cfg.features?.columns !== false });
   return cfg;
 }

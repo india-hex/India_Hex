@@ -97,5 +97,6 @@ export function writeHash(state, defaults) {
     p.set(short, s);
   }
   const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
-  history.replaceState(null, '', str ? `#${str}` : location.pathname + location.search);
+  // the entry keeps its mark (poc/politics.js: the page an election was opened from)
+  history.replaceState(history.state, '', str ? `#${str}` : location.pathname + location.search);
 }

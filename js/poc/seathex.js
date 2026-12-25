@@ -81,7 +81,7 @@ function row(st) {
   const u = st.sel?.level === 'ac' ? unit(st.sel) : null;
   let read = '';
   if (mode !== 'off') {
-    if (!u) read = 'Select an Assembly seat to see its hexagons.';
+    if (!u) read = 'Select a Vidhan Sabha seat to see its hexagons.';
     else if (cur?.id === u.id && cur.counts) {
       const c = cur.counts;
       read = mode === 'ctr'

@@ -12,7 +12,7 @@ import { seriesById, lensOf } from '../lens.js';
 let CTX = null;
 let CFG = null;
 const files = new Map();
-const HOUSE = { VS: 'Assembly', LS: 'Lok Sabha' };
+const HOUSE = { VS: 'Vidhan Sabha', LS: 'Lok Sabha' };
 const PALETTE = { BJP: '#E69F00', NDA: '#E69F00', INC: '#0072B2', MGB: '#0072B2', UPA: '#0072B2', 'JD(S)': '#009E73', JSP: '#CC79A7' };
 const GREY = '#999999';
 const TOPN = [3, 4, 5];
@@ -69,7 +69,7 @@ export function electionOnMap(lens) {
 
 export function load(el, level) {
   const path = el.files[level];
-  if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => { files.delete(path); return null; }));   // a lost connection: asked again
   return files.get(path);
 }
 

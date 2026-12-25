@@ -5,7 +5,7 @@ import './whole.js';
 import * as HX from './data/hexstore.js';
 import { periodLabel, scaleKind } from './scales.js';
 import { rawUnitValues } from './data/units.js';
-import { nationValues, nationUnitValues } from './data/nation.js';
+import { nationValues, nationUnitValues, nationStates } from './data/nation.js';
 
 /** A series' values: its own files, or (all-India Lok Sabha, data/nation.js) its states' files joined. */
 const seriesValues = (cs, s, year) => (s.nation ? nationValues(cs, s, year) : HX.values(cs, s, year));
@@ -78,8 +78,8 @@ export function lensOf(st, over = {}) {
     id: s.id, series: s, label: s.label, note: s.note, group: s.group, years, year, from, mode, density,
     pctChange, diverging, kind, ramp: s.ramp, format: density ? 'dec2' : s.format, agg: s.agg, unitLabel,
     categorical, fixedBreaks: mode === 'value' && !density && s.fixed_breaks ? s.fixed_breaks : null,
-    // an all-India layer (data/nation.js): the states with a map in the year(s) shown
-    states: s.nation ? [...new Set([year, from].flatMap((y) => (s.nation.parts.get(y) || []).map((p) => p.st)))] : s.states || null,
+    // an all-India layer (data/nation.js): the states it colours in the year(s) shown
+    states: s.nation ? nationStates(s, [year, from]) : s.states || null,
     caveat: s.caveat || '', naLabel: s.na_label || '',
     title: `${s.label}${density ? ' per km²' : ''}${mode === 'change' ? `, change ${yearLabel(s, from)}–${yearLabel(s, year)}` : year ? `, ${yearLabel(s, year)}` : ''}`,
     markNote: markNote(s, mode === 'change' ? [from, year] : [year]),
@@ -108,6 +108,8 @@ function combine(v, v0, lens, area) {
     out[i] = x;
   }
   if (v.partial || v0?.partial) out.partial = true;
+  // all-India Lok Sabha: a seat's result in one year and the hexagon's own votes in the other are not compared (data/seatfill.js)
+  if (lens.mode === 'change' && (v.seat || v0?.seat)) for (let i = 0; i < v.length; i++) if ((v.seat?.[i] || 0) !== (v0.seat?.[i] || 0)) out[i] = NaN;
   // NA cells (no data) stay flagged through change and density views
   if (v.na || v0?.na) { out.na = new Uint8Array(v.length); for (let i = 0; i < v.length; i++) out.na[i] = (v.na?.[i] || v0?.na?.[i]) ? 1 : 0; }
   return out;

@@ -1,6 +1,7 @@
-// Topic cards and stories in the place panel. A card per topic: its main variables with their
-// value for the place in view (one click puts one on the map) and "All N" for the explorer at that topic. The
-// Elections card works the map bar (Seats, Vote share, Swing). With nothing selected, the stories come first.
+// Topic cards and stories: the "Topics" tab of the place panel (ui/panel.js). A card per topic: its name, how many variables
+// it has and some of them in small letters; opened, its main variables with their value for the place in view (one click
+// puts one on the map) and "All N" for the explorer at that topic. The Elections card works the map bar (Seats, Vote share,
+// Swing). For India, a state or a team environment the stories follow.
 import { panelHook, scopeValue } from '../ui/panel.js';
 import { openExplorer, explorerPath, explorerCount } from '../ui/explorer.js';
 import { rawUnitValues, units } from '../data/units.js';
@@ -8,7 +9,7 @@ import { SCOPE } from '../data/env.js';
 import { lensOf, seriesById, yearLabel } from '../lens.js';
 import { esc, escName, fmtValue, compact } from '../scales.js';
 import { model, many, readLens } from './model.js';
-import { barPref } from './bar.js';
+import { barPref, resetPref } from './bar.js';
 
 let CTX = null;
 let OPEN = ''; // the one open topic (an accordion); all folded at first, so every topic shows at a glance
@@ -41,7 +42,7 @@ export function initTopics(ctx) {
       for (const x of document.querySelectorAll('#panel .pt-story[hidden]')) x.hidden = false;
       b.remove();
     } else if (b.dataset.pst) ctx.poc.stories?.play(b.dataset.pst);
-    else if (b.dataset.pbv) { const p = barPref(); ctx.poc.bar.apply(p.e, p.party, b.dataset.pbv); }
+    else if (b.dataset.pbv) { if (!barPref().e) resetPref(); const p = barPref(); ctx.poc.bar.apply(p.e, p.party, b.dataset.pbv); }
   });
   ctx.poc.openExplorer = () => openExplorer({ focus: false });
 }
@@ -73,12 +74,7 @@ async function topics(st, lens) {
   const M = model();
   if (!M) return '';
   const sel = st.sel && ['state', 'district', 'pc', 'ac'].includes(st.sel.level) ? st.sel : null;
-  // the landing view (the state, no hexagon or booth): topics straight under the place, so every topic shows
-  // without scrolling, then the stories; a chosen place keeps them after its key figures
-  const landing = !st.hex && !st.booth && (!sel || sel.level === 'state');
-  const box = document.getElementById('sec-topics');
-  const anchor = document.getElementById(landing ? 'sec-hero' : 'sec-figs');
-  if (box && anchor && box.previousElementSibling !== anchor) anchor.after(box);
+  const landing = !st.hex && !st.booth && (!sel || sel.level === 'state'); // the stories only here
   const cards = await Promise.all(M.topics.map(async (t) => {
     const at = t.elections ? `el|${electionState()}` : `feat|${t.group}`;
     const n = explorerCount(t.elections ? ['el', electionState()] : ['feat', t.group]);
@@ -86,7 +82,7 @@ async function topics(st, lens) {
     if (t.elections && many() && !M.list.length) { // India, no state in view: the states whose votes are on hexagons
       const keys = new Set(M.cfg.variables.filter((s) => s.menu?.[0] === 'Elections' && s.menu.length === 3).flatMap((s) => s.states || []));
       const us = units().state.filter((u) => keys.has(u.key)).sort((a, b) => a.name.localeCompare(b.name));
-      return `<details class="pt-card pt-el" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, 0, 'choose a state')}
+      return `<details class="pt-card pt-el" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, 0, 'Choose a state')}
         <div class="pt-rows">${us.map((u) => `<button class="pt-row" data-sel="state:${u.id}"><span class="pt-l">${escName(u.name)}</span><span class="pt-v">${ARROW}</span></button>`).join('')}</div></details>`;
     }
     if (t.elections) {
@@ -104,13 +100,15 @@ async function topics(st, lens) {
     return `<details class="pt-card" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, n)}
       <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
   }));
-  const place = sel ? escName(units()[sel.level][sel.id].name) : esc(SCOPE.name);
-  return `<h2 class="h2">Topics<small>${place}</small></h2><div class="pt-grid">${cards.join('')}</div>${landing ? storiesBlock() : ''}`;
+  return `<div class="pt-grid">${cards.join('')}</div>${landing ? storiesBlock() : ''}`;
 }
 
-/** A topic's one-line header: name, how many variables, chevron. */
+/** A topic's header: its name and how many variables it has, under them some of these in small letters. */
 function head(t, n, note = '') {
-  return `<summary class="pt-h" data-ptopic="${esc(t.title)}"><span>${esc(t.title)}</span><small>${note ? `${esc(note)} · ` : ''}${n || t.n || ''} variable${(n || t.n) === 1 ? '' : 's'}</small>${CHEV}</summary>`;
+  const k = n || t.n || 0;
+  const many = `${k} variable${k === 1 ? '' : 's'}`;
+  const some = [...new Set(t.vars.slice(0, 6).map((id) => seriesById(id)?.label).filter(Boolean))].join(', ');
+  return `<summary class="pt-h" data-ptopic="${esc(t.title)}"><span>${esc(t.title)}</span>${k ? `<small title="${many}" aria-label="${many}">${k}</small>` : ''}${CHEV}<small class="pt-ex">${esc(note || some)}</small></summary>`;
 }
 
 function row(x, st) {

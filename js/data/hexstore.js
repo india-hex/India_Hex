@@ -573,9 +573,14 @@ export function values(cs, series, year) {
 /**
  * Several series read into one array, each cell from the series of its own state (all-India layers, data/nation.js):
  * list = [{series, sid: state id, map: category code -> joined code, or null}]; joined: the all-India series. A file that
- * does not load leaves its state without values. Only the chunks a series has are gone through.
+ * does not load leaves its state without values. Only the chunks a series has are gone through. fill(out): colours cells no
+ * series has (data/seatfill.js), before the values are kept.
  */
-export const joinedValues = (cs, list, joined, year) => keep(cs, joined, year, () => joinSets(cs, list, year));
+export const joinedValues = (cs, list, joined, year, fill = null) => keep(cs, joined, year, async () => {
+  const out = await joinSets(cs, list, year);
+  if (fill) await fill(out);
+  return out;
+});
 async function joinSets(cs, list, year) {
   const got = await Promise.all(list.map(({ series }) => codes(cs, series, year).catch(() => null)));
   const out = new Float32Array(cs.n).fill(NaN);

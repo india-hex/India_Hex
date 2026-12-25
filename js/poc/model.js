@@ -11,7 +11,8 @@ import { SCOPE } from '../data/env.js';
 import { units } from '../data/units.js';
 
 const HOUSE = { VS: 'ae', LS: 'ge' };
-export const HOUSE_NAME = { ae: 'Assembly', ge: 'Lok Sabha' };
+/** The house as the website writes it, in texts and in the variables' menus alike (data/wording.js renames the menus' "Assembly"). */
+export const HOUSE_NAME = { ae: 'Vidhan Sabha', ge: 'Lok Sabha' };
 const OTHERS = 'Others';
 
 let M = null;
@@ -45,7 +46,7 @@ function partyOf(label) {
   return m[1];
 }
 
-const MENU_HOUSE = { Assembly: 'ae', 'Lok Sabha': 'ge' };
+const MENU_HOUSE = { Assembly: 'ae', 'Vidhan Sabha': 'ae', 'Lok Sabha': 'ge' };
 export function buildModel(cfg, state = null) {
   const R = cfg.results || { elections: [], prefixes: {} };
   const all = many();
@@ -56,7 +57,7 @@ export function buildModel(cfg, state = null) {
   // India: a state's hexagon elections say their house in their menu (Elections > state > house)
   if (all && state) {
     for (const s of allSeries()) {
-      if (s.results || !isElection(s) || s.menu.length !== 3 || !here(s)) continue;
+      if (s.results || s.nation || !isElection(s) || s.menu.length !== 3 || !here(s)) continue; // nation: the all-India layers
       const h = MENU_HOUSE[s.menu[2]];
       const p = /^[a-z]{2}_(?:[ag]e|vs)_/.exec(s.id)?.[0];
       if (h && p) know(h, p);
@@ -70,7 +71,7 @@ export function buildModel(cfg, state = null) {
   // hexagon vote share series of each house's own list (Elections > state > house), by party: one, or one for each set of series
   const hexShare = { ae: new Map(), ge: new Map() };
   for (const s of allSeries()) {
-    if (s.results || s.unit_levels || !isElection(s) || s.menu.length !== 3 || s.format !== 'pct' || !here(s) || (all && /_bloc_/.test(s.id))) continue;
+    if (s.results || s.nation || s.unit_levels || !isElection(s) || s.menu.length !== 3 || s.format !== 'pct' || !here(s) || (all && /_bloc_/.test(s.id))) continue;
     const h = houseOfId(s.id);
     const p = h && partyOf(s.label);
     if (!p) continue;
@@ -89,7 +90,7 @@ export function buildModel(cfg, state = null) {
   list.forEach((e, i) => {
     e.i = i;
     e.label = `${HOUSE_NAME[e.house]} ${e.year}`;
-    e.short = `${e.house === 'ae' ? 'AS' : 'LS'} ${e.year}`;
+    e.short = `${e.house === 'ae' ? 'VS' : 'LS'} ${e.year}`;
     e.prev = [...list.slice(0, i)].reverse().find((x) => x.house === e.house) || null;
     e.seats = e.key && seriesById(`r_${e.key}_win`) ? `r_${e.key}_win` : null;
     // official seat shares of this election, by party (results series, blocs left out)
@@ -126,12 +127,14 @@ function electionVars() {
 /** The hexagon vote share series of a party for an election: the one that has its year, else the first; undefined without any. */
 export const shareOf = (e, party) => { const l = M.hexShare[e.house].get(party) || []; return l.find((s) => (s.years || []).includes(e.year)) || l[0]; };
 
-/** The same measure as series `id`, in election `e` (e.g. Leading party of the Assembly for the Lok Sabha); null when it has none. */
+/** The same measure as series `id`, in election `e` (e.g. Leading party of the Vidhan Sabha for the Lok Sabha); null when it
+ *  has none. Leading alliance in an election without alliances: its leading party. */
 export function sameIn(id, e) {
   const from = M.prefixOfId(id);
   if (!from) return null;
-  const l = (M.prefixes[e.house] || []).map((p) => seriesById(p + id.slice(from.length))).filter(Boolean);
-  return l.find((s) => (s.years || []).includes(e.year)) || null;
+  const at = (what) => (M.prefixes[e.house] || []).map((p) => seriesById(p + what)).find((s) => s && (s.years || []).includes(e.year)) || null;
+  const what = id.slice(from.length);
+  return at(what) || (what === 'bloc_lead' ? at('lead') : null);
 }
 
 /** The series (and year, start year) that show a party in an election, by view; null when there is none. */

@@ -9,6 +9,7 @@ import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js'
 import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 import { unit, units } from '../data/units.js';
+import { stateNotice, changeNotice } from '../data/nation.js';
 import { nameSets } from '../data/hexnames.js';
 import { boothElections, boothColour, pinless } from '../booths.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
@@ -250,7 +251,7 @@ function boothRows(st) {
   const cur = none ? null : bv?.el?.id;   // no chip is lit for a map without pins
   const chips = `<div class="echips">${states.map((k) => {
     const es = els.filter((e) => e.state === k).sort((a, b) => a.year - b.year);
-    return `<div class="erow"><span>${esc(es[0].state_name)}</span>${es.map((e) => `<button data-k="bel" data-v="${e.id}" class="${e.id === cur ? 'on' : ''}" title="${esc(e.state_name)} ${esc(e.label)}">${e.house === 'Lok Sabha' ? 'LS' : 'AS'} ${e.year}</button>`).join('')}</div>`;
+    return `<div class="erow"><span>${esc(es[0].state_name)}</span>${es.map((e) => `<button data-k="bel" data-v="${e.id}" class="${e.id === cur ? 'on' : ''}" title="${esc(e.state_name)} ${esc(e.label)}">${e.house === 'Lok Sabha' ? 'LS' : 'VS'} ${e.year}</button>`).join('')}</div>`;
   }).join('')}</div>`;
   const anySplit = els.some((e) => e.split);
   const anyCatch = els.some((e) => e.catchments !== false);   // a team environment's booth layers carry no catchments
@@ -306,7 +307,7 @@ function boothLegend(lens, sc) {
   const col = boothColour(el, lens, sc);
   const sameLead = lens && !lens.none && lens.categorical && lens.id === `${el.prefix}lead`;
   const sw = col.kind === 'lead' && !sameLead
-    ? `<div class="cats">${el.lead.map((c) => `<span><i style="background:${c.color}"></i>${esc(c.label)}</span>`).join('')}</div>` : '';
+    ? `<div class="cats">${el.lead.flatMap((c) => (c.of ? el.parties.filter((p) => c.of.includes(p.id)) : [c])).map((c) => `<span><i style="background:${c.color}"></i>${esc(c.label)}</span>`).join('')}</div>` : '';
   return `<div class="lbooth"><b>Booths</b> · ${esc(el.state_name)} ${esc(el.label)}${z < minz ? ` · <span class="zh">zoom in to see them</span>` : ''}${sw}</div>`;
 }
 
@@ -316,16 +317,28 @@ function coverageNote(lens) {
   const c = lens?.series?.coverage;
   if (!c) return '';
   const ys = lens.mode === 'change' ? [lens.from, lens.year] : [lens.year];
-  const xs = ys.map((y) => [y, c[String(y)]]).filter(([, x]) => x);
+  // an all-India layer with a place open whose state is coloured by seat result (data/seatfill.js): that state's words only
+  const { sel } = CTX.S.get();
+  const st = sel && lens.series.nation ? unit({ level: 'state', id: sel.level === 'state' ? sel.id : unit(sel)?.st })?.key : null;
+  if (lens.series.nation && lens.mode === 'change') return `<div class="lnote lcov notice">${esc(changeNotice(lens.series, lens.from, lens.year, st) || changeNotice(lens.series, lens.from, lens.year))}</div>`;
+  const own = (y) => { const message = st && stateNotice(lens.series, y, st); return message ? { warn: 'notice', message } : null; };
+  const xs = ys.map((y) => [y, own(y) || c[String(y)]]).filter(([, x]) => x);
   if (!SCOPE.env && xs.length === 2) { // each year's own sentences, then those both years share, said once
     const [a, b] = xs.map(([, x]) => x.message.split(/(?<=\.) /));
     const both = a.filter((t) => b.includes(t));
-    const own = (k, ts) => { const o = ts.filter((t) => !both.includes(t)); return o.length ? `${xs[k][0]}: ${o.join(' ')} ` : ''; };
+    const only = (k, ts) => { const o = ts.filter((t) => !both.includes(t)); return o.length ? `${xs[k][0]}: ${o.join(' ')} ` : ''; };
     const warn = ['strong', 'notice'].find((w) => xs.some(([, x]) => x.warn === w)) || 'none';
-    if (both.length) return `<div class="lnote lcov ${warn}">${esc(`${xs[0][0]} and ${xs[1][0]}: ${both.join(' ')} ${own(0, a)}${own(1, b)}`.trim())}</div>`;
+    if (both.length) return noteBox(warn, `${xs[0][0]} and ${xs[1][0]}: ${both.join(' ')} ${only(0, a)}${only(1, b)}`.trim());
   }
   return xs
-    .map(([y, x]) => `<div class="lnote lcov ${x.warn === 'strong' || x.warn === 'notice' ? x.warn : 'none'}">${ys.length > 1 ? `${esc(String(y))}: ` : ''}${esc(x.message)}</div>`).join('');
+    .map(([y, x]) => noteBox(x.warn === 'strong' || x.warn === 'notice' ? x.warn : 'none', `${ys.length > 1 ? `${y}: ` : ''}${x.message}`)).join('');
+}
+
+/** The note's first sentence (how much of the vote the map shows); the rest opens with "More". A strong warning is always whole,
+ * and so is every note of a team environment. */
+function noteBox(warn, text) {
+  const cut = SCOPE.env || warn === 'strong' ? -1 : text.search(/(?<=[a-z)%]\.) (?=[A-Z])/);
+  return `<div class="lnote lcov ${warn}">${cut < 0 ? esc(text) : `${esc(text.slice(0, cut))}<span class="lcov-r">${esc(text.slice(cut))}</span> <button type="button" class="lcov-m" aria-expanded="false">More</button>`}</div>`;
 }
 
 export function legendHTML() {
