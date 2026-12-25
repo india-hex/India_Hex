@@ -142,6 +142,7 @@ export function boothColour(el, lens, sc) {
   // (pin_src) keep their lead colours, as before
   const has = (f) => el.fields.booths.includes(f) && (el.fields.catchments.includes(f) || (el.catchments === false && !el.pin_src));
   // a layer may spell a party's stem otherwise than the series (jd_s_pm for ka_ge_jds_share): match without underscores
+  if (field === 'others_pm' && !has(field) && has('oth_pm')) field = 'oth_pm'; // Bihar 2025: 'others' on the hexagons, 'oth' in the pins
   if (field && !has(field)) field = el.fields.booths.find((f) => f.replace(/_/g, '') === field.replace(/_/g, '') && has(f)) || field;
   if (!field || !has(field)) return lead;
   // Others incl. NOTA on the hexagons (the wide layout), NOTA apart in the layer: the pins add it back
