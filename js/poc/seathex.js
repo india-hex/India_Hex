@@ -182,6 +182,9 @@ async function fromHexagons(s, year) {
   let cv = 0; let cw = 0; let sv = 0; let sw = 0;
   for (const c of ctr) { const x = at.get(c); const k = add ? 1 : wOf(c); if (Number.isFinite(x) && Number.isFinite(k)) { cv += x * k; cw += k; } }
   share.forEach((f, c) => { const x = at.get(c); const k = (add ? 1 : wOf(c)) * f; if (Number.isFinite(x) && Number.isFinite(k)) { sv += x * k; sw += k; } });
+  const few = (w) => !add && wt && dn.min && w < dn.min; // too few to say something about the seat (config weight.min)
+  if (few(cw)) cw = 0;
+  if (few(sw)) sw = 0;
   return {
     ctr: cw > 0 ? (add ? cv : cv / cw) : null,
     shr: sw > 0 ? (add ? sv : sv / sw) : null,
