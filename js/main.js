@@ -62,7 +62,29 @@ const DEFAULTS = {
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
 };
-const hash = sanitize(readHash());
+let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
+const hash = sanitize(knownLayers(readHash()));
+
+/**
+ * A link may name a layer that is not here: an old link, or India's link to a place in a team environment. Then the map
+ * shows the same measure under its id here (a series' other names, `aka`), else the layer that took its place (config
+ * "replaced": old id -> id), else no layer, without the year and view chosen for it. The last two are said (linkNote).
+ */
+function knownLayers(h) {
+  const out = { ...h };
+  const here = (id) => {
+    if (id === 'none' || seriesById(id)) return id;
+    const same = cfg.variables.find((s) => s.aka?.includes(id));
+    if (same) return same.id;
+    const next = seriesById(cfg.replaced?.[id]);
+    linkNote ||= next ? `The map layer in this link is no longer in the ${SCOPE.name} data. The map shows “${next.label}” instead.`
+      : `The map layer in this link is not in the ${SCOPE.name} data. Pick another one from the list of variables.`;
+    return next?.id || null;
+  };
+  if (out.var && !(out.var = here(out.var))) for (const k of ['var', 'year', 'mode', 'from', 'density']) delete out[k];
+  if (out.compare?.kind === 'variable') { const id = here(out.compare.value); if (id) out.compare = { ...out.compare, value: id }; else delete out.compare; }
+  return out;
+}
 
 /** Drop URL values this build doesn't know (old or hand-edited links) so they fall back to defaults. */
 function sanitize(h) {
@@ -142,7 +164,10 @@ const rt = ctx.rt;
 // ---- helpers ------------------------------------------------------------------------------------
 const views = () => (ctx.cview ? [view, ctx.cview] : [view]);
 let toastTimer;
-function toast(msg, { spin = false, ttl = 0 } = {}) {
+let toastKept = 0; // until then the message on show stays: notes of what the map is loading neither cover nor clear it
+function toast(msg, { spin = false, ttl = 0, keep = false } = {}) {
+  if (!ttl && Date.now() < toastKept) return;
+  toastKept = keep ? Date.now() + ttl : 0;
   const el = $('#toast');
   clearTimeout(toastTimer);
   if (!msg) { el.hidden = true; return; }
@@ -1309,6 +1334,7 @@ if (S.get().hex) views().forEach((v) => v.setHexSelection(S.get().hex)); // from
 updateCurState();
 renderLens();
 renderTimeline();
+if (linkNote) toast(esc(linkNote), { ttl: 9000, keep: true });
 initPrefetch(ctx);
 // warm the other boundary layers once the first view is done, so they don't compete with it
 const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));

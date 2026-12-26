@@ -292,7 +292,7 @@ export function decorateEnv() {
     `<div class="env-bar">${LOCK}<span class="env-name">${envName(SCOPE.env)}</span><button class="env-link" data-env="">Back to India</button></div>`);
 }
 
-const AUDIT = { Ready: 'ok', 'Use with care': 'care', 'Do not use yet': 'no', 'India Hex': 'ih' };
+const AUDIT = { Ready: 'ok', 'Use with care': 'care', 'Do not use yet': 'no', 'India Hex': 'ih', 'Not rated by the team': 'ih' };
 
 /** The data team's verdict on a variable: for one year when given (audit_by_year), else its overall one; '' when none. */
 export const auditOf = (s, year) => (s ? (year != null && s.audit_by_year?.[String(year)]) || s.audit || '' : '');

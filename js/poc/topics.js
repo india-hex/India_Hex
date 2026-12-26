@@ -96,9 +96,10 @@ async function topics(st, lens) {
         <div class="pt-rows">${views.map(([v, l]) => `<button class="pt-row${r?.view === v ? ' on' : ''}" data-pbv="${v}"><span class="pt-l">${esc(l.trim())}</span><span class="pt-v">${ARROW}</span></button>`).join('')}
         ${extra.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
     }
-    const vals = await Promise.all(t.vars.slice(0, 6).map((id) => value(id, sel)));
-    return `<details class="pt-card" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, n)}
-      <div class="pt-rows">${vals.filter(Boolean).map((x) => row(x, st)).join('')}</div>${all}</details>`;
+    const vals = (await Promise.all(t.vars.slice(0, 6).map((id) => value(id, sel)))).filter(Boolean);
+    // a small topic may also show variables of other topics: its number is then what it shows, and "All 2" is not offered
+    return `<details class="pt-card" data-pt="${esc(t.title)}"${OPEN === t.title ? ' open' : ''}>${head(t, Math.max(n, vals.length))}
+      <div class="pt-rows">${vals.map((x) => row(x, st)).join('')}</div>${n >= vals.length ? all : ''}</details>`;
   }));
   return `<div class="pt-grid">${cards.join('')}</div>${landing ? storiesBlock() : ''}`;
 }
