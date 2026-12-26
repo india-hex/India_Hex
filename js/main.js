@@ -10,7 +10,8 @@ import { initShards, xfetch } from './data/shards.js';
 import * as ENV from './data/env.js';
 import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv, routeFor, setViewSource } from './data/env.js';
 import { initHexStore, cellSet, findCell, chunksFor, manifest, values as hexRaw } from './data/hexstore.js';
-import { loadUnits, unit, LEVEL_FIELD } from './data/units.js';
+import { loadUnits, unit, LEVEL_FIELD, placeOf, placeFromKey, isCombo, idsOf, stateOf, manyOf, childrenOf, watchSelection } from './data/units.js';
+import { initCombine, combinedCells } from './data/combine.js';
 import { initLens, lensOf, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
 import { MapView } from './map/view.js';
 import { loadVectorStyle } from './map/overlays.js';
@@ -46,6 +47,7 @@ expandSeries(cfg); // AC/PC results map series (unit-only) from config.json "res
 if (!SCOPE.env) expandNation(cfg); // all-India Lok Sabha layers: the states' own Lok Sabha hexagon layers, joined in the browser
 initHexStore(cfg.version, cfg.chunks, cfg.hex.res_base);
 initLens(cfg);
+initCombine(cfg);
 initBooths(cfg);
 const geoData = {};
 const fetchGeo = (level) => (geoData[level] ||= xfetch(`data/boundaries/${level}.json?v=${cfg.version}`).then((r) => { if (!r.ok) throw new Error(`${r.status} boundaries/${level}.json`); return r.text(); }));
@@ -58,6 +60,7 @@ initHexNames(cfg);
 const D = cfg.defaults;
 const DEFAULTS = {
   level: D.level, res: D.hex === 'off' || D.hex === 'auto' ? D.hex : +D.hex, scope: D.scope || 'sel', sel: null, hex: null,
+  hexes: [], adding: '', // several hexagons read as one (hex: the one chosen last); more is being added: 'place' | 'hex'
   basemap: D.basemap, overlays: D.overlays || [], var: D.variable || 'none', year: null, mode: 'value', from: null,
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
@@ -100,6 +103,8 @@ function sanitize(h) {
     compare: (v) => !!v && ['year', 'variable', 'basemap'].includes(v.kind),
     view: (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite),
     hex: (v) => typeof v === 'string' && h3.isValidCell(v),
+    hexes: (v) => v.length > 1 && v.includes(h.hex) && v.every((x) => h3.isValidCell(x) && h3.getResolution(x) === h3.getResolution(h.hex)),
+    adding: (v) => v === 'place' ? !!h.sel : v === 'hex' && !!h.hex,
     pins: (v) => ['', 'on', 'off'].includes(v),
     catch: (v) => ['', 'off', 'line', 'fill'].includes(v),
     bel: (v) => v === '' || !!electionById(v),
@@ -133,18 +138,16 @@ let lw0 = DEFAULTS.lw; // boundary widths: the link's, else this browser's last 
 try { const saved = JSON.parse(localStorage.getItem('indiahex.lw') || 'null'); if (saved && typeof saved === 'object') lw0 = { ...lw0, ...saved }; } catch { /* ignore */ }
 
 let sel0 = null;
-if (hash.sel) {
-  const code = (k) => k.split('|', 2).join('|'); // STATE|code: a renamed district keeps it, so its older links still open it
-  const u = U[hash.sel.level]?.find((x) => x.key === hash.sel.key)
-    || (hash.sel.level === 'district' ? U.district.find((x) => code(x.key) === code(hash.sel.key)) : null);
-  if (u) sel0 = { level: hash.sel.level, id: u.id };
-}
+if (hash.sel) sel0 = placeFromKey(hash.sel.level, hash.sel.key); // one place or several; a renamed district is still found
+if (hash.adding === 'place' && !sel0) hash.adding = '';
+if (hash.adding === 'place') hash.level = sel0.level;
 const S = createStore({
   ...DEFAULTS, lw: lw0, ...hash, ...(hash.lw ? { lw: { ...DEFAULTS.lw, ...hash.lw } } : {}), sel: sel0, env: cfg.env,
   here: null, measuring: false,
   opacity: D.opacity ?? 0.72, theme, mask: !!D.dim_outside_selection, labels: true, stateLines: true, hexLines: true, lineScale: 1,
   pinned: pins, panel: 'place', tab: 'ac', filter: '', limit: 50, comparePos: 0.5,
 });
+watchSelection(() => S.get().sel);
 
 const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
 const HOME = SCOPE.bbox; // all of India, or the environment's area
@@ -265,7 +268,7 @@ async function cellsNow(moved) {
   const lens = lensOf(st);
   rt.unitOnly = unitOnly(lens);
   if (rt.unitOnly) { ctx.cs = null; rt.shownRes = null; rt.hexHint = 'no hexagons for this variable · AC and PC results'; return recolour(); }
-  const useView = st.scope === 'view' || !st.sel;
+  const useView = st.scope === 'view' || !st.sel || st.adding === 'hex'; // hexagons can be added from anywhere in view
   let res; let cs = null;
   const fallback = (r) => { let x = r; while (x > cfg.hex.resolutions[0] && !resAvailable(lens, x)) x--; if (x !== r) rt.notice = `${lens.label}${lens.year ? ` ${periodLabel(lens.year, false, lens.series.period)}` : ''} is published down to H${x}`; return x; };
   const viewRes = useView ? (st.res === 'auto' ? autoResForView() : st.res) : null;
@@ -290,7 +293,7 @@ async function cellsNow(moved) {
     const u = unit(st.sel);
     res = fallback(st.res === 'auto' ? autoResForUnit(u) : st.res);
     toast(`Loading H${res} hexagons for ${esc(u.name)}…`, { spin: true });
-    cs = await cellSet(res, u.bbox, { filter: { field: LEVEL_FIELD[st.sel.level], id: st.sel.id }, reuse: ctx.cs });
+    cs = await cellSet(res, u.boxes || u.bbox, { filter: { field: LEVEL_FIELD[st.sel.level], id: st.sel.id, ids: st.sel.ids }, reuse: ctx.cs });
   }
   if (t !== cellTok) return;
   toast('');
@@ -324,9 +327,13 @@ function inSelMask(cs, st) {
   const field = LEVEL_FIELD[st.sel.level];
   if (cs.maskOf?.field === field && cs.maskOf.id === st.sel.id) return cs.maskOf.m; // the same place as before
   const f = cs[field];
-  const id = st.sel.id;
+  const { id, ids } = st.sel;
   const m = new Uint8Array(cs.n);
-  for (let i = 0; i < m.length; i++) m[i] = f[i] === id ? 1 : 0;
+  if (ids) { // several places: the cells of all of them
+    const on = new Uint8Array(Math.max(...ids) + 1);
+    for (const x of ids) on[x] = 1;
+    for (let i = 0; i < m.length; i++) m[i] = on[f[i]] || 0;
+  } else for (let i = 0; i < m.length; i++) m[i] = f[i] === id ? 1 : 0;
   cs.maskOf = { field, id, m };
   return m;
 }
@@ -465,11 +472,13 @@ async function paint(v, lens, st) {
       v.setHexes({ cs, fill: cs && mask ? outlineFill(cs, mask) : null, elev: null, threeD: false, lines: true, version: ++ver });
       if (uvals) {
         const ramp = rampFor(lens);
-        const stId = st.sel ? (st.sel.level === 'state' ? st.sel.id : unit(st.sel).st) : -1;
-        const pool = U[st.level].filter((u) => st.scale === 'india' || stId < 0 || u.st === stId || st.level === 'state').map((u) => uvals[u.id]);
+        const stId = stateOf(st.sel);
+        // several places: one scale over what lies inside them (over the places themselves at their own level)
+        const inside = isCombo(st.sel) && st.scale !== 'india' ? childrenOf(st.sel, st.level).filter((u) => Number.isFinite(uvals[u.id])) : [];
+        const pool = (inside.length > 1 ? inside : U[st.level].filter((u) => st.scale === 'india' || stId < 0 || u.st === stId || st.level === 'state')).map((u) => uvals[u.id]);
         sc = shared || scaleFromValues(pool, lens, ramp);
         if (st.scale === 'india' && sc) sc.rel = false;
-        scopeLabel = `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ` across ${SCOPE.name}`}`;
+        scopeLabel = inside.length > 1 ? `${cfg.boundaries.levels[st.level].label} in the ${unit(st.sel).name}` : `${cfg.boundaries.levels[st.level].label}${stId >= 0 && st.level !== 'state' && st.scale !== 'india' ? ` in ${U.state[stId].name}` : scoped ? ` in ${scopeName(lens)}` : ` across ${SCOPE.name}`}`;
         const colours = new Map();
         // team environments: an election unit with no value has no booth data: drawn and listed as NA
         const naUnits = SCOPE.env && sc && lens.states ? U[st.level].filter((u) => (!scoped || scoped.has(st.level === 'state' ? u.id : u.st)) && (!Number.isFinite(uvals[u.id]) || !!ctx.poc?.naUnit?.(lens, st.level, u))) : [];
@@ -663,7 +672,7 @@ async function updateCurState() {
   const t = ++curTok;
   const st = S.get();
   let s = -1;
-  if (st.sel) s = st.sel.level === 'state' ? st.sel.id : unit(st.sel).st;
+  if (st.sel) s = stateOf(st.sel);
   else if (st.hex) s = (await findCell(st.hex).catch(() => null))?.s ?? -1;
   else if (view.map.getZoom() >= 5) {
     const c = view.map.getCenter();
@@ -682,6 +691,8 @@ async function showSelection() {
   if (!st.sel) { views().forEach((v) => v.setSelection(null, false)); return; }
   const { level, id } = st.sel;
   await ensureGeo(level);
+  if (S.get().sel !== st.sel) return; // another place by now
+  if (isCombo(st.sel)) { showSeveral(st.sel, st.mask); return; }
   const f = outlineOf(level, id);
   rt.selFeat = f;
   views().forEach((v) => v.setSelection(f, st.mask));
@@ -694,9 +705,29 @@ async function showSelection() {
   }).catch(() => {});
 }
 
+/** Several places: all their outlines as one shape, each keeping its own line; in full detail for up to 40 of them. */
+const outlines = new Map(); // `${level}/${id}` -> Promise<geometry or null>
+const DETAILED = 40;
+async function showSeveral(sel, mask) {
+  const polys = (g) => (g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : []);
+  const draw = (gs) => {
+    rt.selFeat = { type: 'Feature', id: 0, properties: {}, geometry: { type: 'MultiPolygon', coordinates: gs.flatMap(polys) } };
+    views().forEach((v) => v.setSelection(rt.selFeat, S.get().mask ?? mask));
+  };
+  const simple = sel.ids.map((id) => outlineOf(sel.level, id)?.geometry);
+  draw(simple);
+  if (sel.ids.length > DETAILED) return;
+  const fine = await Promise.all(sel.ids.map((id) => {
+    const k = `${sel.level}/${id}`;
+    if (!outlines.has(k)) outlines.set(k, xfetch(`data/detail/${k}.json?v=${cfg.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => { outlines.delete(k); return null; }));
+    return outlines.get(k);
+  }));
+  if (S.get().sel?.id === sel.id) draw(fine.map((g, i) => g || simple[i]));
+}
+
 function select(level, id, { fly = true } = {}) {
   const st = S.get();
-  const patch = { sel: { level, id }, hex: null, filter: '', limit: 50, panel: 'place' };
+  const patch = { sel: { level, id }, hex: null, filter: '', limit: 50, panel: 'place', adding: '' };
   if (level === 'state' && st.level === 'state') patch.level = rt.drill || 'ac';
   else if (level !== 'state' && st.level !== level) patch.level = level;
   if (level === 'state') patch.tab = (patch.level || st.level) === 'state' ? 'ac' : (patch.level || st.level);
@@ -706,8 +737,78 @@ function select(level, id, { fly = true } = {}) {
 }
 
 function clearSelection() {
-  S.set({ sel: null, hex: null, panel: 'place', filter: '' });
+  S.set({ sel: null, hex: null, panel: 'place', filter: '', adding: '' });
   fit(HOME, { maxZoom: SCOPE.id ? 7 : 5 });
+}
+
+// ---- several places read as one ----------------------------------------------------------------------
+// "+ Add" beside a place's name: from then on a click on the map, or a search, adds a place of the same level to the one
+// selected, until "Done". Everything on the page reads them together (data/units.js, data/combine.js). The same for
+// hexagons of one size, from a hexagon's card.
+const MOST = { place: 250, hex: 300 };
+const wider = ([w, s, e, n], k) => { const dx = Math.max(e - w, 0.05) * k; const dy = Math.max(n - s, 0.05) * k; return [w - dx, s - dy, e + dx, n + dy]; };
+const inView = ([w, s, e, n]) => { const b = view.map.getBounds(); return w >= b.getWest() && e <= b.getEast() && s >= b.getSouth() && n <= b.getNorth(); };
+const nameOfUnit = (level, id) => { const u = U[level][id]; return `${u.name}${level !== 'state' && U.state.length > 1 ? `, ${U.state[u.st]?.name}` : ''}`; };
+
+function startAdding(what = 'place') {
+  const st = S.get();
+  if (what === 'hex') {
+    if (!st.hex) return;
+    S.set({ adding: 'hex', res: h3.getResolution(st.hex), panel: 'place' }); // hexagons of one size only
+    return;
+  }
+  if (!st.sel) return;
+  rt.levelWas = st.level;
+  S.set({ adding: 'place', level: st.sel.level, hex: null, booth: null, panel: 'place' });
+  fit(wider(unit(st.sel).bbox, 0.6)); // the places around it come into view
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) $('#search')?.focus({ preventScroll: true });
+}
+function stopAdding() {
+  const st = S.get();
+  if (!st.adding) return;
+  // the borders drawn before (a state: its seats; the page may have opened with the adding on, see `ad` in the address)
+  const level = st.adding === 'place' && (rt.levelWas || (st.level === 'state' ? rt.drill || 'ac' : ''));
+  rt.levelWas = null;
+  S.set({ adding: '', ...(level ? { level } : {}) });
+  if (st.adding === 'place' && st.sel) fit(unit(st.sel).bbox);
+}
+function addPlace(level, id) {
+  const st = S.get();
+  const u = U[level]?.[id];
+  if (!u || !st.sel) return;
+  const own = cfg.boundaries.levels[st.sel.level];
+  if (level !== st.sel.level) { toast(`Only ${manyOf(st.sel.level)} can be added here: the list holds one level at a time (${esc(own.label)})`, { ttl: 4500 }); return; }
+  const ids = idsOf(st.sel);
+  if (ids.includes(id)) { toast(`${esc(nameOfUnit(level, id))} is already in the list`, { ttl: 2500 }); return; }
+  if (ids.length >= MOST.place) { toast(`A list holds at most ${MOST.place} places`, { ttl: 3500 }); return; }
+  const sel = placeOf(level, [...ids, id]);
+  S.set({ sel, hex: null, filter: '', limit: 50, panel: 'place' });
+  toast(`Added ${esc(nameOfUnit(level, id))}`, { ttl: 1800 });
+  if (!inView(u.bbox)) fit(wider(unit(sel).bbox, 0.15));
+}
+function removePlace(level, id) {
+  const st = S.get();
+  if (st.sel?.level !== level) return;
+  const sel = placeOf(level, idsOf(st.sel).filter((x) => x !== id));
+  if (!sel) { clearSelection(); return; }
+  S.set({ sel, hex: null, filter: '', limit: 50 });
+  if (!st.adding) fit(unit(sel).bbox);
+}
+async function addHex(h3id) {
+  const st = S.get();
+  const list = st.hexes.length ? st.hexes : [st.hex];
+  if (h3.getResolution(h3id) !== h3.getResolution(st.hex)) { toast(`Only H${h3.getResolution(st.hex)} hexagons can be added here: hexagons of other sizes would overlap them`, { ttl: 4500 }); return; }
+  if (list.includes(h3id)) { toast('That hexagon is already in the list', { ttl: 2500 }); return; }
+  if (list.length >= MOST.hex) { toast(`A list holds at most ${MOST.hex} hexagons`, { ttl: 3500 }); return; }
+  if (!await findCell(h3id)) { toast(`That hexagon is not in this dataset (H6–H8 cells inside ${SCOPE.name} only)`, { ttl: 4000 }); return; }
+  S.set({ hex: h3id, hexes: [...list, h3id], booth: null });
+  const [lat, lng] = h3.cellToLatLng(h3id);
+  if (!view.map.getBounds().contains([lng, lat])) view.map.easeTo({ center: [lng, lat] });
+}
+function removeHex(h3id) {
+  const st = S.get();
+  const list = st.hexes.filter((x) => x !== h3id);
+  S.set(list.length > 1 ? { hexes: list, hex: list.at(-1) } : { hexes: [], hex: list[0] || null });
 }
 
 // ---- hex info (sidebar band) -------------------------------------------------------------------------
@@ -758,7 +859,53 @@ async function hexInfo(h3id) {
   return info;
 }
 
+/**
+ * Several hexagons read as one: {res, n, area, states, figs, group}: the featured figures, and with an election on the map
+ * every figure of it, each put together by its own rule (data/combine.js).
+ */
+async function hexesInfo(ids) {
+  const lens = lensOf(S.get());
+  const cells = (await Promise.all(ids.map((id) => findCell(id)))).filter(Boolean);
+  if (!cells.length) return null;
+  const { res } = cells[0];
+  const cs = cellsOf(cells);
+  const states = [...new Set(cells.map((c) => c.s))];
+  const at = (s) => (s.res_years?.[String(res)] || []);
+  let held = '';   // why the election on the map has no figures for all of them together
+  const figs = (await Promise.all(cfg.featured.map(async (id) => {
+    const s = seriesById(id);
+    const ys = at(s);
+    if (!ys.length) return null;
+    const y = ys.includes(s.default_year) ? s.default_year : ys[ys.length - 1];
+    return { s, v: await combinedCells(s, y, cs), year: y };
+  }))).filter(Boolean);
+  let group = null;
+  if (!lens.none && lens.states) {
+    const key = states.length === 1 ? U.state[states[0]]?.key : null;
+    const own = lens.series.nation && key ? nationPart(lens.series, key, lens.year) : null;
+    // hexagons of several states: only what the all-India map itself shows can be added up
+    const ss = own || (!lens.series.nation && key && lens.states.includes(key)) ? cfg.variables.filter((s) => s.group === (own ? own.group : lens.group) && !s.nation && at(s).includes(lens.year)) : lens.series.nation ? [lens.series] : [];
+    const vals = await Promise.all(ss.map((s) => combinedCells(s, lens.year, cs)));
+    if (!ss.length) held = states.length > 1 ? 'The election on the map was held in one state only, so hexagons of several states have no figures for it together.' : '';
+    else if (states.length > 1 && lens.categorical) held = 'Votes of a party in hexagons of several states: choose its vote share or the votes on the map.';
+    if (ss.length && !(held && lens.categorical)) group = { name: own ? own.group : lens.group, year: lens.year, figs: ss.map((s, i) => ({ s, v: vals[i], year: lens.year })) };
+  }
+  // the variable on the map first, when it is neither a key figure nor in the election's figures
+  const shows = lens.none || lens.states || figs.some((f) => f.s.id === lens.id) || !at(lens.series).includes(lens.year) ? null : lens.series;
+  if (shows) figs.unshift({ s: shows, v: await combinedCells(shows, lens.year, cs), year: lens.year });
+  return { res, n: cells.length, cells, states, held, area: ids.reduce((t, id) => t + h3.cellArea(id, 'km2'), 0), figs, group };
+}
+/** The cells as a set (hexstore.js cellSet), one part each. */
+function cellsOf(cells) {
+  const n = cells.length;
+  const cs = { res: cells[0].res, n, h: cells.map((c) => c.h), parts: cells.map((c, i) => ({ c: c.chunk, idx: [c.i], at: i, n: 1 })) };
+  for (const f of ['s', 'a', 'p', 'd']) cs[f] = Int16Array.from(cells, (c) => c[f]);
+  cs.id = (i) => cs.h[i];
+  return cs;
+}
+
 async function goToHex(h3id, outside = '') {
+  if (S.get().adding === 'hex') { addHex(h3id); return; }
   if (outside && SCOPE.env) { // of a state this environment does not cover: the view of India, with the state and the hexagon chosen
     const res = h3.getResolution(h3id);
     switchEnv('', { sel: `state:${outside}`, hex: { id: h3id, res, at: [{ 6: 9.5, 7: 11.5, 8: 13.5 }[res], ...h3.cellToLatLng(h3id).map((x) => +x.toFixed(5))] } });
@@ -817,6 +964,8 @@ function positionSwipe() {
   bar.style.left = `calc(${pct}% + ${(100 - pct) / 2}% )`;
   bar.style.transform = 'translateX(-50%)';
 }
+/** The hexagons outlined on the map: the one chosen, or all that are read together. */
+const chosenHexes = (st) => (st.hexes.length ? st.hexes : st.hex);
 function mirror() {
   const cv = ctx.cview;
   if (!cv) return;
@@ -830,7 +979,7 @@ function mirror() {
   cv.setLineScale(st.lineScale);
   cv.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
   cv.setSelection(st.sel ? rt.selFeat : null, st.mask);
-  cv.setHexSelection(st.hex);
+  cv.setHexSelection(chosenHexes(st));
   hexLabels?.mirror(cv);
 }
 
@@ -842,7 +991,7 @@ function effectiveOverlays(st, bmId) {
 
 // ---- actions used by UI modules ------------------------------------------------------------------
 ctx.act = {
-  select, clearSelection, goToHex, hexInfo, toast, acOf,
+  select, clearSelection, goToHex, hexInfo, hexesInfo, toast, acOf, addPlace, addHex, stopAdding,
   // seats: for an AC's, PC's or district's own figures. An election on other seats (keyed false) has none, so unless
   // it is on the map or chosen, the state's latest election on the website's seats stands in for it
   electionHere: (stateId, seats = false) => {
@@ -901,7 +1050,7 @@ ctx.act = {
     else if (id === 'png') {
       toast('Preparing image…', { spin: true });
       const lens = lensOf(st);
-      const place = st.sel ? unit(st.sel).name : SCOPE.name;
+      const place = st.sel ? unit(st.sel).full || unit(st.sel).name : SCOPE.name;
       await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
@@ -912,17 +1061,26 @@ ctx.act = {
     const st = S.get();
     if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
     else if (action === 'copy') copyText(location.href, 'Link copied', btn);
+    else if (action === 'add') startAdding('place');
+    else if (action === 'addhex') startAdding('hex');
+    else if (action === 'adddone') stopAdding();
+    else if (action === 'addindia') switchEnv('', { sel: `${st.sel ? `${st.sel.level}:${unit(st.sel).key}` : `state:${U.state[0].key}`}`, adding: true });
+    else if (action === 'drop') removePlace(st.sel?.level, +data.id);
+    else if (action === 'drophex') removeHex(data.id);
+    else if (action === 'clearall') clearSelection();
+    else if (action === 'morechips') { rt.allChips = !rt.allChips; renderPanel(); }
+    else if (action === 'copyhexes') copyText(st.hexes.join('\n'), `${st.hexes.length} hexagon IDs copied`, btn);
     else if (action === 'copyhex') copyText(st.hex, 'Hexagon ID copied', btn);
     else if (action === 'copyname') copyText(`${nameAt(st.hex)?.full ?? ''}\t${st.hex}`, 'Name and hexagon ID copied', btn); // two columns in a spreadsheet
     else if (action === 'copycoord') {
       const text = plainLatLng(+data.lng, +data.lat);
       copyText(text, `Copied ${text}`, btn);
     }
-    else if (action === 'closehex') S.set({ hex: null, here: null });
+    else if (action === 'closehex') S.set({ hex: null, hexes: [], here: null });
     else if (action === 'closebooth') S.set({ booth: null });
     else if (action === 'booth') ctx.act.selectBooth(data.el, data.k, data.id, data.ac);
     else if (action === 'more') S.set({ limit: 100000 });
-    else if (action === 'pin' && st.sel) {
+    else if (action === 'pin' && st.sel && !isCombo(st.sel)) {
       const key = `${st.sel.level}:${st.sel.id}`;
       S.set({ pinned: st.pinned.includes(key) ? st.pinned.filter((p) => p !== key) : [...st.pinned, key].slice(-8) });
     } else if (action === 'unpin') S.set({ pinned: st.pinned.filter((p) => p !== data.pin) });
@@ -963,7 +1121,8 @@ function downloadHexes() {
         geometry: { type: 'Polygon', coordinates: [ring] },
       });
     }
-    EX().then((m) => m.geojson(`${st.sel ? unit(st.sel).key : 'view'}_h${cs.res}`, { type: 'FeatureCollection', features: feats }));
+    const several = isCombo(st.sel) ? { places: st.sel.ids.map((id) => unit({ level: st.sel.level, id }).key) } : null; // which places the file holds
+    EX().then((m) => m.geojson(`${several ? unit(st.sel).name.replace(/\W+/g, '_') : st.sel ? unit(st.sel).key : 'view'}_h${cs.res}`, { type: 'FeatureCollection', ...several, features: feats }));
   });
 }
 
@@ -1060,8 +1219,10 @@ function wireMap() {
     if (p.unit != null) {
       const u = U[st.level][p.unit];
       html += `<div class="t1">${esc(u.name)}</div><div class="t2">${cfg.boundaries.levels[st.level].one}${u.no != null ? ` ${u.no}` : ''}${st.level !== 'state' ? ` · ${esc(U.state[u.st]?.name)}` : ''}</div>`;
+      if (st.adding === 'place') html += `<div class="t2 t-add">${idsOf(st.sel).includes(u.id) ? 'In the list' : 'Click to add'}</div>`;
     }
     if (p.hex != null && ctx.cs) {
+      if (st.adding === 'hex') html += `<div class="t2 t-add">${chosenHexes(st).includes(ctx.cs.id(p.hex)) ? 'In the list' : 'Click to add this hexagon'}</div>`;
       html += `${hexTipName(p.hex)}<div class="t2" style="margin-top:3px" data-hx="${ctx.cs.id(p.hex)}">H${ctx.cs.res} · ${ctx.cs.id(p.hex)}</div>`;
       if (!lens.none) html += hexTipValue(p.hex, lens);
     } else if (p.unit != null && !lens.none) {
@@ -1087,7 +1248,9 @@ function wireMap() {
     const st = S.get();
     if (st.measuring) return; // clicks add ruler points instead of selecting
     const p = pickAt(e.point, st.level);
-    const inSel = p.hex != null && ctx.cs && (st.sel ? ctx.cs[LEVEL_FIELD[st.sel.level]][p.hex] === st.sel.id : p.unit == null || hexFirst());
+    if (st.adding === 'hex') { if (p.hex != null && ctx.cs) addHex(ctx.cs.id(p.hex)); return; }
+    if (st.adding === 'place') { if (p.unit != null) addPlace(st.level, p.unit); return; }
+    const inSel = p.hex != null && ctx.cs && (st.sel ? idsOf(st.sel).includes(ctx.cs[LEVEL_FIELD[st.sel.level]][p.hex]) : p.unit == null || hexFirst());
     // pick order: pin, filled catchment, hexagon, outlined catchment, unit
     const bt = boothTarget(e.point, p.hex != null && inSel);
     if (bt) {
@@ -1096,10 +1259,10 @@ function wireMap() {
       ctx.act.selectBooth(rt.booth.el.id, bt.kind === 'pin' ? 'b' : 'c', bt.kind === 'pin' ? f.uid : f.loc, f.ac_no);
       return;
     }
-    if (p.hex != null && inSel) { S.set({ hex: ctx.cs.id(p.hex), booth: null }); if (isMobile()) $('#side').classList.remove('peek'); return; }
+    if (p.hex != null && inSel) { S.set({ hex: ctx.cs.id(p.hex), hexes: [], booth: null }); if (isMobile()) $('#side').classList.remove('peek'); return; }
     if (st.booth) S.set({ booth: null });
     if (p.unit != null) {
-      if (st.sel && st.sel.level === st.level && st.sel.id === p.unit) { if (st.hex) S.set({ hex: null }); return; }
+      if (st.sel && st.sel.level === st.level && idsOf(st.sel).includes(p.unit)) { if (st.hex) S.set({ hex: null }); return; }
       const home = stateFirst(st, p.unit);
       if (home != null) select('state', home); else select(st.level, p.unit);
     }
@@ -1109,7 +1272,7 @@ function wireMap() {
     const st = S.get();
     updateCurState();
     updateAcDetailSoon();
-    if (st.res !== 'off' && (st.scope === 'view' || !st.sel)) updateCellsSoon(250, true);
+    if (st.res !== 'off' && (st.scope === 'view' || !st.sel || st.adding === 'hex')) updateCellsSoon(250, true);
     if (!st.sel) S.set({ view: [+m.getZoom().toFixed(2), +m.getCenter().lat.toFixed(4), +m.getCenter().lng.toFixed(4)] });
   });
 
@@ -1134,7 +1297,7 @@ function stateFirst(st, id) {
   if (SCOPE.env || st.level === 'state') return null;
   const home = U[st.level][id]?.st;
   if (home == null || !U.state[home]) return null;
-  return !st.sel || (st.sel.level === 'state' && st.sel.id !== home) ? home : null;
+  return !st.sel || (st.sel.level === 'state' && !idsOf(st.sel).includes(home)) ? home : null;
 }
 
 /**
@@ -1247,16 +1410,30 @@ S.on(['level', 'stateLines', 'labels', 'lines'], async (st, prev, changed) => {
 S.on(['sel'], () => { showSelection(); mirror(); });
 // the whole website locked: choosing anything in a state a team environment covers (Karnataka: the POC) opens it in
 // place, with the same keys, so no passphrase is asked (19 Dec 2026, decision 69)
-S.on(['sel'], (st) => {
-  if (SCOPE.env || !SCOPE.locked || !st.sel) return;
+// (several places: only when all of them are there, and not while more are being added)
+S.on(['sel', 'adding'], (st) => {
+  if (SCOPE.env || !SCOPE.locked || !st.sel || st.adding === 'place') return;
   const key = unit(st.sel)?.key;
   const to = routeFor(key, cfg.environments);
   if (to) switchEnv(to.id, { sel: `${st.sel.level}:${key}` });
 });
 S.on(['mask'], (st) => views().forEach((v) => v.setSelection(st.sel ? rt.selFeat : null, st.mask)));
-S.on(['hex'], (st) => views().forEach((v) => v.setHexSelection(st.hex)));
+S.on(['hex', 'hexes'], (st) => {
+  // another hexagon, or none, was chosen elsewhere: the hexagons read together, and the adding, are over
+  if (st.hexes.length && !st.hexes.includes(st.hex)) { S.set({ hexes: [], ...(st.adding === 'hex' ? { adding: '' } : {}) }); return; }
+  if (st.adding === 'hex' && !st.hex) S.set({ adding: '' });
+  views().forEach((v) => v.setHexSelection(chosenHexes(st)));
+});
+S.on(['adding', 'sel', 'level', 'hex', 'booth'], (st) => {
+  // adding ends when the place is given up, a hexagon or booth is opened, or the map goes to another level
+  if (st.adding === 'place' && (!st.sel || st.hex || st.booth || st.level !== st.sel.level)) { S.set({ adding: '' }); return; }
+  document.documentElement.classList.toggle('adding', !!st.adding);
+  ctx.act.searchFor?.(st.adding === 'place' ? st.sel.level : st.adding);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.get().adding && (!e.target.closest?.('input, select, [role="dialog"]') || (e.target.id === 'search' && !e.target.value))) stopAdding(); });
 S.on(['here'], (st) => views().forEach((v) => v.setHere(st.here)));
 S.on(['res', 'scope', 'sel'], () => updateCellsSoon(st0Ready ? 50 : 0));
+S.on(['adding'], (st, prev) => { if ((st.adding === 'hex' || prev.adding === 'hex') && st.scope !== 'view' && st.sel) updateCellsSoon(50); });
 S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'hexLines', 'threeD', 'opacity'], (st) => {
   const lens = lensOf(st);
   if (st.res !== 'off' && !!rt.unitOnly !== unitOnly(lens)) updateCellsSoon(0); // to or from a unit-only series
@@ -1282,7 +1459,7 @@ S.on(['compare'], async (st, prev) => {
 });
 S.on(['comparePos'], positionSwipe);
 S.on(['pinned'], (st) => { try { localStorage.setItem(PINS_KEY, JSON.stringify(st.pinned)); } catch { /* ignore */ } });
-S.on(['sel', 'hex', 'booth', 'panel', 'tab', 'filter', 'limit', 'pinned', 'level', 'bel'], () => renderPanel());
+S.on(['sel', 'hex', 'hexes', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'pinned', 'level', 'bel'], () => renderPanel());
 S.on(['measuring'], (st) => {
   if (!st.measuring) return;
   $('#tip').hidden = true;
@@ -1291,7 +1468,7 @@ S.on(['measuring'], (st) => {
   view.map.getCanvas().style.cursor = '';
 });
 // your own position (Find me) is never written into shareable links
-S.on(null, (st) => writeHash({ ...st, sel: st.sel ? { level: st.sel.level, key: unit(st.sel).key } : null, view: st.sel || st.here ? null : st.view, hex: st.here ? null : st.hex }, DEFAULTS));
+S.on(null, (st) => writeHash({ ...st, sel: st.sel ? { level: st.sel.level, key: unit(st.sel).key } : null, view: st.sel || st.here ? null : st.view, hex: st.here ? null : st.hex, hexes: st.here ? [] : st.hexes }, DEFAULTS));
 }
 
 // ---- start --------------------------------------------------------------------------------------------
@@ -1322,6 +1499,7 @@ view.collapseAttribution();
 wireMap();
 wireMenu();
 subscribe();
+if (st0.adding) { document.documentElement.classList.add('adding'); ctx.act.searchFor?.(st0.adding === 'place' ? st0.sel.level : st0.adding); }
 if (st0.hexNames) showHexNames();
 if (st0.sel) { showSelection(); if (!hash.view) fit(U[st0.sel.level][st0.sel.id].bbox, { duration: 0 }); }
 if (st0.compare) await setCompare(true);
@@ -1330,7 +1508,7 @@ st0Ready = true;
 if (isMobile() && !st0.sel) $('#side').classList.add('peek'); // phones open on the map with a short sheet
 renderPanel(); // sidebar first; hexagons follow
 await updateCells();
-if (S.get().hex) views().forEach((v) => v.setHexSelection(S.get().hex)); // from the link: in the state since the start, so no change draws its outline
+if (S.get().hex) views().forEach((v) => v.setHexSelection(chosenHexes(S.get()))); // from the link: in the state since the start, so no change draws its outline
 updateCurState();
 renderLens();
 renderTimeline();

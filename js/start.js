@@ -20,7 +20,7 @@
   });
 
   // needed at every start: without this list each is found only when the one before it has arrived
-  const FIRST = ['main.js', 'data/env.js', 'whole.js', 'data/crypt.js', 'data/shards.js', 'data/hexstore.js', 'data/units.js',
+  const FIRST = ['main.js', 'data/env.js', 'whole.js', 'data/crypt.js', 'data/shards.js', 'data/hexstore.js', 'data/units.js', 'data/combine.js',
     'data/wording.js', 'data/alliances.js', 'data/nation.js', 'data/seatfill.js', 'data/partycolours.js', 'data/hexnames.js', 'store.js', 'lens.js', 'scales.js', 'booths.js', 'prefetch.js', 'map/view.js',
     'map/bulkhex.js', 'map/overlays.js', 'ui/panel.js', 'ui/panels.js', 'ui/controls.js', 'ui/explorer.js', 'ui/search.js',
     'ui/results.js', 'ui/statusbar.js', 'ui/measure.js', 'ui/geo.js', 'ui/boothcard.js', 'ui/names.js', 'poc/index.js',

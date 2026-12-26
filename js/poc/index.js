@@ -95,7 +95,8 @@ function otherScope(st, prev) {
     const u = st.sel && units().state[homeState(st.sel.level, unit(st.sel))];
     return (u && nationPart(s, u.key, st.year)?.id) || null;
   }
-  if (st.sel || !prev?.sel) return null;
+  // back to all India; also when places of another state are added to the one shown: only Lok Sabha has them together
+  if (st.sel ? homeState(st.sel.level, unit(st.sel)) >= 0 : !prev?.sel) return null;
   const all = allSeries();
   if (/^r_\w+_ge\d{4}_win$/.test(s.id)) return all.find((x) => x.id === 'in_ge_lead' && fillStates(x, s.years[0]).some((f) => s.id.startsWith(`r_${f.el.key}_`)))?.id || null;
   return all.find((x) => x.nation?.parts.get(st.year)?.some((p) => p.s === s))?.id || null;

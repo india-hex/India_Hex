@@ -6,7 +6,9 @@
 //   initResults(ctx)         event wiring (top-N control, switching the map to an election)
 import { esc, compact } from '../scales.js';
 import { xfetch } from '../data/shards.js';
-import { units, unit } from '../data/units.js';
+import { units, unit, isCombo, manyOf } from '../data/units.js';
+import { resultsOf } from '../data/combine.js';
+import { homeState } from '../poc/model.js';
 import { seriesById, lensOf } from '../lens.js';
 
 let CTX = null;
@@ -124,23 +126,24 @@ function shares(u) {
   return out;
 }
 
-async function card(el, level, id) {
-  const f = await load(el, level);
-  const u = f?.u?.[String(id)];
+/** pre: several places read as one, their results added up already: {f, u, pu, prevEl, title, state, verb, notes} */
+async function card(el, level, id, pre = null) {
+  const f = pre ? pre.f : await load(el, level);
+  const u = pre ? pre.u : f?.u?.[String(id)];
   if (!f || !u) return `<section class="rs"><div class="rs-h">${esc(title(el, level))}</div><p class="note">No result for this unit in this election.</p></section>`;
   const seg = f.lead;
   const agg = f.agg;
   const tv = u.tv;
   const N = topN();
   const c = u.c || [];
-  const head = `<div class="rs-h"><span>${esc(title(el, level))}</span><span class="rs-st">${esc(el.state_name)}</span></div>`;
+  const head = `<div class="rs-h"><span>${esc(pre?.title || title(el, level))}</span><span class="rs-st">${esc(pre ? pre.state : el.state_name)}</span></div>`;
   if (!c.length || !tv) {
     return `<section class="rs">${head}<p class="note">No votes recorded${u.note ? `: ${esc(u.note)}` : ''}.</p></section>`;
   }
   // winner and runner-up
   const w = c.find((x) => x[1] === u.w) || [null, u.w || c[0][1], null];
   const r = u.r ? c.find((x) => x !== w && x[1] === u.r) || [null, u.r, null] : null;
-  const verb = seg ? 'led this segment' : agg ? 'led over its ACs' : 'won';
+  const verb = pre ? pre.verb : seg ? 'led this segment' : agg ? 'led over its ACs' : 'won';
   const who = (x) => (x[0] ? `<b>${esc(x[0])}</b> ${partyTag(f, x[1])}` : `<b>${partyTag(f, x[1])}</b>`);
   const margin = u.m != null ? `<div class="rs-m">margin <b>${n(u.m)}</b> votes · <b>${mpp(marginPP(u))}</b>${r ? ` over ${r[0] ? esc(r[0]) : ''} ${partyTag(f, r[1])}` : ''}</div>` : '';
   const win = `<div class="rs-win">${who(w)} <span class="rs-verb">${verb}</span></div>${margin}`;
@@ -157,10 +160,10 @@ async function card(el, level, id) {
   if (u.nota != null) kv.push(['NOTA', `${n(u.nota)} (${pc((100 * u.nota) / tv)})`]);
   const kvs = `<div class="kvs rs-kvs">${kv.map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join('')}</div>`;
   // party shares with the change since the previous election of this house in the state
-  const prevEl = el.prev ? byKey(el.prev) : null;
-  const pf = prevEl ? await load(prevEl, level) : null;
-  const pu = pf?.u?.[String(id)];
-  const mapChanged = prevEl && prevEl.seat_map !== el.seat_map;
+  const prevEl = pre ? pre.prevEl : el.prev ? byKey(el.prev) : null;
+  const pf = prevEl && !pre ? await load(prevEl, level) : null;
+  const pu = pre ? pre.pu : pf?.u?.[String(id)];
+  const mapChanged = prevEl && (pre ? pre.moved : prevEl.seat_map !== el.seat_map);
   const sh = shares(u); const sh0 = mapChanged ? {} : shares(pu);
   const parties = (u.p || []).filter(([p, v]) => p !== 'IND' && v != null && (100 * v) / tv >= 1).slice(0, 8);
   const rest = 100 - parties.reduce((t, [p]) => t + sh[p], 0);
@@ -176,13 +179,75 @@ async function card(el, level, id) {
     return bar(`<span title="${esc(label)}">${esc(label.split(' (')[0])}</span>`, (100 * v) / tv, v, col || GREY);
   }).join('')}</div>` : '';
   // notes: incomplete unit, the seat map's PC where India Hex's own PC layer differs, election gaps
-  const notes = [];
+  const notes = pre ? pre.notes : [];
   if (u.x) notes.push(`<p class="note rs-warn">Incomplete${u.note ? `: ${esc(u.note)}` : ''}.</p>`);
   if (level === 'ac' && u.pc != null) {
     const me = unit({ level: 'ac', id });
     if (me && me.pc !== u.pc) notes.push(`<p class="note">On the seat map this AC is in <button class="rs-link" data-rsel="pc:${u.pc}">${esc(units().pc[u.pc]?.name || '')}</button> PC (the map's PC layer differs here).</p>`);
   }
   return `<section class="rs">${head}${win}${cand}${kvs}${party}${ally}${notes.join('')}</section>`;
+}
+
+// ---- several places read as one ----------------------------------------------------------------------------------
+/** The election on the map as {house, year}, when these places all took part in it; else null. */
+function togetherOn(sel, lens) {
+  if (lens.none) return null;
+  if (lens.series.nation) return { house: 'ge', year: lens.year };
+  const el = electionOnMap(lens);
+  const st = units().state[homeState(sel.level, unit(sel))];
+  return el && st && inState(el, st.key) ? { house: el.house === 'LS' ? 'ge' : 'ae', year: el.year } : null;
+}
+/** The elections places can have together: those of the state they share, or the Lok Sabha years of all India. */
+function heldTogether(sel) {
+  const st = units().state[homeState(sel.level, unit(sel))];
+  if (st) return elections().filter((e) => inState(e, st.key)).map((e) => ({ house: e.house === 'LS' ? 'ge' : 'ae', year: e.year }));
+  return Object.keys(CFG.results.hexled_india || {}).map((y) => ({ house: 'ge', year: +y }));
+}
+const NAME = { ae: HOUSE.VS, ge: HOUSE.LS };
+/** Places whose election has no result here are named, not counted as zero. */
+function without(sel, on) {
+  const off = sel.ids.filter((id) => !on.includes(id)).map((id) => units()[sel.level][id].name);
+  return off.length ? [`<p class="note">Without ${esc(off.slice(0, 4).join(', '))}${off.length > 4 ? ` and ${off.length - 4} more` : ''}: no votes recorded there in this election.</p>`] : [];
+}
+/** Places whose official figures are incomplete: said by name; why, on the card of the place alone. */
+function partly(sel, R) {
+  const xs = R.on.filter((id) => R.rows.some((r) => r.of === id && r.u.x)).map((id) => units()[sel.level][id].name);
+  return xs.length ? [`<p class="note rs-warn">The official figures of ${esc(xs.slice(0, 4).join(', '))}${xs.length > 4 ? ` and ${xs.length - 4} more` : ''} are incomplete for this election. Choose the place alone to read what is missing.</p>`] : [];
+}
+async function togetherCard(sel, { house, year }) {
+  const R = await resultsOf(sel.level, sel.ids, house, year);
+  const t = `${NAME[house]} ${year} · votes added up`;
+  if (!R?.on.length) return `<section class="rs"><div class="rs-h">${esc(t)}</div><p class="note">No votes recorded for these ${esc(manyOf(sel.level))} in this election.</p></section>`;
+  const same = R.y0 && await resultsOf(sel.level, R.on, house, R.y0);
+  const P = same && same.on.length === R.on.length ? same : null;
+  const states = R.one != null ? units().state[R.one].name : `${new Set(sel.ids.map((id) => units()[sel.level][id].st)).size} states`;
+  return card(null, sel.level, sel.id, { f: R.f, u: R.T, pu: P?.T || null, prevEl: P ? { year: R.y0 } : null, moved: false, title: t, state: states, verb: 'has the most votes', notes: [...without(sel, R.on), ...partly(sel, R)] });
+}
+async function togetherLines(sel) {
+  const xs = heldTogether(sel);
+  const latest = ['ae', 'ge'].map((h) => xs.filter((e) => e.house === h).sort((a, b) => b.year - a.year)[0]).filter(Boolean);
+  const rows = await Promise.all(latest.map(async (e) => {
+    const R = await resultsOf(sel.level, sel.ids, e.house, e.year);
+    const el = R?.one != null ? R.rows.find((r) => r.el)?.el : null;
+    const label = `${NAME[e.house]} ${e.year}`;
+    const what = R?.T.w ? `${partyTag(R.f, R.T.w)} has the most votes${R.T.mp != null ? ` · margin ${mpp(R.T.mp)}` : ''}` : 'no result';
+    return `<button class="rs-line" ${el ? `data-rsw="${el.key}"` : `data-rsn="${e.year}"`} title="Show ${esc(label)} on the map"><span class="rs-lk">${esc(label)}</span><span class="rs-lv">${what}</span><span class="rs-go" aria-hidden="true">›</span></button>`;
+  }));
+  return rows.length ? `<section class="rs rs-compact"><div class="rs-h"><span>Election results</span><span class="rs-st">votes added up</span></div>${rows.join('')}</section>` : '';
+}
+async function togetherFigs(sel, lens) {
+  const xs = heldTogether(sel);
+  const e = togetherOn(sel, lens) || xs.sort((a, b) => b.year - a.year || (a.house === 'ae' ? -1 : 1))[0];
+  const R = e && await resultsOf(sel.level, sel.ids, e.house, e.year);
+  if (!R) return [];
+  const { T } = R;
+  const tag = `${NAME[e.house]} ${e.year}`;
+  const big = (x) => (x == null ? null : x >= 1e5 ? compact(x) : n(x));
+  return [
+    { label: 'Electors', txt: big(T.e), unit: 'electors', tag, res: true },
+    { label: R.f.lead ? 'EVM votes' : 'Valid votes', txt: big(T.tv), unit: 'votes', tag, res: true },
+    { label: 'Turnout', txt: T.t == null ? null : pc(T.t), unit: '', tag, res: true },
+  ].filter((x) => x.txt != null);
 }
 
 /** True when the election's seats include this state (undivided Andhra Pradesh: AP and Telangana). */
@@ -216,6 +281,7 @@ export async function resultFigs(sel, lens) {
   if (!CFG?.results) return [];
   const U = units();
   if (!sel && U.state.length === 1) sel = { level: 'state', id: 0 };
+  if (isCombo(sel)) return togetherFigs(sel, lens);
   if (!sel || !['ac', 'pc', 'state'].includes(sel.level)) return [];
   const st = U.state[sel.level === 'state' ? sel.id : unit(sel).st];
   if (!st) return [];
@@ -253,6 +319,7 @@ export async function resultFigs(sel, lens) {
 /** Results for the selected AC or PC (HTML), or '' for other selections and states without results. */
 export async function resultsBlock(st, lens) {
   if (!CFG?.results || !st.sel || !['ac', 'pc'].includes(st.sel.level)) return '';
+  if (isCombo(st.sel)) { const e = togetherOn(st.sel, lens); return e ? togetherCard(st.sel, e) : togetherLines(st.sel); }
   const u = unit(st.sel);
   const stateKey = units().state[u.st]?.key;
   const el = electionOnMap(lens);
@@ -270,7 +337,7 @@ async function rerender() {
 export function initResults(ctx) {
   CTX = ctx;
   document.getElementById('panel').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-rn],[data-rsw],[data-rsel]');
+    const t = e.target.closest('[data-rn],[data-rsw],[data-rsn],[data-rsel]');
     if (!t) return;
     if (t.dataset.rn) {
       try { localStorage.setItem('indiahex.topn', t.dataset.rn); } catch { /* private mode */ }
@@ -278,6 +345,9 @@ export function initResults(ctx) {
     } else if (t.dataset.rsel) {
       const [l, id] = t.dataset.rsel.split(':');
       ctx.act.select(l, +id);
+    } else if (t.dataset.rsn) { // places of several states: the map of all India
+      ctx.act.pickVar('in_ge_lead');
+      ctx.S.set({ year: +t.dataset.rsn });
     } else if (t.dataset.rsw) {
       const el = byKey(t.dataset.rsw);
       if (!el) return;

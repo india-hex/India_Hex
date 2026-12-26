@@ -25,18 +25,19 @@ export function setViewSource(fn) { viewNow = fn; }
  * Go to environment `id` ('' = India), keeping the map where it is (`at`), the boundary level, the hexagon size and the names on hexagons.
  * `sel`: a selection to open there ("ac:KARNATAKA|151|K.R.Pura"), which the map then zooms to; variables are not
  * carried (each environment has its own). `hex`: a hexagon {id, res, at: [zoom, lat, lng]} to select there; the map then
- * opens on it.
+ * opens on it. adding: more places are to be added to `sel` there.
  */
-export function switchEnv(id, { sel = '', hex = null } = {}) {
+export function switchEnv(id, { sel = '', hex = null, adding = false } = {}) {
   const old = new URLSearchParams(location.hash.slice(1));
   const p = new URLSearchParams();
   if (id) p.set('e', id);
   if (sel) p.set('s', sel);
+  if (adding) p.set('ad', 'place');
   const v = hex ? hex.at : sel ? null : viewNow(); // with a selection the other side zooms to it, as a selection does here
   if (v && v.length === 3 && v.every(Number.isFinite)) p.set('at', v.join('/'));
   for (const k of ['l', 'h', 'hn']) if (old.has(k)) p.set(k, old.get(k));
   if (hex) { p.set('h', hex.res); p.set('x', hex.id); }
-  const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
+  const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/').replace(/%3B/gi, ';');
   history.replaceState(null, '', `${location.pathname}${location.search}${str ? `#${str}` : ''}`);
   location.reload();
 }
@@ -53,10 +54,21 @@ export async function lockEnv(id) {
   switchEnv('');
 }
 
-/** The team environment that covers the unit `key` ("KARNATAKA", "KARNATAKA|151|K.R.Pura"): its `state`, or null. */
+/** The keys of an address with one place or several: "KARNATAKA|151;152;KERALA|3" -> each with its state (units.js keysOf). */
+export function keyList(text) {
+  let state = '';
+  return String(text || '').split(';').filter(Boolean).map((k) => {
+    if (k.includes('|')) { state = k.slice(0, k.indexOf('|')); return k; }
+    return state ? `${state}|${k}` : k;
+  });
+}
+
+/** The team environment that covers the unit `key` ("KARNATAKA", "KARNATAKA|151|K.R.Pura"): its `state`, or null. Several places:
+ *  only when it covers them all; with places of other states they are read from the data of all India. */
 export function routeFor(key, environments) {
-  if (!key) return null;
-  return (environments || []).find((e) => e.base && e.state && (key === e.state || key.startsWith(`${e.state}|`))) || null;
+  const keys = keyList(key);
+  if (!keys.length) return null;
+  return (environments || []).find((e) => e.base && e.state && keys.every((k) => k === e.state || k.startsWith(`${e.state}|`))) || null;
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -136,10 +148,12 @@ let LOCKED = null; // the whole website behind one passphrase: the promise of it
   }).catch(() => {}); // openEnv's caller meets the same failure
 })();
 
-/** The team environment that a link into its state opens (s=ac:KARNATAKA|...), when the website is locked; or null. */
+/** The team environment that a link into its state opens (s=ac:KARNATAKA|...), when the website is locked; or null. Not while
+ *  places are being added (ad=): those of other states are still to come. */
 function covering(app) {
-  if (envId() || !app.locked) return null;
-  const s = new URLSearchParams(location.hash.slice(1)).get('s') || '';
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (envId() || !app.locked || p.get('ad')) return null;
+  const s = p.get('s') || '';
   return routeFor(s.slice(s.indexOf(':') + 1), app.environments);
 }
 
@@ -154,7 +168,7 @@ export async function openEnv(app) {
   if (to) {
     const p = new URLSearchParams(location.hash.slice(1));
     p.delete('e');
-    const rest = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
+    const rest = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/').replace(/%3B/gi, ';');
     history.replaceState(null, '', `${location.pathname}${location.search}#e=${encodeURIComponent(to.id)}${rest ? `&${rest}` : ''}`);
     id = to.id;
   }

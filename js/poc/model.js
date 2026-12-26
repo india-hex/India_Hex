@@ -31,8 +31,10 @@ const FORMED_FROM = { TELANGANA: 'ANDHRA PRADESH', LADAKH: 'JAMMU & KASHMIR' };
 /** India: an election is a state's when held in it, or in the undivided state it was formed from (never the other way round). */
 export const heldIn = (e, key) => e.state === key || (!!FORMED_FROM[key] && e.state === FORMED_FROM[key] && (e.states || []).includes(key));
 
-/** The state id whose elections a unit votes in. One Assembly seat of Telangana lies in the units under Andhra Pradesh. */
+/** The state id whose elections a unit votes in. One Assembly seat of Telangana lies in the units under Andhra Pradesh.
+ *  Several places read as one: the state they share, or -1 (then only what all of India votes in together: Lok Sabha). */
 export function homeState(level, u) {
+  if (u.combo) { const [a, ...more] = u.ids.map((id) => homeState(level, units()[level][id])); return more.every((x) => x === a) ? a : -1; }
   if (level === 'state') return u.id;
   if (level === 'ac' && u.name === 'Bhadrachalam (ST)') return units().state.find((s) => s.key === 'TELANGANA')?.id ?? u.st;
   return u.st;

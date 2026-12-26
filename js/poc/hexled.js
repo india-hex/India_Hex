@@ -8,11 +8,13 @@
 // files.hexled (an election without an official result here: results.hexled_only) and, for all India,
 // results.hexled_india[year]; a team's page has the form of before ("v": 1), without the parties of an alliance. `read` makes
 // one form of them. The total is always every hexagon of the place, so the lines add up to it.
-import { units } from '../data/units.js';
+import { units, LEVEL_FIELD } from '../data/units.js';
+import { cellSet } from '../data/hexstore.js';
 import { allSeries, lensOf, markOf, resAvailable } from '../lens.js';
 import { esc, escName } from '../scales.js';
 import { load } from '../ui/results.js';
-import { model, HOUSE_NAME } from './model.js';
+import { nationalOf, slug } from '../data/alliances.js';
+import { model, heldIn, homeState, HOUSE_NAME } from './model.js';
 
 const CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 const RES = [6, 7, 8];
@@ -58,12 +60,75 @@ function hexOnly(e) {
 }
 
 /** The question the block answers for a place in an election; null when it stays out (settings from before these counts). */
-export function ask(e, level, id) {
+export function ask(e, level, id, ids = null) {
   const path = e?.el?.files?.hexled || hexOnly(e) || '';
   const on = layersOf(e);
   if (id == null || (!path && on.length)) return null;
   const s = on.find((x) => markOf(x, e.year));
-  return keep({ path, level, id, year: e.year, on, mark: markOf(s, e.year), markNote: s?.mark_note || '' });
+  return keep({ path, level, id, ids, year: e.year, on, mark: markOf(s, e.year), markNote: s?.mark_note || '' });
+}
+
+/** Several places read as one, of several states, in a Lok Sabha year: the files of their states put together. */
+export function askSeveral(year, level, id, ids) {
+  if (!CTX.cfg.results?.hexled_india?.[String(year)]) return null;
+  return keep({ path: `several|${year}|${level}|${id}`, several: true, level, id, ids, year, mark: '', markNote: '' });
+}
+/** One file for them in the form of all India's: parties joined by name, alliances by their national front. A place whose state
+ *  has no hexagon map that year has its hexagons in "States without a booth map". */
+async function gather(q) {
+  const R = CTX.cfg.results;
+  const parties = new Map(); const blocs = new Map(); const missing = new Set();
+  const at = (m, k, make) => { if (!m.has(k)) m.set(k, make()); return m.get(k); };
+  const rows = Object.fromEntries(RES.map((r) => [r, { n: [0, 0, 0, 0], led: new Map(), of: new Map(), none: 0, on: false }]));
+  const byState = new Map();
+  for (const id of q.ids) at(byState, homeState(q.level, U()[q.level][id]), () => []).push(id);
+  await Promise.all([...byState].map(async ([st, ids]) => {
+    const { key } = U().state[st];
+    const el = R.elections.find((e) => e.house === 'LS' && e.year === q.year && heldIn(e, key) && e.files?.hexled);
+    const only = !el && Object.entries(R.hexled_only || {}).find(([k]) => k === `${allSeries().find((s) => s.states?.length === 1 && s.states[0] === key && /^[a-z]{2}_ge_/.test(s.id))?.id.slice(0, 2)}_ge${q.year}`)?.[1];
+    const f = el || only ? await load({ files: { hexled: el?.files.hexled || only } }, 'hexled') : null;
+    const none = {};
+    if (!f?.r) { // its hexagons, counted from the grid
+      missing.add(st);
+      const us = ids.map((id) => U()[q.level][id]);
+      await Promise.all(RES.map(async (r) => { none[r] = r === 8 ? us.reduce((a, u) => a + (u.h8 || 0), 0) : (await cellSet(r, us.map((u) => u.bbox), { filter: { field: LEVEL_FIELD[q.level], ids }, places: false })).n; }));
+    }
+    return { st, ids, f, none };
+  })).then((xs) => { // in the order of the states, so the lists are the same each time
+    for (const { ids, f, none } of xs.sort((a, b) => a.st - b.st)) {
+      for (const r of RES) {
+        const T = rows[r];
+        if (!f?.r) { T.none += none[r]; T.n[0] += none[r]; if (none[r]) T.on = true; continue; }
+        for (const id of ids) {
+          const row = f.r[r]?.[q.level]?.[String(id)];
+          if (!row) continue;
+          T.on = true;
+          for (let i = 0; i < 4; i++) T.n[i] += row[i] || 0;
+          const names = f.p.map(([, label, colour]) => { const k = label.toUpperCase(); at(parties, k, () => [slug(label), label, colour]); return k; });
+          row[4].forEach((x, i) => T.led.set(names[i], (T.led.get(names[i]) || 0) + x));
+          const list = f.b || f.p.map(([pid, label, colour], i) => [pid, label, colour, [i]]);
+          const few = row[5] || [];
+          list.forEach(([bid, label, colour, ps], i) => {
+            const b = nationalOf(CTX.cfg, f.key, bid, label);
+            const B = at(blocs, b.id, () => ({ id: b.id, label: b.label, colour, of: new Set() }));
+            const S = at(T.of, b.id, () => new Map());
+            for (const j of ps) { B.of.add(names[j]); S.set(names[j], (S.get(names[j]) || 0) + (row[4][j] || 0)); }
+            const extra = bid === 'oth' ? -few.reduce((a, x) => a + x, 0) : few[i] || 0;
+            S.set('', (S.get('') || 0) + extra);
+          });
+        }
+      }
+    }
+  });
+  const ps = [...parties.keys()];
+  const bs = [...blocs.values()].map((b) => ({ ...b, of: [...b.of] }));
+  const r = {};
+  for (const k of RES) {
+    const T = rows[k];
+    if (!T.on) continue;
+    r[k] = { [q.level]: { [String(q.id)]: [...T.n, ps.map((p) => T.led.get(p) || 0), bs.map((b) => { const S = T.of.get(b.id); return [...b.of.map((p) => S?.get(p) || 0), S?.get('') || 0]; }), T.none] } };
+  }
+  return { v: 2, key: `in_ge${q.year}`, year: q.year, p: ps.map((p) => parties.get(p)), b: bs.map((b) => [b.id, b.label, b.colour, b.of.map((p) => ps.indexOf(p))]), r, missing: [...missing] };
 }
 
 /** All India in a Lok Sabha year. */
@@ -78,7 +143,7 @@ function keep(q) {
   return q;
 }
 
-const fetchFile = (q) => load({ files: { hexled: q.path } }, 'hexled').then((f) => { files.set(q.path, f?.r ? f : null); });
+const fetchFile = (q) => (q.several ? gather(q).catch((x) => { console.error(x); return null; }) : load({ files: { hexled: q.path } }, 'hexled')).then((f) => { files.set(q.path, f?.r ? f : null); });
 const later = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 /** Resolves when the block can be drawn: at once for a file read before, else when it is here or the wait is over. */
 export const ready = (q) => (!q?.path || files.has(q.path) ? Promise.resolve() : Promise.race([fetchFile(q), later(PATIENCE)]));
@@ -115,7 +180,7 @@ function isAlliances(s, year, f) {
 
 /** The map layer the card counts: "Leading party" or "Leading alliance" of its election. */
 function layerOf(q, f, kind) {
-  if (q.level === 'india') return allSeries().find((s) => s.nation && s.id === (kind === 'p' ? 'in_ge_lead' : 'in_ge_bloc_lead') && s.years.includes(q.year));
+  if (q.level === 'india' || q.several) return allSeries().find((s) => s.nation && s.id === (kind === 'p' ? 'in_ge_lead' : 'in_ge_bloc_lead') && s.years.includes(q.year));
   const lead = q.on.filter((s) => s.type === 'categorical' && s.menu.length === 3);
   return f.k ? lead[0] : lead.find((s) => isAlliances(s, q.year, f) === (kind === 'b'));
 }
@@ -153,8 +218,8 @@ function inner(q) {
   if (!RES.some(at)) return [`${head(q)}${line(['ac', 'pc'].includes(q.level) ? 'Not counted by seat: this election used other seat outlines.' : 'No hexagon counts for this place.')}`, '', ''];
   const res = mapRes(q);
   const kind = kindOf(f);
-  const row = at(res)?.[String(q.id)];
-  const D = row ? read(f, row, kind, q.level === 'india') : null;
+  const row = rowOf(at(res), q);
+  const D = row ? read(f, row, kind, q.level === 'india' || !!q.several) : null;
   const open = FOLD.open('hl-i', false);
   const seg = (name, label, xs) => `<div class="seg hl-seg" role="group" aria-label="${label}">${xs.map(([v, t, on, tip]) => `<button type="button" data-${name}="${v}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(tip)}">${t}</button>`).join('')}</div>`;
   const sizes = seg('hlr', 'Hexagon size, here and on the map', RES.map((r) => [r, `H${r}`, r === res, `H${r}: hexagons of about ${KM2[r]} sq km`]));
@@ -168,6 +233,14 @@ function inner(q) {
     ${D ? list(D, res, kind, q) : line(missing(q, f, res))}
     ${q.mark ? `<p class="pr-absent pr-mark">${esc(`${q.mark} ${q.markNote}`)}</p>` : ''}`;
   return [html, `${res}`, kind];
+}
+
+/** The counts of a place; of several places: their counts added up (a hexagon lies in one place only). */
+function rowOf(rows, q) {
+  if (!rows || !q.ids || q.several) return rows?.[String(q.id)];
+  const add = (a, b) => (Array.isArray(a) || Array.isArray(b) ? Array.from({ length: Math.max(a?.length || 0, b?.length || 0) }, (_, i) => add(a?.[i] ?? 0, b?.[i] ?? 0)) : (a || 0) + (b || 0));
+  const xs = q.ids.map((id) => rows[String(id)]).filter(Boolean);
+  return xs.length ? xs.reduce(add) : undefined;
 }
 
 /** Why a place has no counts at this size. */
@@ -249,10 +322,10 @@ function notaText(q, f, kind, one) {
 /** What the numbers mean, in plain words. */
 function note(q, f, D, res, kind) {
   const one = f.k === 'b' ? 'alliance' : 'party'; // the one with the most votes: an alliance has what its parties lead
-  const name = q.level === 'india' ? 'India' : escName(U()[q.level][q.id]?.name || '');
+  const name = q.level === 'india' ? 'India' : (q.ids ? 'the ' : '') + escName(U()[q.level][q.id]?.name || '');
   const out = [
     ['Led', `the ${one} with the most votes in that hexagon. It is not a seat won.`],
-    ...(kind === 'b' && one === 'party' ? [['Alliances', `an alliance has the hexagons of its parties, as they stood in this election${q.level === 'india' ? ' in each state' : ''}. A party that stood on its own is listed under its own name.${D?.main.some((x) => x.of) ? ' Open an alliance to see its parties; "smaller partners" are those too small for a line of their own.' : ''}`]] : []),
+    ...(kind === 'b' && one === 'party' ? [['Alliances', `an alliance has the hexagons of its parties, as they stood in this election${q.level === 'india' || q.several ? ' in each state' : ''}. A party that stood on its own is listed under its own name.${D?.main.some((x) => x.of) ? ' Open an alliance to see its parties; "smaller partners" are those too small for a line of their own.' : ''}`]] : []),
     ['Hexagons are areas, not voters', 'a large, thinly peopled area has many hexagons and few votes.'],
     ['Tied', `the two largest are level to one decimal of a percentage point (0.0 points apart). A tied hexagon counts for no ${one}.`],
   ];

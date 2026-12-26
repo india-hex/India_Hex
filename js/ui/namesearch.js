@@ -7,7 +7,7 @@
 //   tight   the names without their spaces, by length: those one letter away from the query (missing, extra, wrong, swapped)
 //   grams   three-letter pieces -> keys: the few names worth comparing letter by letter for a query with more mistakes
 // find() answers a query in a few milliseconds; the hexagons of a place (hex/<bucket>.json) load when one is chosen.
-import { unit, units, stateName, displayName } from '../data/units.js';
+import { unit, units, stateName, displayName, idsOf } from '../data/units.js';
 import { nameSets, allSets, nameFile, loadNames, nameNow } from '../data/hexnames.js';
 import { findCell } from '../data/hexstore.js';
 import { flat, fold, variants, distance, slips, Grams } from './names.js';
@@ -211,7 +211,7 @@ function findIn(ix, { res, no, text }, few) {
     for (const { k, d, one } of ix.grams.near(f, no == null ? 40 : 400)) if (!many || one) for (const e of ix.entries[k]) add(e, one && long ? RANK.nearWhole : RANK.near + 2 * d, -1, 0, d);
   }
   const sel = CTX.S.get().sel;
-  const mine = sel?.level === 'ac' ? unit(sel) : null;
+  const mine = sel?.level === 'ac' ? new Set(idsOf(sel).map((id) => unit({ level: 'ac', id }))) : null;
   const box = inView();
   const at = COUNT[res || CTX.rt.shownRes || 8]; // places with hexagons of the size on the map first, then the larger ones
   const out = []; // the first SHOWN in order
@@ -227,7 +227,7 @@ function findIn(ix, { res, no, text }, few) {
     best[r] = 99;
     if (res && !row[COUNT[res]]) continue;
     const u = seats.get(row[2]);
-    const here = u && mine === u ? 0 : u && box && u.bbox[0] <= box[2] && u.bbox[2] >= box[0] && u.bbox[1] <= box[3] && u.bbox[3] >= box[1] ? 1 : 2; // the selected seat, the seats on the map, the rest
+    const here = u && mine?.has(u) ? 0 : u && box && u.bbox[0] <= box[2] && u.bbox[2] >= box[0] && u.bbox[1] <= box[3] && u.bbox[3] >= box[1] ? 1 : 2; // the selected seat, the seats on the map, the rest
     const full = no != null && plainOf[r] === text ? 0 : 1; // seat number and name as the hexagons carry them: before other names and spellings
     const x = { ix, r, score, d: how.get(r)[3], full, own: 1 - ix.own[r], here, city: u && u.area < CITY ? 0 : 1, n: row[at] * 1000 + row[4] * 49 + row[5] * 7 + row[6] };
     put(out, SHOWN, x);
@@ -270,9 +270,9 @@ async function wanted() {
   const sets = nameSets();
   if (sets.length < 2) return sets;
   const { sel } = CTX.S.get();
-  const u = sel ? unit(sel) : null;
-  const chosen = u && sets.find((s) => s.unit.id === (sel.level === 'state' ? u.id : u.st));
-  if (chosen) return [chosen];
+  const own = sel ? new Set(idsOf(sel).map((id) => (sel.level === 'state' ? id : unit({ level: sel.level, id }).st))) : null;
+  const chosen = own ? sets.filter((s) => own.has(s.unit.id)) : [];
+  if (chosen.length) return chosen;
   const m = CTX.view?.map;
   if (m && m.getZoom() >= 5.5) {
     const { lng, lat } = m.getCenter();

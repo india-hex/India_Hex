@@ -1,12 +1,13 @@
 /* global h3 */
 // Search across places (states, districts, PCs, ACs), variables and hexagon IDs (H3 indexes, any size on the map).
 import { esc } from '../scales.js';
-import { units, stateName } from '../data/units.js';
+import { units, stateName, idsOf } from '../data/units.js';
 import { allSeries } from '../lens.js';
 import { auditBadge } from '../data/env.js';
 import { plain, nameFinder, findIn, fold, Grams } from './names.js';
 import { nameSets, nameAt } from '../data/hexnames.js';
 
+let CTX = null;
 let index = [];
 let active = 0;
 let onExtra = null;
@@ -18,6 +19,7 @@ export function addSearchItems(items, choose) {
 let BOOTHS = null; // team environments (js/poc/boothsearch.js): {parse(q), lookup(query), choose(id)} for booth numbers
 export function boothSearch(h) { BOOTHS = h; }
 let SEQ = 0;
+let ADD = ''; // places are being added to a list (main.js startAdding): only those of this level are found; 'hex': only hexagons
 // Hexagons' names (js/ui/namesearch.js), where there are any: {find, hexagons, hexFor} once their index is made; until then
 // `loading`. `near`: the places' own names for misspelt queries that find nothing.
 const NAMES = { api: null, loading: null, busy: false, near: null, near_: [] };
@@ -61,7 +63,10 @@ export function initSearch(ctx) {
     if (kind === 'wide') { WIDE.on = true; run(input.value, box); input.focus(); return; }
     WIDE.on = false;
     box.hidden = true;
-    input.blur();
+    if (ADD) { // ready for the next one
+      input.value = '';
+      if (kind === ADD) { ctx.act.addPlace(kind, +id); return; }
+    } else input.blur();
     if (kind === 'var') ctx.S.set({ var: id, mode: 'value', density: false });
     else if (kind === 'hex') ctx.act.goToHex(id);
     else if (kind === 'name') NAMES.api.hexFor(id).then((h) => (h ? ctx.act.goToHex(h, NAMES.api.outside(id)) : ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }))).catch(() => ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }));
@@ -69,6 +74,20 @@ export function initSearch(ctx) {
     else if (kind === 'booth') BOOTHS?.choose(id);
     else ctx.act.select(kind, +id);
   };
+  const usual = () => [input.placeholder, input.title];
+  let was = null;
+  ctx.act.searchFor = (what) => {
+    if ((what || '') === ADD) return;
+    ADD = what || '';
+    was ||= usual();
+    const one = ADD && (ADD === 'hex' ? 'a hexagon: its name or ID' : `${/^[aeiou]/i.test(L[ADD].one) ? 'an' : 'a'} ${L[ADD].one}`);
+    [input.placeholder, input.title] = ADD ? [`Add ${one}`, `Search for ${one} to add to the list`] : was;
+    if (!ADD) was = null;
+    input.value = '';
+    box.hidden = true;
+  };
+  ctx.rt.listed = (h) => ADD === h.kind && idsOf(ctx.S.get().sel).includes(h.id);
+  CTX = ctx;
   input.addEventListener('input', () => { run(input.value, box); names(); });
   input.addEventListener('focus', () => input.value && run(input.value, box));
   if (nameSets().length) {
@@ -134,10 +153,11 @@ function run(q, box) {
   q = q.trim();
   const seq = ++SEQ;
   if (!q) { box.hidden = true; WIDE.on = false; return; }
-  const bq = BOOTHS?.parse(q) || null;
+  const only = ADD && ADD !== 'hex'; // one level's places are being added
+  const bq = (!ADD && BOOTHS?.parse(q)) || null;
   const ql = plain(q);
   let hits = [];
-  const hq = hexQuery(q);
+  const hq = only ? null : hexQuery(q);
   if (hq?.id) { // the hexagon itself, then the larger ones it belongs to
     hits = SIZES.filter((r) => r <= hq.res).reverse().map((r) => {
       const id = h3.cellToParent(hq.id, r);
@@ -147,6 +167,7 @@ function run(q, box) {
     const rank = { story: 0, var: 0, state: 1, pc: 2, district: 3, ac: 4 };
     const find = nameFinder(ql);
     for (const e of index) {
+      if (ADD && e.kind !== ADD) continue;
       let best = find(e.n);
       let was = '';
       if (e.was) e.wasN.forEach((x, j) => { const f = find(x); if (f && (!best || f.w < best.w)) { best = { ...f, i: -1 }; was = e.was[j]; } }); // a place's former name
@@ -158,10 +179,10 @@ function run(q, box) {
     hits = hits.slice(0, 30);
   }
   // hexagons by name, below everything else
-  const byName = !hq && NAMES.api ? NAMES.api.find(q) : [];
-  const more = !hq && NAMES.api ? NAMES.api.hexagons(q, byName) : null;
-  if (!hits.length && !hq && NAMES.near && (!byName.length || byName[0].near)) { // nothing is spelt so: the places spelt nearly so
-    hits = NAMES.near.near(fold(ql), 6).filter((x) => !byName.length || x.d <= byName[0].d + 0.25).map(({ k }) => ({ ...NAMES.near_[k], i: -1 })); // not when a hexagon's name is clearly nearer
+  const byName = !hq && !only && NAMES.api ? NAMES.api.find(q) : [];
+  const more = !hq && !only && NAMES.api ? NAMES.api.hexagons(q, byName) : null;
+  if (!hits.length && !hq && ADD !== 'hex' && NAMES.near && (!byName.length || byName[0].near)) { // nothing is spelt so: the places spelt nearly so
+    hits = NAMES.near.near(fold(ql), 6).filter((x) => !byName.length || x.d <= byName[0].d + 0.25).map(({ k }) => ({ ...NAMES.near_[k], i: -1 })).filter((x) => !only || x.kind === ADD); // not when a hexagon's name is clearly nearer
   }
   active = 0;
   const vars = hits.filter((h) => h.kind === 'var');
@@ -176,15 +197,15 @@ function run(q, box) {
       const [a, b] = [at[h.i], at[h.i + h.len - 1] + 1];
       nm = `${esc(h.name.slice(0, a))}<mark>${esc(h.name.slice(a, b))}</mark>${esc(h.name.slice(b))}`;
     }
-    return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
+    return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${CTX.rt.listed(h) ? 'Added' : h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
-  const none = `<div class="sr-empty">${esc(hq?.hint || `No place, variable or hexagon matches${NAMES.api?.where() ? `. Of the hexagons’ names, those of ${NAMES.api.where()} were searched` : ''}`)}</div>`;
-  const all = !hq && !bq && NAMES.api?.hasAll() && ql.replace(/[\s\d]/g, '').length > 2; // the last line: the names of all other states too
+  const none = `<div class="sr-empty">${esc(hq?.hint || only ? hq?.hint || `No ${CTX.cfg.boundaries.levels[ADD].one} matches` : `No place, variable or hexagon matches${NAMES.api?.where() ? `. Of the hexagons’ names, those of ${NAMES.api.where()} were searched` : ''}`)}</div>`;
+  const all = !hq && !bq && !only && NAMES.api?.hasAll() && ql.replace(/[\s\d]/g, '').length > 2; // the last line: the names of all other states too
   const wait = `<div class="sr-empty">${more ? 'Looking up hexagons…' : 'Loading the hexagons’ names…'}</div>`;
   const named = () => (byName.length || more ? `<div class="sr-names"${byName.length ? '' : ' hidden'}><div class="sr-head">Hexagons by name${NAMES.api?.where() ? ` · ${esc(NAMES.api.where())}` : ''}</div>${byName.map((h) => item(h, k++)).join('')}</div>` : '');
   box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
-    + (!hits.length ? (bq || byName.length ? '' : more || (NAMES.loading && !NAMES.api && !hq) ? wait : none)
+    + (!hits.length ? (bq || byName.length ? '' : more || (NAMES.loading && !NAMES.api && !hq && !only) ? wait : none)
     : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`) + named()
     + (all ? `<div class="sr-wide">${WIDE.on ? '<div class="sr-head">Hexagons by name · all of India</div><div class="sr-empty">Searching all of India…</div>' : `<button class="sr${k === 0 ? ' on' : ''}" data-kind="wide" data-id=""><span class="t">All</span><span><div class="n">Search all of India</div><div class="m">The hexagons’ names in every other state</div></span></button>`}</div>` : '');
   box.hidden = false;

@@ -8,7 +8,7 @@
 import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js';
 import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
-import { unit, units } from '../data/units.js';
+import { unit, units, stateOf } from '../data/units.js';
 import { stateNotice, changeNotice } from '../data/nation.js';
 import { nameSets } from '../data/hexnames.js';
 import { boothElections, boothColour, pinless } from '../booths.js';
@@ -245,7 +245,7 @@ function boothRows(st) {
   const pinsOn = st.pins === 'on';
   const mode = ['line', 'fill'].includes(st.catch) ? st.catch : 'off';
   // India: only the booth elections of the state in view; the whole list folds away until there is one
-  const here = !SCOPE.env && st.sel ? units().state[st.sel.level === 'state' ? st.sel.id : unit(st.sel).st]?.key : null;
+  const here = !SCOPE.env && st.sel ? units().state[stateOf(st.sel)]?.key : null;
   const states = [...new Set(els.map((e) => e.state))].filter((k) => !here || k === here);
   const none = pinless(lensOf(st));
   const cur = none ? null : bv?.el?.id;   // no chip is lit for a map without pins
@@ -319,7 +319,7 @@ function coverageNote(lens) {
   const ys = lens.mode === 'change' ? [lens.from, lens.year] : [lens.year];
   // an all-India layer with a place open whose state is coloured by seat result (data/seatfill.js): that state's words only
   const { sel } = CTX.S.get();
-  const st = sel && lens.series.nation ? unit({ level: 'state', id: sel.level === 'state' ? sel.id : unit(sel)?.st })?.key : null;
+  const st = sel && lens.series.nation ? units().state[stateOf(sel)]?.key : null;
   if (lens.series.nation && lens.mode === 'change') return `<div class="lnote lcov notice">${esc(changeNotice(lens.series, lens.from, lens.year, st) || changeNotice(lens.series, lens.from, lens.year))}</div>`;
   const own = (y) => { const message = st && stateNotice(lens.series, y, st); return message ? { warn: 'notice', message } : null; };
   const xs = ys.map((y) => [y, own(y) || c[String(y)]]).filter(([, x]) => x);

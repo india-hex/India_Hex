@@ -48,6 +48,8 @@ const HASH_KEYS = {
   pins: 'bp', catch: 'bc', bel: 'be', booth: 'bt', lines: 'ln', lw: 'lw', fp: 'fp',
   // names on the hexagons (Labels menu)
   hexNames: 'hn',
+  // several hexagons read as one (x: the one chosen last), and what more is being added: 'place' or 'hex'
+  hexes: 'xs', adding: 'ad',
   // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
   env: 'e',
 };
@@ -58,7 +60,7 @@ const enc = {
   compare: (v) => (v ? `${v.kind}:${v.value}` : ''),
   view: (v) => (v ? v.join('/') : ''),
   booth: (v) => (v ? `${v.el}:${v.k}${v.id}:${v.ac}` : ''),
-  lines: (v) => v.join(','),
+  lines: (v) => v.join(','), hexes: (v) => v.join(','),
   lw: (v) => Object.entries(v || {}).filter(([, x]) => x !== 1).map(([l, x]) => `${l}:${x}`).join(','),
 };
 const dec = {
@@ -70,7 +72,7 @@ const dec = {
   density: (s) => s === '1', threeD: (s) => s === '1', fp: (s) => s === '1', hexNames: (s) => s === '1',
   view: (s) => s.split('/').map(Number),
   booth: (s) => { const m = /^([a-z]{2}_[a-z]{2}\d{4}):([bc])(\d+):(\d+)$/.exec(s); return m ? { el: m[1], k: m[2], id: +m[3], ac: +m[4] } : null; },
-  lines: (s) => (s ? s.split(',') : []),
+  lines: (s) => (s ? s.split(',') : []), hexes: (s) => (s ? s.split(',') : []),
   lw: (s) => Object.fromEntries(s.split(',').map((p) => p.split(':')).filter(([l, x]) => l && Number.isFinite(+x)).map(([l, x]) => [l, +x])),
 };
 
@@ -96,7 +98,7 @@ export function writeHash(state, defaults) {
     if (s === '' || s === d) continue;
     p.set(short, s);
   }
-  const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/');
+  const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/').replace(/%3B/gi, ';');
   // the entry keeps its mark (poc/politics.js: the page an election was opened from)
   history.replaceState(history.state, '', str ? `#${str}` : location.pathname + location.search);
 }

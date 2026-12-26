@@ -72,6 +72,8 @@ const isBloc = (s) => s.id === 'in_ge_bloc_lead';
 const isVotes = (s) => s.id === 'in_ge_votes';
 const partyKey = (s) => /^in_ge_(.+)_share$/.exec(s.id)?.[1] || null;
 const names = (key) => (p) => slug(NOW_CALLED[p] || p) === key;
+/** Is a party of the results the one whose vote share an all-India layer shows (also under its earlier name)? */
+export const isParty = (s) => names(partyKey(s));
 
 /** A party's share in a year it still had its earlier name: a line for the notice, or ''. */
 export function earlierName(key, year) {

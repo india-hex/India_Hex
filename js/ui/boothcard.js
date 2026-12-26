@@ -1,7 +1,9 @@
 // Booth and polling-location (catchment) cards for the sidebar, and the booth counts every place card
 // shows for the election in effect (variable on the map, election chip, or the state's latest).
 import { esc } from '../scales.js';
-import { units, districtName, rawUnitValues, unitExtras } from '../data/units.js';
+import { units, unit, districtName, rawUnitValues, unitExtras, isCombo } from '../data/units.js';
+import { combined, gapText } from '../data/combine.js';
+import { homeState } from '../poc/model.js';
 import { seriesById } from '../lens.js';
 import { electionById, detailFor, resultOf } from '../booths.js';
 
@@ -113,6 +115,7 @@ export async function boothBand(st) {
  */
 export async function electionFigs(sel) {
   if (!sel) return [];
+  if (isCombo(sel)) return togetherFigs(sel);
   const u = U()[sel.level][sel.id];
   const el = CTX.act.electionHere(sel.level === 'state' ? sel.id : u.st, sel.level !== 'state');
   if (!el) return [];
@@ -147,6 +150,27 @@ export async function electionFigs(sel) {
     }
     if (sel.level === 'district' && v != null) note = note ? `${note}; approximate` : 'approximate (ACs grouped by district)';
     out.push({ s, v, v0: null, last: el.year, first: null, tag: `${el.label}`, note });
+  }
+  return out;
+}
+
+/** The same for several places of one state read as one: added up over those that have the figure. */
+async function togetherFigs(sel) {
+  const el = CTX.act.electionHere(homeState(sel.level, unit(sel)), sel.level !== 'state');
+  if (!el || (el.keyed === false && sel.level !== 'state')) return [];
+  const out = [];
+  for (const b of ['booths', 'electors', 'votes']) {
+    const s = seriesById(`${el.prefix}${b}`);
+    if (!s || !s.years.includes(el.year)) continue;
+    const r = await combined(s, sel.level, el.year, sel.ids);
+    const x = b === 'booths' ? await unitExtras(s.id, sel.level, el.year) : null;
+    const notes = [gapText(r, sel.level, true)];
+    if (x && sel.level === 'ac') {
+      const [loc, unloc] = [x.extra?.located?.[sel.id], x.extra?.unlocated?.[sel.id]];
+      if (r.v != null && r.off.length === 0) notes.push(!unloc ? `all ${n(loc)} located` : `located ${n(loc)} · ${n(unloc)} without location`);
+    } else if (x?.left?.[sel.id]) notes.push(`excl. ${x.left[sel.id]} AC${x.left[sel.id] === 1 ? '' : 's'} without complete booth data`);
+    if (sel.level === 'district' && r.v != null) notes.push('approximate');
+    out.push({ s, v: r.v, v0: null, last: el.year, first: null, tag: el.label, note: notes.filter(Boolean).join('; ') });
   }
   return out;
 }

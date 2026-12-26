@@ -101,3 +101,36 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
 /* histogram axis under the bars (js/ui/panel.js): fixed size whatever the panel's width */
 .hist-ax { display: flex; justify-content: space-between; font-size: 10px; color: var(--ink-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+/* ---- several places read as one (ui/panel.js): "+ Add" by the name, the list of places, what to do while adding ---- */
+.cb-t { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.cb-t .title { min-width: 0; }
+.cb-add { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; padding: 5px 12px 5px 9px; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--accent-ink); transition: background var(--t-fast), border-color var(--t-fast); }
+.cb-add:hover { border-color: var(--accent); background: var(--accent-wash); }
+.cb-add svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.cb-add.on { background: var(--sel); border-color: var(--sel); color: var(--on-sel); padding: 5px 13px; }
+.cb-hint { margin: 10px 0 0; padding: 9px 12px; border-radius: var(--r-ctl); background: var(--accent-wash); font-size: 12.5px; line-height: 1.45; color: var(--ink); }
+.cb-hint .textbtn { display: block; margin-top: 6px; font-size: 12.5px; width: fit-content; }
+.cb-list { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; padding: 0; }
+.cb-list li { display: inline-flex; max-width: 100%; }
+.cb-chip { align-items: center; gap: 4px; border: 1px solid var(--hair-2); border-radius: 999px; padding: 3px 4px 3px 11px; font-size: 12.5px; line-height: 1.3; }
+.cb-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-chip small { color: var(--ink-3); font-size: 11px; margin-left: 6px; }
+.cb-chip button { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--ink-3); }
+.cb-chip button:hover { background: var(--paper-3); color: var(--ink); }
+.cb-chip button svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.cb-more, .cb-clear { padding: 4px 6px; font-size: 12.5px; color: var(--accent-ink); }
+.cb-more:hover, .cb-clear:hover { text-decoration: underline; }
+.lensblock .cb-how, .lensblock .cb-why { margin: 3px 0 0; }
+.lensblock .cb-of { margin: 10px 0 0; }
+.tip .t-add { color: inherit; font-weight: 600; }
+html.adding .maplibregl-canvas-container.maplibregl-interactive { cursor: copy; }
+@media (pointer: coarse) {
+  .cb-add { padding: 9px 15px 9px 12px; margin-top: 0; }
+  .cb-chip { padding: 5px 5px 5px 13px; }
+  .cb-chip button { width: 32px; height: 32px; }
+  .cb-more, .cb-clear { padding: 9px 8px; }
+}
+.pr-most { margin: 9px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.pr-most b { color: var(--ink); }
+.cb-hex { margin: 10px 0 0; }

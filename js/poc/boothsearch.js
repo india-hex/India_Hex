@@ -38,7 +38,7 @@ function parse(q) {
   if (!name) {
     if (!said) return null;
     const st = CTX.S.get();
-    const ac = st.sel?.level === 'ac' ? st.sel.id : st.booth?.ac ? acByNo(st.booth.ac)?.id : null;
+    const ac = st.sel?.level === 'ac' && !st.sel.ids ? st.sel.id : st.booth?.ac ? acByNo(st.booth.ac)?.id : null;
     const u = ac != null ? acs().find((x) => x.id === ac) : null;
     return { acs: u ? [u] : [], no: nums[0] };
   }

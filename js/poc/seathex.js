@@ -12,7 +12,8 @@
 // under the H8 data site, data/hex/h8/seathex/<state slug>/ac/<ac_no>.json and splits.json, with AC unit ids in splits
 // (seathex.ids 'unit'), because AC numbers repeat across states.
 import { xfetch } from '../data/shards.js';
-import { unit, units, rawUnitValues } from '../data/units.js';
+import { unit, units, rawUnitValues, idsOf } from '../data/units.js';
+import { weightOf } from '../data/combine.js';
 import { cellSet, values } from '../data/hexstore.js';
 import { lensOf, seriesById } from '../lens.js';
 import { esc, escName, compact, fmtValue } from '../scales.js';
@@ -20,7 +21,7 @@ import { layersHook, renderLens } from '../ui/controls.js';
 
 let CTX = null;
 let mode = 'off';
-let cur = null; // {id, no, counts, calc}
+let cur = null; // {id, us, counts, calc}; id and us: the seat, or several read as one
 const splitFiles = new Map(); // folder -> Promise<{cell: [[AC, permille], ...]}>
 const files = new Map();
 const IDS = ['poc-shx-fill', 'poc-shx-line', 'poc-shx-dash'];
@@ -69,19 +70,19 @@ const acOf = (k) => (CTX.cfg.seathex.ids === 'unit' ? units().ac[k] : units().ac
 
 /** How a hexagon splits between seats: [[ac_no, permille], ...] largest first, or null when it lies in one. */
 async function splitOf(h3id) {
-  const u = cur && units().ac[cur.id];
-  if (!u) return null;
-  const dir = dirOf(u);
-  if (!splitFiles.has(dir)) splitFiles.set(dir, json(`${dir}splits.json`));
-  const s = (await splitFiles.get(dir))?.[h3id];
-  return s ? [...s].sort((a, b) => b[1] - a[1]) : null;
+  for (const dir of new Set((cur?.us || []).map(dirOf))) {
+    if (!splitFiles.has(dir)) splitFiles.set(dir, json(`${dir}splits.json`));
+    const s = (await splitFiles.get(dir))?.[h3id];
+    if (s) return [...s].sort((a, b) => b[1] - a[1]);
+  }
+  return null;
 }
 
 function row(st) {
   const u = st.sel?.level === 'ac' ? unit(st.sel) : null;
   let read = '';
   if (mode !== 'off') {
-    if (!u) read = 'Select a Vidhan Sabha seat to see its hexagons.';
+    if (!u) read = 'Select a Vidhan Sabha seat to see its hexagons.'; // several seats: all of theirs
     else if (cur?.id === u.id && cur.counts) {
       const c = cur.counts;
       read = mode === 'ctr'
@@ -112,16 +113,22 @@ async function draw() {
   const st = CTX.S.get();
   const u = st.sel?.level === 'ac' ? unit(st.sel) : null;
   if (mode === 'off' || !u) { cur = null; clear(); renderLens(); paintCalc(); return; }
-  if (cur?.id !== u.id) cur = { id: u.id, no: u.no, counts: null };
+  const us = idsOf(st.sel).map((id) => units().ac[id]);
+  if (cur?.id !== u.id) cur = { id: u.id, us, counts: null };
   renderLens();
-  const d = await json(`${dirOf(u)}ac/${u.no}.json`);
+  const ds = (await Promise.all(us.map((x) => json(`${dirOf(x)}ac/${x.no}.json`)))).filter(Boolean);
   if (t !== drawTok) return;
-  if (!d) { clear(); return; }
-  const res = d.res || 8;
-  const whole = h3.uncompactCells(d.whole || [], res);
-  const share = new Map(whole.map((c) => [c, 1]));
-  for (const [c, pm] of d.split || []) share.set(c, pm / 1000);
-  const ctr = new Set(h3.uncompactCells(d.centre || [], res));
+  if (!ds.length) { clear(); return; }
+  const res = ds[0].res || 8;
+  // several seats: a hexagon on the line between two of them is inside with both its parts
+  const share = new Map();
+  for (const d of ds) {
+    for (const c of h3.uncompactCells(d.whole || [], res)) share.set(c, 1);
+    for (const [c, pm] of d.split || []) share.set(c, Math.min(1, Math.round(1000 * (share.get(c) || 0) + pm) / 1000));
+  }
+  const whole = [...share].filter(([, s]) => s >= 1);
+  const parts = [...share].filter(([, s]) => s < 1);
+  const ctr = new Set(ds.flatMap((d) => h3.uncompactCells(d.centre || [], res)));
   const feats = [];
   const add = (c, k, o) => { const ring = h3.cellToBoundary(c, true); ring.push(ring[0]); feats.push({ type: 'Feature', properties: { cell: c, k, o, s: share.get(c) || 0 }, geometry: { type: 'Polygon', coordinates: [ring] } }); };
   let warn = 0; let out = 0;
@@ -130,8 +137,8 @@ async function draw() {
     ctr.forEach((c) => { const s = share.get(c) || 0; if (s < 0.5) warn++; add(c, s < 0.5 ? 'warn' : 'in', s < 0.5 ? 0.5 : 0.3); });
     share.forEach((s, c) => { if (!ctr.has(c) && s >= 0.5) { out++; add(c, 'out', 0); } });
   }
-  const sum = whole.length + (d.split || []).reduce((a, [, pm]) => a + pm / 1000, 0);
-  cur = { id: u.id, no: u.no, uid: u.id, bbox: u.bbox, counts: { ctr: ctr.size, warn, out, sum, whole: whole.length, split: (d.split || []).length }, cells: { share, ctr }, calc: null };
+  const sum = whole.length + parts.reduce((a, [, s]) => a + s, 0);
+  cur = { id: u.id, us, counts: { ctr: ctr.size, warn, out, sum, whole: whole.length, split: parts.length }, cells: { share, ctr }, calc: null };
   paint({ type: 'FeatureCollection', features: feats });
   renderLens();
   work();
@@ -142,18 +149,9 @@ const H8 = 8;
 let csCache = null; // {id, cs}
 let workTok = 0;
 
-/** The count a share or rate is a fraction of, when the data has it at H8: votes, electors, households or sown land. */
-function denominator(s) {
-  const id = s.id;
-  const el = /^(ae|ge)_(.+?)(_area_est)?$/.exec(id);
-  if (el) {
-    const [, p, base, sfx = ''] = el;
-    if (/^turnout/.test(base)) return { id: `${p}_electors_est${sfx}`, word: 'electors' };
-    if (/(share|margin_pct|margin_pp)$/.test(base)) return { id: `${p}_total_votes${sfx}`, word: 'votes' };
-    return null;
-  }
-  return s.weight || null; // the count the build weighted the places' own values by (config `weight`: {id, word})
-}
+/** The count a share or rate is a fraction of, when the data has it at H8: votes, electors, households or sown land
+ *  (data/combine.js weightOf). One seat of India: only what the build says (config `weight`), as before. */
+const denominator = (s) => (CTX.cfg.seathex.by_state && cur.us.length < 2 ? s.weight || null : weightOf(s));
 
 /** The year of the count closest to the year shown. */
 function nearYear(d, y) {
@@ -166,8 +164,7 @@ function nearYear(d, y) {
 async function fromHexagons(s, year) {
   const { share, ctr } = cur.cells;
   if (csCache?.id !== cur.id) {
-    const [w, so, e, n] = cur.bbox;
-    csCache = { id: cur.id, cs: await cellSet(H8, [w - 0.01, so - 0.01, e + 0.01, n + 0.01]) };
+    csCache = { id: cur.id, cs: await cellSet(H8, cur.us.map(({ bbox: [w, so, e, n] }) => [w - 0.01, so - 0.01, e + 0.01, n + 0.01]), { places: cur.us.length < 2 }) };
   }
   const { cs } = csCache;
   const add = s.agg === 'sum';
@@ -199,7 +196,7 @@ async function work() {
   const s = lens.none ? null : lens.series;
   let calc;
   if (!s) calc = null;
-  else if (lens.categorical || !['sum', 'mean', 'median', 'wmean'].includes(s.agg)) calc = { s, skip: 'not a number to add up' };
+  else if (lens.categorical || !['sum', 'mean', 'median', 'wmean'].includes(s.agg) || (s.agg === 'median' && cur.us.length > 1)) calc = { s, skip: 'not a number to add up' };
   else if (!s.q?.[String(H8)] || (s.res_years?.[String(H8)] && lens.year != null && !s.res_years[String(H8)].includes(lens.year))) calc = { s, skip: 'not available at H8' };
   else {
     cur.calc = { s, wait: true };
@@ -210,7 +207,7 @@ async function work() {
       const [ua, ub] = await Promise.all([rawUnitValues(s.id, 'ac', lens.year).catch(() => null), ch ? rawUnitValues(s.id, 'ac', lens.from).catch(() => null) : null]);
       if (t !== workTok) return;
       const d = (x, y) => (x == null || !Number.isFinite(x) ? null : ch ? (y == null || !Number.isFinite(y) ? null : x - y) : x);
-      const seat = d(ua?.[cur.uid], ub?.[cur.uid]);
+      const seat = d(ua?.[cur.id], ub?.[cur.id]);
       calc = a ? { s, lens, ctr: d(a.ctr, b?.ctr), shr: d(a.shr, b?.shr), seat, by: a.by } : { s, skip: 'not available at H8' };
     } catch { calc = { s, skip: 'not available at H8' }; }
   }
@@ -236,7 +233,7 @@ function calcLine() {
   const k = cur.counts;
   const n = mode === 'ctr' ? `${k.ctr.toLocaleString('en-IN')} hexagons` : `${k.sum.toLocaleString('en-IN', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} hexagons`;
   const how = c.by ? `, ${c.by}` : '';
-  return `${name} · ${mode === 'ctr' ? 'centre rule' : 'area share'} <b>${fmt(mode === 'ctr' ? c.ctr : c.shr, c)}</b> (${n}${how}) · seat figure <b>${fmt(c.seat, c)}</b>`;
+  return `${name} · ${mode === 'ctr' ? 'centre rule' : 'area share'} <b>${fmt(mode === 'ctr' ? c.ctr : c.shr, c)}</b> (${n}${how}) · ${cur.us.length > 1 ? 'figure of the seats' : 'seat figure'} <b>${fmt(c.seat, c)}</b>`;
 }
 
 function paintCalc() {
@@ -283,7 +280,7 @@ function hover(e) {
     tip.querySelector('.shx-tip')?.remove();
     const pc = sp && sp.length > 1 ? whole100(sp.map(([, pm]) => pm)) : [];
     const parts = sp && sp.length > 1 ? sp.map(([k], i) => `${pc[i]}% ${escName(acOf(k)?.name || `AC ${k}`)}`)
-      : [`all in ${escName(units().ac[cur.id]?.name || `AC ${cur.no}`)}`];
+      : [`all in ${cur.us.length > 1 ? 'one of the seats' : escName(cur.us[0].name)}`];
     tip.insertAdjacentHTML('beforeend', `<div class="t2 shx-tip">${sp && sp.length > 1 ? 'Split between seats: ' : 'This hexagon is '}${parts.join(' · ')}</div>`);
   });
 }

@@ -301,9 +301,8 @@ export class MapView {
 
   setHexSelection(h3id) {
     if (!h3id) { this.map.getSource('hexsel').setData(EMPTY); return; }
-    const ring = h3.cellToBoundary(h3id, true);
-    ring.push(ring[0]);
-    this.map.getSource('hexsel').setData({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } });
+    const rings = [].concat(h3id).map((id) => { const ring = h3.cellToBoundary(id, true); ring.push(ring[0]); return [ring]; }); // one or several
+    this.map.getSource('hexsel').setData({ type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: rings } });
   }
 
   setLabels(units, minzoom, visible) {

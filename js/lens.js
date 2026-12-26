@@ -4,7 +4,8 @@
 import './whole.js';
 import * as HX from './data/hexstore.js';
 import { periodLabel, scaleKind } from './scales.js';
-import { rawUnitValues } from './data/units.js';
+import { rawUnitValues, comboAt } from './data/units.js';
+import { combinedLens } from './data/combine.js';
 import { nationValues, nationUnitValues, nationStates } from './data/nation.js';
 
 /** A series' values: its own files, or (all-India Lok Sabha, data/nation.js) its states' files joined. */
@@ -137,7 +138,10 @@ export async function unitValues(level, lens, units) {
   if (!v) return null;
   const f = Float64Array.from(v, (x) => (x == null ? NaN : x));
   const f0 = v0 ? Float64Array.from(v0, (x) => (x == null ? NaN : x)) : null;
-  return combine(f, f0, lens, lens.density ? units[level].map((u) => u.area || NaN) : null);
+  const out = combine(f, f0, lens, lens.density ? units[level].map((u) => u.area || NaN) : null);
+  const c = comboAt(level); // several places on show: their value together, beside the units' own
+  if (c) out[c.id] = (await combinedLens(lens, { level, id: c.id, ids: c.ids })).v ?? NaN;
+  return out;
 }
 
 /** All-India breaks precomputed by the pipeline (value mode, no density), else null. */

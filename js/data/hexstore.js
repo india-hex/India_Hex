@@ -387,20 +387,24 @@ async function placeAll(cs) {
 }
 
 /**
- * A CellSet: cells of `res` within bbox, optionally only those of one unit
- * (filter = {field: 's'|'a'|'p'|'d', id}) and/or only those whose centre is inside clip bbox.
+ * A CellSet: cells of `res` within bbox (or a list of them: several places), optionally only those of one unit
+ * (filter = {field: 's'|'a'|'p'|'d', id}) or of several (ids), and/or only those whose centre is inside clip bbox. Each
+ * cell is in it once. places: false for a set that is counted, not drawn.
  * A bulk set (more than BULK cells) is not clipped: the map draws only what is in view. `reuse`: the set on the
  * map; it is returned as it is when it already holds exactly these cells.
  */
-export async function cellSet(res, bbox, { filter = null, clip = null, reuse = null } = {}) {
-  const ks = (await chunksFor(res, bbox)).sort((x, y) => x - y);
+export async function cellSet(res, bbox, { filter = null, clip = null, reuse = null, places = true } = {}) {
+  const found = Array.isArray(bbox[0]) ? [...new Set((await Promise.all(bbox.map((b) => chunksFor(res, b)))).flat())] : await chunksFor(res, bbox);
+  const ks = found.sort((x, y) => x - y);
   const m = await manifest(res);
-  const key = `${res}|${filter ? `${filter.field}${filter.id}` : ''}|${ks.join()}`;
+  const key = `${res}|${filter ? `${filter.field}${filter.ids ? filter.ids.join('.') : filter.id}` : ''}|${ks.join()}`;
   if (reuse?.bulk && reuse.key === key) return reuse;
   const chunks = await indexChunks(res, ks);
   if (clip && chunks.reduce((t, c) => t + c.n, 0) > BULK) clip = null;
   const parts = [];
   let n = 0;
+  const several = filter?.ids ? new Uint8Array(Math.max(...filter.ids) + 1) : null; // 1 for the ids of the places (a cell of none has -1)
+  if (several) for (const id of filter.ids) several[id] = 1;
   for (const c of chunks) {
     const f = filter ? c[filter.field] : null;
     const inside = clip ? within(c, clip) : null;
@@ -408,7 +412,7 @@ export async function cellSet(res, bbox, { filter = null, clip = null, reuse = n
     if (f || inside) {
       idx = [];
       for (let i = 0; i < c.n; i++) {
-        if (f && f[i] !== filter.id) continue;
+        if (f && (several ? !several[f[i]] : f[i] !== filter.id)) continue;
         if (inside && !inside[i]) continue;
         idx.push(i);
       }
@@ -439,7 +443,7 @@ export async function cellSet(res, bbox, { filter = null, clip = null, reuse = n
     const j = q.idx ? q.idx.indexOf(i) : i;
     return j < 0 ? -1 : q.at + j;
   };
-  await placeAll(cs);
+  if (places) await placeAll(cs);
   /** Where part q's cells sit: {xy, of, shapes, box} (of: the shape of each cell; none: the whole chunk has one). */
   cs.placed = (q) => (cs.bulk ? { xy: q.c.xy, of: null, shapes: q.c.shape[0], box: q.c.box } : q.c[n < NEAR ? 'near' : 'far']);
   return cs;

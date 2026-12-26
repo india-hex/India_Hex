@@ -8,7 +8,7 @@
 // national alliance they belong to (data/alliances.js).
 import '../whole.js';
 import * as HX from './hexstore.js';
-import { rawUnitValues, units } from './units.js';
+import { unitArray, units, withCombo } from './units.js';
 import { NATIONAL, nationalOf } from './alliances.js';
 import * as FILL from './seatfill.js';
 import { PARTY_COLOURS } from './partycolours.js';
@@ -230,7 +230,7 @@ export const warmNation = (cs, s, year) => Promise.all([FILL.warmFill(s, year).c
 /** Values of every unit of a level (index = unit id): each unit from the series of its own state, or null. */
 export async function nationUnitValues(s, level, year) {
   const parts = s.nation.parts.get(year) || [];
-  const vs = await Promise.all(parts.map((p) => rawUnitValues(p.s.id, level, year).catch(() => null)));
+  const vs = await Promise.all(parts.map((p) => unitArray(p.s.id, level, year).catch(() => null)));
   const list = units()[level];
   const out = new Array(list.length).fill(null);
   parts.forEach((p, j) => {
@@ -245,7 +245,7 @@ export async function nationUnitValues(s, level, year) {
     }
   });
   const filled = await FILL.fillUnits(s, level, year, out);
-  return filled || vs.some(Boolean) ? out : null;
+  return filled || vs.some(Boolean) ? withCombo(out, s, level, year) : null;
 }
 
 /** The state series behind a national series for a state and year (e.g. for a hexagon's own figures), or null. */

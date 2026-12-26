@@ -12,7 +12,8 @@
 // The switch in the header works the map bar's own functions (bar.js setElection), so the map, the bar's cards, the legend
 // and the address change with it. No election chosen (the start page) is the bar's election being null.
 // Also: the seats a party did not contest in both elections of a swing (grey on the map).
-import { units, unit } from '../data/units.js';
+import { units, unit, isCombo, manyOf } from '../data/units.js';
+import { resultsOf, resultRows, sumUp } from '../data/combine.js';
 import { findCell, values as hexRaw } from '../data/hexstore.js';
 import { nameOf } from '../data/hexnames.js';
 import { seriesById, markOf, lensOf } from '../lens.js';
@@ -185,10 +186,12 @@ const stack = (f, won, maj = 0, total = 0) => `<div class="pr-stackw"><div class
  *  with the seats that have no area on the map (Sikkim's Sangha; the file's `off`). */
 async function tally(e, level, ids, whole = false) {
   const f = await fileOf(e, level);
-  if (!f) return null;
+  return f && count(f, [...ids.map((id) => f.u?.[String(id)]), ...(whole ? Object.values(f.off || {}) : [])]);
+}
+function count(f, us) {
   const seats = new Map(); const votes = new Map();
   let tv = 0; let e0 = 0; let vp = 0; let got = 0;
-  for (const u of [...ids.map((id) => f.u?.[String(id)]), ...(whole ? Object.values(f.off || {}) : [])]) {
+  for (const u of us) {
     if (!u || !u.w || !u.tv) continue;
     got++;
     seats.set(u.w, (seats.get(u.w) || 0) + 1);
@@ -212,6 +215,10 @@ function absentLine(t, t0, e) {
 async function aggregate(e, level, ids, whole = false) {
   const p0 = prevOf(e);
   const [t, t0] = await Promise.all([tally(e, level, ids, whole), p0 ? tally(p0, level, ids, whole) : null]);
+  return standing(e, p0, t, t0);
+}
+/** The parties of a count in order, with what the tables need. */
+function standing(e, p0, t, t0) {
   if (!t || !t.got) return null;
   const hasV = t.votes.size > 0 && t.tv > 0;
   const vsh = (x, p) => (x && x.tv ? (100 * (x.votes.get(p) || 0)) / x.tv : null);
@@ -224,7 +231,7 @@ async function aggregate(e, level, ids, whole = false) {
 const wonBy = (A) => A.main.map((p) => [p, A.t.seats.get(p) || 0]).filter(([, k]) => k > 0);
 
 /** The leading party, the seats bar (a majority mark for a whole house) and turnout. */
-function aggSummary(A, { majority = false, segs = false } = {}) {
+function aggSummary(A, { majority = false, segs = false, votes = false } = {}) {
   const { t } = A;
   const won = wonBy(A);
   const [a, b] = won;
@@ -234,9 +241,12 @@ function aggSummary(A, { majority = false, segs = false } = {}) {
   else if (a) lead = `<div class="pr-lead">${tag(t.f, a[0])}<span>${segs ? 'led' : 'won'} <b>${a[1]}</b> of ${t.got} ${what}</span></div>`;
   const maj = majority ? Math.floor(t.got / 2) + 1 : 0;
   const xs = [];
+  // several places: who has the most votes when they are added up (it can be another party than the one with the most seats)
+  const [p, q] = votes && A.hasV ? [...t.votes].filter(([x, v]) => x !== 'IND' && x !== 'Others' && v > 0).sort((x, y) => y[1] - x[1]) : [];
+  const most = p ? `<p class="pr-most">Votes added up: ${tag(t.f, p[0])} has the most, <b>${pct((100 * p[1]) / t.tv)}</b>${q ? `, ${n(p[1] - q[1])} votes (${pts((100 * (p[1] - q[1])) / t.tv)}) ahead of ${esc(pname(q[0]))}` : ''}.</p>` : '';
   if (maj) xs.push(['Majority', String(maj), 'seats']);
   if (t.turnout != null) xs.push(['Turnout', pct(t.turnout)]);
-  return `<section class="pr-sum">${lead}${stack(t.f, won, maj, t.got)}${facts(xs)}</section>`;
+  return `<section class="pr-sum">${lead}${stack(t.f, won, maj, t.got)}${most}${facts(xs)}</section>`;
 }
 
 const TOP = 8; // parties listed before "Show all"
@@ -555,6 +565,92 @@ function districtView(e, sel) {
   return { tabs: [['result', 'Result'], ...(q ? [['hex', 'Hexagons']] : []), ['seats', segs ? 'Segments' : 'Seats']], page };
 }
 
+// ---- several places read as one: their seats, votes and hexagons added up -------------------------------------------
+/** The seats that count for these places in an election of a house: [level, ids]. Vidhan Sabha seats in a Lok Sabha election
+ *  are its segments: their own votes, not those of the whole Lok Sabha seats they lie in. */
+function seatsIn(sel, house) {
+  if (house === 'ge' && ['pc', 'state'].includes(sel.level)) return ['pc', sel.level === 'pc' ? sel.ids : U().pc.filter((x) => sel.ids.includes(homeState('pc', x))).map((x) => x.id)];
+  if (sel.level === 'ac') return ['ac', sel.ids];
+  const f = { pc: 'pc', district: 'd', state: 'st' }[sel.level];
+  return ['ac', U().ac.filter((a) => sel.ids.includes(a[f])).map((a) => a.id)];
+}
+const partyKind = (sel, house) => (house === 'ge' && ['ac', 'district'].includes(sel.level) ? ['segs', 'Segments', 'Vidhan Sabha segments', 'segments'] : ['', 'Seats', house === 'ge' ? 'Lok Sabha seats' : 'Vidhan Sabha seats', 'seats']);
+const listLess = (xs) => `${xs.slice(0, 4).join(', ')}${xs.length > 4 ? ` and ${xs.length - 4} more` : ''}`;
+/** Places that have no result in the election, or whose seat was won without a vote: named, not counted. */
+function leftOut(sel, rows) {
+  const off = sel.ids.filter((id) => !rows.some((r) => r.of === id && r.u?.tv)).map((id) => escName(U()[sel.level][id].name));
+  return off.length ? `<p class="pr-none">Not counted: ${listLess(off)} (no votes recorded there in this election).</p>` : '';
+}
+const sidesCard = (R) => (R?.T.b?.length ? section('ally', 'Alliances, votes added up', alliances({ f: R.f, u: R.T })) : '');
+
+/** Several places of one state. */
+function togetherView(sel, e) {
+  const q = HL.ask(e, sel.level, sel.id, sel.ids);
+  const [lvl, ids] = seatsIn(sel, e.house);
+  const [segs, tabName, title, word] = partyKind(sel, e.house);
+  const page = async (id) => {
+    if (id === 'hex') { await HL.ready(q); return HL.card(q); }
+    if (id === 'seats') {
+      const [cl, rows] = await Promise.all([ids.length > 5 ? closest(e, lvl, ids) : '', seatList(e, lvl, ids)]);
+      return section('close', 'Closest contests', cl, true, 'margin') + section('cseats', title, listed('cseats', rows, SEATS_K, word), true, segs ? 'lead, margin' : 'margin, votes') || nothing(e);
+    }
+    if (id === 'more') {
+      const [R, hist] = await Promise.all([resultsOf(sel.level, sel.ids, e.house, e.year), togetherWinners(sel)]);
+      const bs = bypolls().filter((b) => b.level === sel.level && sel.ids.includes(unitOfBypoll(b)?.id));
+      const f = bs.length ? await fileOf(e, sel.level) : null;
+      return section('hist', 'All elections here: most votes, added up', hist) + sidesCard(R) + section('byp', 'By-polls', bs.map((b) => `<div class="pr-sum-k">${escName(unitOfBypoll(b).name)}</div>${bypollRow(b, f)}`).join('')) || nothing(e);
+    }
+    const [A, rows] = await Promise.all([aggregate(e, lvl, ids), resultRows(sel.level, sel.ids, e.house, e.year)]);
+    return A ? aggSummary(A, { segs, votes: true }) + leftOut(sel, rows) + aggCard(A, segs) : nothing(e);
+  };
+  return { tabs: [['result', 'Result'], ...(q ? [['hex', 'Hexagons']] : []), ['seats', tabName], ['more', 'More']], page };
+}
+/** The party with the most votes of the places added up, election by election. */
+async function togetherWinners(sel) {
+  const cur = barPref().e;
+  const items = await Promise.all(model().list.filter((e) => e.key && e.el?.files).map(async (e) => {
+    const rows = (await resultRows(sel.level, sel.ids, e.house, e.year)).filter((r) => r.u?.tv);
+    const w = rows.length && sumUp(rows).w;
+    return w ? { e, f: rows[0].f, w, of: new Set(rows.map((r) => r.of)).size } : null;
+  }));
+  const xs = items.filter(Boolean);
+  if (!xs.length) return '';
+  return `<div class="pr-hist">${xs.map(({ e, f, w, of }) => `<button class="pr-hx${e === cur ? ' on' : ''}" data-pel="${e.i}" title="${esc(e.label)}: ${esc(pname(w))}${of < sel.ids.length ? ` (${of} of ${sel.ids.length} places have a result)` : ''}"><i style="background:${colourOf(f, w)}"></i><span class="pr-hy">${e.short}</span><span class="pr-hp">${esc(w)}</span></button>`).join('')}</div>`;
+}
+
+/** Places of several states, with an all-India Lok Sabha layer on the map. */
+function acrossView(sel, y, lens) {
+  const e = { house: 'ge', year: y, label: `Lok Sabha ${y}` };
+  const [segs, tabName, title, word] = partyKind(sel, 'ge');
+  const q = HL.askSeveral(y, sel.level, sel.id, sel.ids);
+  const all = nationView(lens);
+  const page = async (id) => {
+    if (id === 'hex') { await HL.ready(q); return HL.card(q); }
+    if (id === 'maps') return all.page('maps');
+    const R = await resultsOf(sel.level, sel.ids, 'ge', y);
+    if (!R) return nothing(e);
+    if (id === 'seats') {
+      const rows = R.rows.filter((r) => r.id != null && r.u.w).sort((a, b) => stateOfRow(a).localeCompare(stateOfRow(b)) || (U()[a.level][a.id].no ?? 0) - (U()[b.level][b.id].no ?? 0))
+        .map((r) => `<button class="pr-row" data-psel="${r.level}:${r.id}"><span class="pr-nm">${escName(U()[r.level][r.id].name)}<small>${esc(stateOfRow(r))}</small></span>${tag(R.f, r.u.w)}<span class="pr-m">${r.u.m != null ? n(r.u.m) : Number.isFinite(marginPP(r.u)) ? pts(marginPP(r.u)) : ''}</span></button>`);
+      return section('xseats', title, listed('xseats', rows, SEATS_K, word), true, segs ? 'lead, margin' : 'margin, votes');
+    }
+    const R0 = R.y0 ? await resultsOf(sel.level, R.on, 'ge', R.y0) : null;
+    const same = R0 && R0.on.length === R.on.length;
+    const t = count(R.f, R.rows.map((r) => r.u));
+    const A = standing({ ...e, prev: { label: `Lok Sabha ${R.y0}` } }, same ? { short: `LS ${R.y0}` } : null, t, same ? count(R0.f, R0.rows.map((r) => r.u)) : null);
+    return A ? aggSummary(A, { segs, votes: true }) + leftOut(sel, R.all) + aggCard(A, segs) + sidesCard(R) : nothing(e);
+  };
+  return { tabs: [['result', 'Result'], ...(q ? [['hex', 'Hexagons']] : []), ['seats', tabName], ['maps', 'Maps']], page };
+}
+const stateOfRow = (r) => U().state[homeState(r.level, U()[r.level][r.id])]?.name || '';
+/** The states of a selection, for the line under its name. */
+function statesOf(sel) {
+  const xs = [...new Set(sel.ids.map((id) => homeState(sel.level, U()[sel.level][id])))].map((id) => U().state[id]?.name).filter(Boolean);
+  return xs.length > 3 ? `${xs.length} states` : xs.join(', ');
+}
+/** Are several states' places selected? Then only all India's elections, the Lok Sabha, are theirs together. */
+const across = (sel) => many() && isCombo(sel) && homeState(sel.level, unit(sel)) < 0;
+
 /** An Assembly seat with a Lok Sabha election on the bar: the Lok Sabha seat it lies in. */
 function seatFor(sel, e) {
   if (sel.level !== 'ac' || e.house !== 'ge') return sel;
@@ -650,6 +746,12 @@ function startPage() {
   };
   const own = name ? `<section class="pr-card"><div class="pr-h"><span>${escName(name)}</span></div>${years('ge') + years('ae') || '<p class="pr-none">No election results here yet.</p>'}</section>` : '';
   const nat = nationYears();
+  const { sel } = CTX.S.get();
+  if (across(sel)) { // places of several states: what they voted in together
+    return `<section class="pr-card"><div class="pr-h"><span>${escName(unit(sel).name)}</span><small>${esc(statesOf(sel))}</small></div>
+      <div class="pr-sub">${HOUSE_NAME.ge}</div><div class="pr-chips">${nat.map(({ y }) => `<button class="pr-chip" data-pnat="${y}" aria-label="Lok Sabha ${y}">${y}</button>`).join('')}</div>
+      <p class="pr-none">${HOUSE_NAME.ae} elections are held state by state, in different years, so places of several states have no ${HOUSE_NAME.ae} total. Choose places of one state to see them.</p></section>`;
+  }
   const india = nat.length ? `<section class="pr-card"><div class="pr-h"><span>Lok Sabha, all India</span><small>states on hexagons</small></div>
     <div class="pr-nats">${nat.map(({ y, k }) => `<button class="pr-nat" data-pnat="${y}" aria-label="Lok Sabha ${y}, all India: ${onStates(k)}"><b>${y}</b><small>${k}</small></button>`).join('')}</div></section>` : '';
   return own + india + (many() ? statesList() : '');
@@ -832,7 +934,7 @@ export async function render() {
   const e = nat ? null : barPref().e;
   const { sel } = st;
   // the place: in India also the state in view, which an election on the map can set without a selection
-  const key = nat ? 'india' : `${st.hex || ''}|${sel ? `${sel.level}:${sel.id}` : ''}|${model()?.state?.id ?? ''}`;
+  const key = nat ? `india${!st.hex && isCombo(sel) ? sel.id : ''}` : `${st.hex || ''}|${sel ? `${sel.level}:${sel.id}` : ''}|${model()?.state?.id ?? ''}`;
   onStart = !nat && !e;
   if (onStart) { put({ head: startHead, tabs: '', main: startPage() }, key, 'start'); return; }
   closedAt = null;
@@ -840,15 +942,22 @@ export async function render() {
   // a district, or the state
   let V;
   let place = '';
-  if (nat) {
+  const name = isCombo(sel) ? `${escName(unit(sel).name)}<small>${esc(statesOf(sel))}</small>` : '';
+  if (nat && !st.hex && isCombo(sel)) {
+    V = acrossView(sel, nat.year, nat);
+    place = name;
+  } else if (nat) {
     V = nationView(nat);
     const bySeat = nat.series.nation.fills.get(nat.year).length;   // coloured by seat result (data/seatfill.js)
     place = `All India<small>${onStates(nat.series.nation.parts.get(nat.year)?.length || 0)}${bySeat ? `, ${bySeat} by seat result` : ''}</small>`;
   } else if (st.hex) {
-    const [seat, name] = await Promise.all([hexSeat(st.hex, e), findCell(st.hex).then((c) => (c ? nameOf(st.hex, c.s) : null)).catch(() => null)]);
+    const [seat, called] = await Promise.all([hexSeat(st.hex, e), findCell(st.hex).then((c) => (c ? nameOf(st.hex, c.s) : null)).catch(() => null)]);
     if (t !== tok) return;
     V = hexView(st.hex, e, seat);
-    place = `${name ? esc(name.full) : 'Hexagon'}${seat ? `<small>Hexagon in ${escName(unit(seat).name)}</small>` : ''}`;
+    place = `${called ? esc(called.full) : 'Hexagon'}${st.hexes.length ? '<small>the hexagon added last</small>' : seat ? `<small>Hexagon in ${escName(unit(seat).name)}</small>` : ''}`;
+  } else if (isCombo(sel)) {
+    V = togetherView(sel, e);
+    place = name;
   } else if (sel && ['ac', 'pc'].includes(sel.level)) {
     const seat = seatFor(sel, e);
     V = seatView(seat, e);
@@ -884,7 +993,7 @@ function onClick(ev) {
   else if (d.pyr) { const x = steps()?.list[+d.pyr]; closeYears(true); x?.pick(); }
   else if (d.prtab) setTab(d.prtab);
   else if (d.pall) { keepFold(`all-${d.pall}`, b.getAttribute('aria-expanded') !== 'true'); render(); }
-  else if (d.pnat) { leaveStart(); if (S.get().sel || S.get().hex) act.clearSelection(); setNation(+d.pnat); }
+  else if (d.pnat) { leaveStart(); if (across(S.get().sel)) S.set({ hex: null }); else if (S.get().sel || S.get().hex) act.clearSelection(); setNation(+d.pnat); }
   else if (d.psel) {
     const [l, id] = d.psel.split(':');
     if (id === '') return;
