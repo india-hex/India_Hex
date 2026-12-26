@@ -5,8 +5,8 @@
 //   Area share   every hexagon touching the seat, shaded by the share of it inside (40% inside counts 0.40)
 // A one-line readout counts them; hovering a border hexagon shows its split between seats.
 // It also works out the seat's value of the variable on the map from its H8 hexagons under the rule chosen, beside
-// the seat's own figure: counts (agg "sum") are added up (area share: value × share inside); averages and rates are
-// an area-weighted average (no config weighting exists for them). Shown in Layers and in the politics seat view.
+// the seat's own figure: counts (agg "sum") are added up (area share: value × share inside); an average is
+// weighted by the count it is a share of (config `weight`; votes and electors by their names), else by area. Shown in Layers and in the politics seat view.
 // Data (POC build, encrypted): data/seathex/ac/<ac_no>.json {res, whole, split, centre}, data/seathex/splits.json
 // (cells -> [[AC number, permille], ...]). India (config seathex.by_state, pipeline/seathex.py): one folder per state
 // under the H8 data site, data/hex/h8/seathex/<state slug>/ac/<ac_no>.json and splits.json, with AC unit ids in splits
@@ -142,7 +142,7 @@ const H8 = 8;
 let csCache = null; // {id, cs}
 let workTok = 0;
 
-/** The count a share or rate is a fraction of, when the data has it at H8: votes, electors or households. */
+/** The count a share or rate is a fraction of, when the data has it at H8: votes, electors, households or sown land. */
 function denominator(s) {
   const id = s.id;
   const el = /^(ae|ge)_(.+?)(_area_est)?$/.exec(id);
@@ -152,10 +152,7 @@ function denominator(s) {
     if (/(share|margin_pct|margin_pp)$/.test(base)) return { id: `${p}_total_votes${sfx}`, word: 'votes' };
     return null;
   }
-  if (/^c2011_hh_pct_/.test(id)) return { id: 'c2011_households', word: 'households' };
-  if (/^c2011vd_(pct_hh_|power_hours|km_to)/.test(id)) return { id: 'c2011vd_households', word: 'rural households' };
-  if (/^ma2020_pct_hh_/.test(id)) return { id: 'ma2020_households', word: 'rural households' };
-  return null;
+  return s.weight || null; // the count the build weighted the places' own values by (config `weight`: {id, word})
 }
 
 /** The year of the count closest to the year shown. */
