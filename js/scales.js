@@ -24,11 +24,78 @@ export const RAMPS = {
 };
 
 /**
- * Colours for a lens. A series with its own diverging ramp (vote margins: buor) or from a
- * state-scoped election dataset keeps its palette, in colour-blind mode too (it is safe already).
+ * Theme colours: one colour per theme for everything that is not an election, light = low, dark = high. Nine steps of one
+ * hue whose lightness falls evenly (OKLCH, 0.935 to 0.415), so the order also reads without colour; the darkest step still
+ * stands out on the satellite picture and on the dark panel. Grey has a blue tint: never the grey of no data or of NOTA.
+ */
+export const THEME_RAMPS = {
+  forest: ['#d5f3da', '#aee4b8', '#88d498', '#63c37b', '#41b062', '#249c4e', '#0a873e', '#007132', '#015c27'],
+  water: ['#d8ecff', '#b0d9ff', '#86c6ff', '#59b2fc', '#329dee', '#0a89d9', '#0075bc', '#01629e', '#014f81'],
+  built: ['#e5eaf2', '#ccd5e3', '#b3c0d4', '#9cacc3', '#8798b1', '#74849d', '#617189', '#4f5f75', '#3e4d62'],
+  crops: ['#e2f0c8', '#cadea2', '#b2cb7d', '#9cb75b', '#88a43d', '#749024', '#627b10', '#526707', '#425406'],
+  open: ['#f7e6da', '#ebceb9', '#ddb79b', '#cda07f', '#bb8b67', '#a77753', '#926542', '#7c5332', '#674224'],
+  people: ['#eee5fe', '#ddc9ff', '#cdadff', '#be8fff', '#ac76f2', '#9961dd', '#854ec6', '#713bad', '#5e2a94'],
+  economy: ['#f8e8c0', '#ebd292', '#ddbc63', '#cda531', '#b99101', '#a17e02', '#8a6c02', '#745a02', '#5e4902'],
+  prices: ['#ffe1e7', '#ffc1cf', '#ff9fb7', '#fc7a9f', '#ed5d8a', '#d74676', '#be3364', '#a32353', '#881642'],
+  places: ['#ccf3ee', '#a3e3dc', '#79d2ca', '#4dc0b7', '#1aada4', '#04978f', '#03817a', '#036c66', '#015853'],
+  industry: ['#e4e8fe', '#cad1fe', '#b1bafb', '#9aa3f3', '#858ee4', '#7279d0', '#6066ba', '#4e53a5', '#3e4090'],
+  lost: ['#ffe2db', '#ffc5b4', '#fda68e', '#f4896c', '#e47050', '#ce5a3b', '#b6492b', '#9b3a1f', '#802d16'],
+};
+
+/**
+ * The theme of a variable from its category and the words of its name, so that a new variable gets its colour without
+ * code: [theme, categories (null: any), words (null: any name)]; the first line that fits decides. The words are looked
+ * for in the label, the id and the unit. A variable's own `theme` (settings) comes before all of them.
+ */
+const PLACES = ['Places', 'Commerce', 'Facilities and services', 'Connectivity'];
+const THEME_RULES = [
+  ['economy', null, /\b(gdp|gva|gsdp|gross (domestic|state|district|value)|night ?lights?|ntl|per capita income)\b/],
+  ['prices', ['Property'], null],
+  ['lost', null, /\b(forests?|trees?|canopy)\b.*\b(lost|loss)\b|deforest/],
+  ['water', null, /\b(water|watershed|rainwater|groundwater|wetlands?|rivers?|lakes?|reservoirs?|check dams?|irrigat\w+|rainfall)\b/],
+  ['people', ['People'], null],
+  ['places', ['Villages'], /\bin village\b/],                    // a service the village has: bank, bus, warehouse, credit society
+  ['industry', null, /\b(industr(y|ies|ial)|manufacturing|factor(y|ies)|kilns?|stone crushers?|sand lease|warehouses?|godowns?|cold storages?)\b/],
+  ['places', PLACES, null],
+  ['people', ['Economy'], /\bpopulation\b/],
+  ['crops', null, /\b(crops?|cropland|sown|farm ?land|agricultur(e|al))\b/],
+  ['economy', ['Economy'], null],
+  ['forest', null, /\b(forests?|trees?|canopy|mangroves?)\b/],
+  ['built', null, /\bbuilt[- ]?(up|area|share|surface|volume|environment)\b|\b(building|avg|average) height\b|\bnon[- ](farm|agri\w*) use\b/],
+  ['built', ['Built environment'], null],
+  ['people', null, /\b(people|persons?|population|households?|houses?|families)\b/],
+  ['open', null, /\b(open|natural|barren|bare|fallow|waste|grass|shrub|range) ?(land|ground)?\b|\b(village|land) area\b/],
+  ['open', ['Land cover'], null],
+  ['forest', ['Forest'], null],
+  ['prices', null, /\b(sale|rent|property|land|house|housing) (rates?|prices?)\b/],
+];
+const signed = (s) => scaleKind(s) === 'diverging';
+const ofElection = (s) => s.menu?.[0] === 'Elections' || !!(s.states || s.nation || s.results);
+const nameWords = (s) => `${s.label || ''} | ${(s.id || '').replace(/_/g, ' ')} | ${s.unit || ''}`.toLowerCase();
+/** The line of THEME_RULES that fits a series, and the words it found (the list of all variables shows both). */
+export function themeRule(s) {
+  const words = nameWords(s);
+  const rule = THEME_RULES.find(([, groups, re]) => (!groups || groups.includes(s.group)) && (!re || re.test(words)));
+  return rule ? { theme: rule[0], group: rule[1] && s.group, word: rule[2]?.exec(words)[0] } : { theme: 'places' };
+}
+
+/** The theme of a series: a name of THEME_RAMPS; null for elections, categories and signed series (they keep their colours). */
+export function themeOf(s) {
+  if (!s || s.type === 'categorical' || signed(s)) return null;
+  if (Object.hasOwn(THEME_RAMPS, s.theme || '')) return s.theme;   // the Karnataka page writes its own words there: not a name of ours
+  if (ofElection(s)) return null;
+  return themeRule(s).theme;
+}
+
+/**
+ * Colours for a lens: its theme's, light = low. Without a theme (elections, change between years, signed series) the ramp
+ * its settings name: a series with its own diverging ramp (vote margins: buor) or from a state-scoped election dataset
+ * keeps its palette, in colour-blind mode too (it is safe already).
  */
 export function rampFor(lens) {
   const s = lens.series;
+  const theme = lens.mode === 'change' ? null : themeOf(s);
+  if (theme) return THEME_RAMPS[theme];
   if (s && lens.mode !== 'change' && (s.diverging || s.states) && RAMPS[lens.ramp]) return RAMPS[lens.ramp];
   if (lens.diverging) return RAMPS.rdbu;
   return RAMPS[lens.ramp] || RAMPS.viridis;

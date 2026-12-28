@@ -3,7 +3,7 @@
 // comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
 // With the topics (js/poc) its parts stand on small tabs, so that each fits on a screen: Overview (the variable on the map
 // here, key figures), Topics, and the places inside or around; a clicked hexagon or booth comes first, on a tab of its own.
-import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel } from '../scales.js';
+import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel, THEME_RAMPS, themeOf } from '../scales.js';
 import { units, unit, stateName, districtName, childrenOf, rawUnitValues, isCombo, idsOf, stateOf, manyOf } from '../data/units.js';
 import { combined, combinedLens, howOf, gapText } from '../data/combine.js';
 import * as HX from '../data/hexstore.js';
@@ -21,10 +21,11 @@ let CTX = null;
 let HOOK = null;
 /** Team environments (js/poc): extra sections of the place panel ({topics(st, lens) -> Promise<html>}). */
 export function panelHook(h) { HOOK = h; }
+// the land cover bar: each part in the colour its own map has
 const LC = [
-  ['landcover_forest_share', 'Trees', '#3f7d55'], ['landcover_agriculture_share', 'Crops', '#d2a63a'],
-  ['landcover_built_share', 'Built', '#c4552f'], ['landcover_water_wetland_share', 'Water', '#3b7bb5'],
-  ['landcover_open_natural_share', 'Open land', '#b9ad97'],
+  ['landcover_forest_share', 'Trees', THEME_RAMPS.forest[5]], ['landcover_agriculture_share', 'Crops', THEME_RAMPS.crops[3]],
+  ['landcover_built_share', 'Built', THEME_RAMPS.built[4]], ['landcover_water_wetland_share', 'Water', THEME_RAMPS.water[5]],
+  ['landcover_open_natural_share', 'Open land', THEME_RAMPS.open[2]],
 ];
 const ICON = {
   pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-11a6 6 0 1 1 12 0c0 5.7-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
@@ -249,12 +250,13 @@ function histogram(vals, mark, lens, ramp, sc) {
   const max = Math.max(...bins);
   const mb = mark != null && Number.isFinite(mark) ? bi(mark) : -1;
   const bw = W / B;
+  const op = lens.mode !== 'change' && themeOf(lens.series) ? 1 : 0.75;   // theme colours at full strength: the dark steps stand out on the dark panel
   const rects = bins.map((n, i) => {
     const h = n ? Math.max(1.5, (n / max) * (H - 2)) : 0;
     const t0 = tlo + ((i + 0.5) / B) * (thi - tlo);
     const x0 = logAxis ? Math.exp(t0) - eps : t0;
     const c = i === mb ? 'var(--accent)' : colourOf(x0, sc) || ramp[4];
-    return `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${h.toFixed(1)}" fill="${c}" opacity="${i === mb ? 1 : 0.75}"/>`;
+    return `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${h.toFixed(1)}" fill="${c}" opacity="${i === mb ? 1 : op}"/>`;
   }).join('');
   // bars stretch with the panel's width (it can be resized); the height and the axis labels stay fixed
   return `<svg class="hist" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none">${rects}</svg>
