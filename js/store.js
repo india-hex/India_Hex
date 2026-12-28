@@ -50,6 +50,8 @@ const HASH_KEYS = {
   hexNames: 'hn',
   // several hexagons read as one (x: the one chosen last), and what more is being added: 'place' or 'hex'
   hexes: 'xs', adding: 'ad',
+  // several places each on its own (ui/compare.js); a second variable, its year, and how the map shows it: 'maps' | 'height' (map/two.js)
+  each: 'ea', var2: 'v2', year2: 'y2', view2: 'w2',
   // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
   env: 'e',
 };
@@ -68,7 +70,7 @@ const dec = {
   overlays: (s) => (s ? s.split(',') : []),
   compare: (s) => { const i = s.indexOf(':'); return i > 0 ? { kind: s.slice(0, i), value: s.slice(i + 1) } : null; },
   res: (s) => (/^\d$/.test(s) ? +s : s),
-  year: (s) => (s ? +s : null), from: (s) => (s ? +s : null),
+  year: (s) => (s ? +s : null), from: (s) => (s ? +s : null), year2: (s) => (s ? +s : null), each: (s) => s === '1',
   density: (s) => s === '1', threeD: (s) => s === '1', fp: (s) => s === '1', hexNames: (s) => s === '1',
   view: (s) => s.split('/').map(Number),
   booth: (s) => { const m = /^([a-z]{2}_[a-z]{2}\d{4}):([bc])(\d+):(\d+)$/.exec(s); return m ? { el: m[1], k: m[2], id: +m[3], ac: +m[4] } : null; },

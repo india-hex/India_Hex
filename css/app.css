@@ -203,19 +203,6 @@ svg { display: block; }
 .steps li { counter-increment: s; padding: 9px 0 9px 30px; border-top: 1px solid var(--hair); position: relative; font-size: 13.5px; color: var(--ink-2); }
 .steps li::before { content: counter(s); position: absolute; left: 0; top: 7px; font-family: var(--display); font-size: 20px; color: var(--accent); }
 
-/* comparison table */
-.ctable { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
-.ctable th, .ctable td { padding: 7px 6px; text-align: right; border-bottom: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
-.ctable th:first-child, .ctable td:first-child { text-align: left; }
-.ctable thead th { font-weight: 500; color: var(--ink-2); vertical-align: bottom; }
-.ctable td.best { color: var(--accent-ink); font-weight: 600; }
-
-.pins { border-top: 1px solid var(--hair); padding: 10px 24px 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--paper); }
-.pin { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border: 1px solid var(--hair-2); border-radius: 999px; padding: 4px 6px 4px 10px; }
-.pin button { width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); }
-.pin button:hover { background: var(--paper-2); }
-.pins .go { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--accent-ink); }
-
 .textbtn { color: var(--accent-ink); font-size: 13px; border-bottom: 1px solid currentColor; }
 
 /* ------------------------------------------------------------------ stage */

@@ -17,6 +17,9 @@ import { MapView } from './map/view.js';
 import { loadVectorStyle } from './map/overlays.js';
 import { rampFor, scaleFromValues, scaleFromBreaks, colourOf, position, rgba, fmtValue, periodLabel } from './scales.js';
 import { initPanel, renderPanel } from './ui/panel.js';
+import { initCompare } from './ui/compare.js';
+import { initRelation } from './ui/relation.js';
+import { initTwo } from './map/two.js';
 import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareValue } from './ui/controls.js';
 import { initSearch } from './ui/search.js';
 import { initPrefetch } from './prefetch.js';
@@ -64,6 +67,7 @@ const DEFAULTS = {
   basemap: D.basemap, overlays: D.overlays || [], var: D.variable || 'none', year: null, mode: 'value', from: null,
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
+  each: false, var2: '', year2: null, view2: 'maps', // places compared one by one (ui/compare.js); a second variable (map/two.js)
 };
 let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
 const hash = sanitize(knownLayers(readHash()));
@@ -86,6 +90,7 @@ function knownLayers(h) {
   };
   if (out.var && !(out.var = here(out.var))) for (const k of ['var', 'year', 'mode', 'from', 'density']) delete out[k];
   if (out.compare?.kind === 'variable') { const id = here(out.compare.value); if (id) out.compare = { ...out.compare, value: id }; else delete out.compare; }
+  if (out.var2 && !(out.var2 = here(out.var2))) for (const k of ['var2', 'year2', 'view2']) delete out[k];
   return out;
 }
 
@@ -113,24 +118,15 @@ function sanitize(h) {
     lw: (v) => !!v && Object.entries(v).every(([l, x]) => !!cfg.boundaries.levels[l] && x >= 0.5 && x <= 4),
     fp: (v) => typeof v === 'boolean',
     hexNames: () => nameSets().length > 0,
+    each: (v) => typeof v === 'boolean',
+    var2: (v) => v !== 'none' && cfg.variables.some((s) => s.id === v && !s.unit_levels),
+    year2: (v) => Number.isFinite(v),
+    view2: (v) => v === 'maps' || v === 'height',
   };
   const out = { ...h };
   for (const [k, test] of Object.entries(ok)) if (k in out && !test(out[k])) delete out[k];
   if (out.overlays) out.overlays = out.overlays.filter((o) => cfg.overlays.groups?.[o] || cfg.overlays.raster?.[o]);
   return out;
-}
-const PINS_KEY = SCOPE.id ? `indiahex.pins.${SCOPE.id}` : 'indiahex.pins'; // pinned places are per environment
-let pins = [];
-try { pins = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); } catch { /* private mode */ }
-if (!SCOPE.id) { // a pin holds a unit's number, and districts are numbered anew with each list of districts: pins of another list go
-  try {
-    const v = cfg.districts?.v || '';
-    if ((localStorage.getItem('indiahex.pins.districts') || '') !== v) {
-      pins = pins.filter((p) => !p.startsWith('district:'));
-      localStorage.setItem(PINS_KEY, JSON.stringify(pins));
-      localStorage.setItem('indiahex.pins.districts', v);
-    }
-  } catch { /* private mode */ }
 }
 let theme = D.theme || 'light';
 try { theme = localStorage.getItem('indiahex.theme') || theme; } catch { /* ignore */ }
@@ -145,7 +141,8 @@ const S = createStore({
   ...DEFAULTS, lw: lw0, ...hash, ...(hash.lw ? { lw: { ...DEFAULTS.lw, ...hash.lw } } : {}), sel: sel0, env: cfg.env,
   here: null, measuring: false,
   opacity: D.opacity ?? 0.72, theme, mask: !!D.dim_outside_selection, labels: true, stateLines: true, hexLines: true, lineScale: 1,
-  pinned: pins, panel: 'place', tab: 'ac', filter: '', limit: 50, comparePos: 0.5,
+  panel: 'place', tab: 'ac', filter: '', limit: 50, comparePos: 0.5,
+  ref: null, // the place the others are measured from while comparing (its key, data/places.js)
 });
 watchSelection(() => S.get().sel);
 
@@ -990,6 +987,7 @@ function effectiveOverlays(st, bmId) {
 }
 
 // ---- actions used by UI modules ------------------------------------------------------------------
+ctx.actions = {}; // data-act name -> (data, button, state): what modules add to act.run below
 ctx.act = {
   select, clearSelection, goToHex, hexInfo, hexesInfo, toast, acOf, addPlace, addHex, stopAdding,
   // seats: for an AC's, PC's or district's own figures. An election on other seats (keyed false) has none, so unless
@@ -1059,7 +1057,8 @@ ctx.act = {
   },
   run(action, data, btn) {
     const st = S.get();
-    if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
+    if (ctx.actions[action]) ctx.actions[action](data, btn, st); // a module's own (ui/compare.js, map/two.js)
+    else if (action === 'zoom' && st.sel) fit(unit(st.sel).bbox);
     else if (action === 'copy') copyText(location.href, 'Link copied', btn);
     else if (action === 'add') startAdding('place');
     else if (action === 'addhex') startAdding('hex');
@@ -1080,11 +1079,6 @@ ctx.act = {
     else if (action === 'closebooth') S.set({ booth: null });
     else if (action === 'booth') ctx.act.selectBooth(data.el, data.k, data.id, data.ac);
     else if (action === 'more') S.set({ limit: 100000 });
-    else if (action === 'pin' && st.sel && !isCombo(st.sel)) {
-      const key = `${st.sel.level}:${st.sel.id}`;
-      S.set({ pinned: st.pinned.includes(key) ? st.pinned.filter((p) => p !== key) : [...st.pinned, key].slice(-8) });
-    } else if (action === 'unpin') S.set({ pinned: st.pinned.filter((p) => p !== data.pin) });
-    else if (action === 'compare') S.set({ panel: 'compare' });
     else if (action === 'back') S.set({ panel: 'place' });
     else if (action === 'about') S.set({ panel: 'about' });
     else if (action === 'csv' && rt.list) {
@@ -1094,9 +1088,6 @@ ctx.act = {
       const unitCol = lens.format === 'pct' && !lens.pctChange ? (lens.mode === 'change' ? 'change in share, 0–1' : 'share, 0–1') : lens.unitLabel;
       EX().then((m) => m.csv(`${st.sel ? unit(st.sel).name : SCOPE.name}_${level}_${lens.id}`, [...(cat ? [] : ['rank']), 'name', 'number', 'state', 'key', `${lens.title}${unitCol ? ` (${unitCol})` : ''}`],
         rows.map((r, i) => [...(cat ? [] : [i + 1]), r.u.name, r.u.no ?? '', U.state[r.u.st]?.name ?? r.u.name, r.u.key, Number.isFinite(r.v) ? (cat ? lens.series.categories[r.v].label : r.v) : ''])));
-    } else if (action === 'csvcompare' && rt.compareRows) {
-      const { pins: ps, rows } = rt.compareRows;
-      EX().then((m) => m.csv('pinned_places', ['variable', 'year', ...ps.map((p) => unit(p).name)], rows.map((r) => [r.s.label, periodLabel(r.y, false, r.s.period), ...r.vals.map((v) => (v == null ? '' : r.s.type === 'categorical' ? r.s.categories[v]?.label ?? '' : v))])));
     } else if (action === 'geojson') downloadHexes();
   },
 };
@@ -1458,8 +1449,7 @@ S.on(['compare'], async (st, prev) => {
   else { mirror(); recolour(); }
 });
 S.on(['comparePos'], positionSwipe);
-S.on(['pinned'], (st) => { try { localStorage.setItem(PINS_KEY, JSON.stringify(st.pinned)); } catch { /* ignore */ } });
-S.on(['sel', 'hex', 'hexes', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'pinned', 'level', 'bel'], () => renderPanel());
+S.on(['sel', 'hex', 'hexes', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'level', 'bel', 'each', 'ref'], () => renderPanel());
 S.on(['measuring'], (st) => {
   if (!st.measuring) return;
   $('#tip').hidden = true;
@@ -1490,6 +1480,9 @@ initPanel(ctx);
 initResults(ctx);
 initControls(ctx);
 initPanels(ctx);
+initCompare(ctx);
+initRelation(ctx);
+initTwo(ctx);
 initSearch(ctx);
 initStatusBar(ctx);
 initMeasure(ctx);

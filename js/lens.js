@@ -87,6 +87,9 @@ export function lensOf(st, over = {}) {
   };
 }
 
+/** The second variable of the map (store var2, year2), as a lens; null without one. */
+export const lens2Of = (st) => (st.var2 && BY_ID.has(st.var2) ? lensOf(st, { var: st.var2, year: st.year2, mode: 'value', density: false }) : null);
+
 /** Resolutions at which every year this lens needs is published. */
 export function resAvailable(lens, res) {
   if (lens.none) return true;

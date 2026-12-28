@@ -295,6 +295,8 @@ function refresh() {
   CATS = [...electionCats(stateHere()), ...topicCats()];
   DRAWN = stamp();
 }
+/** The same categories for the tables of the left panel (ui/compare.js); none before the map bar is there. */
+export const categories = () => (BAR ? [...electionCats(stateHere()), ...topicCats()] : []);
 
 /** The open list follows what the map shows: another variable, election or state chosen elsewhere. */
 export function followVarList() {

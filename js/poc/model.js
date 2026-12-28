@@ -42,7 +42,7 @@ export function homeState(level, u) {
 
 const isElection = (s) => s?.menu?.[0] === 'Elections';
 /** "<party> vote share" (with "(incl. NOTA)" for Others): the party, or null for blocs, NOTA and the like. */
-function partyOf(label) {
+export function partyOf(label) {
   const m = /^(.+?) vote share(?: \((incl|excl)\. NOTA\))?$/.exec(label || '');
   if (!m || /[+]/.test(m[1]) || m[1] === 'NOTA' || m[2] === 'excl') return null;
   return m[1];

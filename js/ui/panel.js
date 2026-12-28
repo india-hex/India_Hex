@@ -1,9 +1,11 @@
 // Sidebar: breadcrumb, place hero, the current lens for this place (value, rank, distribution),
-// key figures, land cover, rankings of the units inside it, the clicked hexagon, pinned-unit
-// comparison and the About view. Pure rendering from state + data; actions go through ctx.act.
+// key figures, land cover, rankings of the units inside it, the clicked hexagon, several places read as one or
+// compared one by one (ui/compare.js), and the About view. Pure rendering from state + data; actions go through ctx.act.
 // With the topics (js/poc) its parts stand on small tabs, so that each fits on a screen: Overview (the variable on the map
 // here, key figures), Topics, and the places inside or around; a clicked hexagon or booth comes first, on a tab of its own.
 import { esc, escName, fmtValue, compact, rampFor, scaleFromValues, colourOf, legendNum, periodLabel, THEME_RAMPS, themeOf } from '../scales.js';
+import { relationBlock } from './relation.js';
+import { placesView, comparingIn, compareSwitch, compareButton, drawCompare, keepFocus } from './compare.js';
 import { units, unit, stateName, districtName, childrenOf, rawUnitValues, isCombo, idsOf, stateOf, manyOf } from '../data/units.js';
 import { combined, combinedLens, howOf, gapText } from '../data/combine.js';
 import * as HX from '../data/hexstore.js';
@@ -28,7 +30,6 @@ const LC = [
   ['landcover_open_natural_share', 'Open land', THEME_RAMPS.open[2]],
 ];
 const ICON = {
-  pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-11a6 6 0 1 1 12 0c0 5.7-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>',
   zoom: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   link: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
   dl: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
@@ -68,7 +69,6 @@ export function initPanel(ctx) {
     document.querySelector(`#panel [data-pltab="${o.dataset.pltab}"]`)?.focus();
   });
   document.getElementById('crumbs').addEventListener('click', click);
-  document.getElementById('pins').addEventListener('click', click);
   document.getElementById('panel').addEventListener('input', (e) => {
     if (e.target.id === 'listFilter') ctx.S.set({ filter: e.target.value, limit: 50 });
   });
@@ -518,18 +518,17 @@ function hero(st) {
     if (u.pc >= 0) links.push(`<span>PC</span><button data-sel="pc:${u.pc}">${esc(U().pc[u.pc].name)}</button>`);
     if (u.d >= 0) links.push(`<span>District</span><button data-sel="district:${u.d}">${esc(districtName(u))}</button>`);
   }
-  const pinned = st.pinned.includes(`${st.sel.level}:${st.sel.id}`);
   const z = { state: 7, district: 9, pc: 9, ac: 11 }[st.sel.level];
   const f = CTX.cfg.features;
   return `<div class="kicker">${isPlace(u) ? esc(L.one) : 'No district'}${u.no != null ? ` · No. <b>${u.no}</b>` : ''}${u.area ? ` · ${Math.round(u.area).toLocaleString('en-IN')} km²` : ''}</div>
     <div class="cb-t"><h1 class="title${u.name.length > 22 ? ' small' : ''}">${esc(u.name)}</h1>${addButton(st)}</div>${addHint(st)}
     <div class="meta">${links.join('')}</div>${st.sel.level === 'district' ? districtNote(u) : st.sel.level === 'ac' ? seatNote(u) : ''}
     <div class="acts">
-      ${f.pin_compare ? `<button class="icon${pinned ? ' on' : ''}" data-act="pin" title="${pinned ? 'Unpin' : 'Pin to compare'}">${ICON.pin}</button>` : ''}
       <button class="icon" data-act="zoom" title="Zoom to">${ICON.zoom}</button>
       <button class="icon" data-act="copy" title="Copy link">${ICON.link}</button>
       ${f.export_geojson ? `<button class="icon" data-act="geojson" title="Download hexagons (GeoJSON)">${ICON.dl}</button>` : ''}
       ${googleLinks(u.lp[0], u.lp[1], z)}
+      ${st.adding === 'place' || (SCOPE.env && st.sel.level === 'state') ? '' : compareButton()}
     </div>`;
 }
 
@@ -548,13 +547,13 @@ function addHint(st) {
   if (st.adding !== 'place') return '';
   const m = manyOf(st.sel.level);
   const away = SCOPE.env?.state ? `<button type="button" class="textbtn" data-act="addindia">Add ${m} of other states</button>` : '';
-  return `<div class="cb-hint" role="status">Click ${m} on the map, or search for them above. They are read together with ${idsOf(st.sel).length > 1 ? 'these' : esc(unit(st.sel).name)}.${away}</div>`;
+  return `<div class="cb-hint" role="status">Click ${m} on the map, or search for them above. They are ${st.each ? 'compared' : 'read together'} with ${idsOf(st.sel).length > 1 ? 'these' : esc(unit(st.sel).name)}.${away}</div>`;
 }
 const CHIPS = 8; // places listed before "Show all"
 /** The added places, each with an x, and "Clear all". items: [[id, name, small text]] */
 function chips(items, drop, all) {
   const open = CTX.rt.allChips || items.length <= CHIPS + 2;
-  return `<ul class="cb-list" aria-label="Places read together">${(open ? items : items.slice(0, CHIPS)).map(([id, name, sub]) => `<li class="cb-chip"><span>${esc(name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><button type="button" data-act="${drop}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}" title="Remove">${ICON.x}</button></li>`).join('')}
+  return `<ul class="cb-list" aria-label="Added places">${(open ? items : items.slice(0, CHIPS)).map(([id, name, sub]) => `<li class="cb-chip"><span>${esc(name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><button type="button" data-act="${drop}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}" title="Remove">${ICON.x}</button></li>`).join('')}
     ${items.length > CHIPS + 2 ? `<li><button type="button" class="cb-more" data-act="morechips" aria-expanded="${open}">${open ? 'Show fewer' : `Show all ${items.length}`}</button></li>` : ''}
     <li><button type="button" class="cb-clear" data-act="${all}">Clear all</button></li></ul>`;
 }
@@ -565,17 +564,19 @@ function togetherHero(st, u) {
   // a state with a page of its own, read here with places of other states: from the data of all India
   const team = SCOPE.env ? null : (CTX.cfg.environments || []).find((e) => e.state && ids.some((id) => routeFor(U()[level][id].key, [e])));
   const mixed = team && !routeFor(u.key, [team]) ? `<p class="note">${esc(team.label)} is read here from the same all-India data as the other places. Its own page, with the team's data, opens when only places of ${esc(team.label)} are in the list.</p>` : '';
-  return `<div class="kicker">Read together as one place · ${Math.round(u.area).toLocaleString('en-IN')} km²</div>
+  const view = placesView(st);
+  return `<div class="kicker">${comparingIn(view) ? 'Compared place by place' : 'Read together as one place'} · ${Math.round(u.area).toLocaleString('en-IN')} km²</div>
     <div class="cb-t"><h1 class="title${u.name.length > 22 ? ' small' : ''}">${esc(u.name)}</h1>${addButton(st)}</div>${addHint(st)}
     ${chips(items, 'drop', 'clearall')}${mixed}
     <div class="acts">
       <button class="icon" data-act="zoom" title="Zoom to all of them">${ICON.zoom}</button>
       <button class="icon" data-act="copy" title="Copy link">${ICON.link}</button>
       ${CTX.cfg.features.export_geojson ? `<button class="icon" data-act="geojson" title="Download hexagons (GeoJSON)">${ICON.dl}</button>` : ''}
-    </div>`;
+    </div>${compareSwitch(view)}`;
 }
 
-/** Several hexagons read as one: their figures worked out from the hexagons themselves (main.js hexesInfo). */
+/** Several hexagons read as one: their figures worked out from the hexagons themselves (main.js hexesInfo). Compared one by one:
+ *  their list and the switch only, the comparison follows under them (sec-cmphex). */
 async function hexesBand(st) {
   const adding = st.adding === 'hex';
   const ids = st.hexes.length ? st.hexes : [st.hex];
@@ -595,13 +596,14 @@ async function hexesBand(st) {
     ${g.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in these hexagons for this election.</p>' : `<div class="figs" style="margin-top:8px">${g.figs.map(fig).join('')}</div>`}`
     : info.held ? `<p class="note">${esc(info.held)}</p>` : '';
   const one = info.n === 1;
+  const each = comparingIn(st);
   return `<section class="band"><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
-    <div class="kicker">${one ? '' : 'Read together as one area · '}${info.area.toFixed(2)} km² · ${esc(info.states.map(stateName).join(', '))}</div>
+    <div class="kicker">${one ? '' : each ? 'Compared hexagon by hexagon · ' : 'Read together as one area · '}${info.area.toFixed(2)} km² · ${esc(info.states.map(stateName).join(', '))}</div>
     <div class="cb-t"><h2 class="title">${info.n} H${info.res} hexagon${one ? '' : 's'}</h2><button type="button" class="cb-add${adding ? ' on' : ''}" data-act="${adding ? 'adddone' : 'addhex'}">${adding ? 'Done' : `${PLUS}Add`}</button></div>
     ${adding ? `<div class="cb-hint" role="status">Click H${info.res} hexagons on the map to add them. Hexagons of one size only, so none is counted twice.</div>` : ''}
     ${chips(items, 'drophex', 'closehex')}
-    ${one ? '' : '<div class="acts"><button class="icon" data-act="copyhexes" title="Copy the hexagon IDs (H3 index)">' + ICON.link + '</button></div>'}
-    ${grp}<div class="figs" style="margin-top:12px">${info.figs.map(fig).join('')}</div></section>`;
+    ${one ? '' : '<div class="acts"><button class="icon" data-act="copyhexes" title="Copy the hexagon IDs (H3 index)">' + ICON.link + '</button></div>'}${compareSwitch(st)}
+    ${each ? '' : `${grp}<div class="figs" style="margin-top:12px">${info.figs.map(fig).join('')}</div>`}</section>`;
 }
 
 /** The hexagon's centre, or your position after Find me, in the status bar's format; click to copy. */
@@ -671,28 +673,6 @@ async function hexBand(st) {
     ${grp}${seat}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
 }
 
-async function compareTable(st) {
-  const pins = st.pinned.map((p) => { const [l, id] = p.split(':'); return { level: l, id: +id }; });
-  if (!pins.length) return '<div class="note">Pin places with the pin button to compare them here.</div>';
-  const ids = [...new Set([...(st.var !== 'none' ? [st.var] : []), ...CTX.cfg.featured])];
-  const rows = await Promise.all(ids.map(async (id) => {
-    const s = seriesById(id);
-    const y = s.years.length ? (s.years.includes(s.default_year) ? s.default_year : s.years[s.years.length - 1]) : null;
-    const vals = await Promise.all(pins.map(async (p) => { const a = await rawUnitValues(id, p.level, y); return a ? a[p.id] : null; }));
-    return { s, y, vals };
-  }));
-  CTX.rt.compareRows = { pins, rows };
-  const head = pins.map((p) => `<th>${esc(unit(p).name)}<div style="font-size:10px;color:var(--ink-3)">${esc(LEVEL(p.level).short)}</div></th>`).join('');
-  const body = rows.map(({ s, y, vals }) => {
-    const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false });
-    const best = s.type === 'categorical' ? null : Math.max(...vals.filter(Number.isFinite));
-    return `<tr><td>${escName(s.label)}${y ? ` <span style="color:var(--ink-3)">${yearLabel(s, y)}</span>` : ''}</td>${vals.map((v) => `<td class="${v === best && pins.length > 1 ? 'best' : ''}">${fmtValue(v, lens, { short: true })}</td>`).join('')}</tr>`;
-  }).join('');
-  return `<div class="kicker">Side by side</div><h1 class="title small">Pinned places</h1>
-    <table class="ctable"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>
-    <div style="display:flex;gap:16px;margin-top:14px"><button class="textbtn" data-act="csvcompare">Download CSV</button><button class="textbtn" data-act="back">Back to map panel</button></div>`;
-}
-
 /**
  * What About says about elections. India: as written. A team environment: only that the official ECI results are
  * official, for what has them: every level when its election series carry official unit values (official: true, as
@@ -716,7 +696,7 @@ function about() {
       <li>Choose a boundary level and click a place, or search.</li>
       <li>Turn on H6, H7 or H8 hexagons. Auto picks one from the zoom.</li>
       <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it.</li>
-      <li>Click a hexagon for its values. Pin places to compare them. Export PNG, CSV or GeoJSON.</li>
+      <li>Click a hexagon for its values. Add places with + Add, then read them together or compare them. Export PNG, CSV or GeoJSON.</li>
       ${nameSets().length ? `<li>${namedStates()} have names (H8-173-Jayanagar: size, Vidhan Sabha seat, place). Search one with its state on the map, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
@@ -763,6 +743,14 @@ function setTab(id) {
   drawTabs();
   document.getElementById('panel').scrollTop = 0;
 }
+/** For Compare (ui/compare.js): the tab with the figures of the places or hexagons on show, or the tab `id`; gives the one open before. */
+export function figuresTab(id = null) {
+  const st = CTX.S.get();
+  const was = tabNow(st);
+  const to = id || (spotOf(st) === 'spot' && st.hexes.length > 1 ? 'spot' : 'over');
+  if (HOOK && to !== was) setTab(to);
+  return was;
+}
 function drawTabs() {
   const box = document.getElementById('sec-tabs');
   if (!box) return;
@@ -805,43 +793,47 @@ export async function renderPanel() {
   const st = CTX.S.get();
   const lens = lensOf(st);
   crumbs(st);
-  renderPins(st);
   const panel = document.getElementById('panel');
-  if (st.panel === 'compare' || st.panel === 'about') {
-    const html = st.panel === 'compare' ? await compareTable(st) : about();
-    if (t === tok) { panel.innerHTML = html; lastPlace = null; }
-    return;
-  }
+  if (st.panel === 'about') { panel.innerHTML = about(); lastPlace = null; return; }
   const place = JSON.stringify([st.sel, st.hex, st.booth, st.hexes]);
   if (place !== lastPlace || !document.getElementById('sec-figs') || (HOOK && !document.getElementById('sec-topics'))) {
     lastPlace = place;
     followSpot(st);
     const spot = HOOK && spotOf(st) === 'spot'; // clicked on the map: the place's name goes with its figures
-    const band = '<div id="sec-band"></div>';
+    const band = '<div id="sec-band"></div><div id="sec-cmphex"></div>';
     const name = `<div id="sec-hero">${hero(st)}</div>`;
     const tabs = HOOK ? '<div class="pl-tabs" id="sec-tabs" role="tablist" aria-label="Parts of this panel"></div>' : '';
-    panel.innerHTML = `${spot ? tabs + page('spot', band) : band + name + tabs}${page('over', `${spot ? name : ''}<div id="sec-results"></div><div id="sec-block"></div>
+    panel.innerHTML = `${spot ? tabs + page('spot', band) : band + name + tabs}${page('over', `${spot ? name : ''}<div id="sec-relation"></div><div id="sec-compare"></div><div id="sec-one"><div id="sec-results"></div><div id="sec-block"></div>
       <h2 class="h2">Key figures</h2><div class="figs" id="sec-figs" style="min-height:${figsH}px">${PH_FIGS}</div>
       <details class="more" id="sec-more"${moreOpen() ? ' open' : ''} hidden><summary><span class="more-l">Show more</span><small id="sec-more-what"></small></summary>
-        <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details>`)}
-      ${HOOK ? page('topics', '<div id="sec-topics"></div>') : ''}${page('list', '<div id="sec-list"></div>')}`;
+        <div class="figs" id="sec-more-figs"></div><div id="sec-lc"></div></details></div>`)}
+      ${HOOK ? page('topics', '<p class="note cmp-note" id="sec-topics-note" hidden>These figures read all the places together.</p><div id="sec-topics"></div>') : ''}${page('list', '<div id="sec-list"></div>')}`;
     document.getElementById('sec-more').addEventListener('toggle', (e) => { try { localStorage.setItem('indiahex.more', e.target.open ? '1' : '0'); } catch { /* private mode */ } });
     panel.scrollTop = 0;
   } else {
-    document.getElementById('sec-hero').innerHTML = hero(st);
+    const h = document.getElementById('sec-hero');
+    keepFocus(h, () => { h.innerHTML = hero(st); });
   }
   drawTabs();
+  // several places one by one: their comparison stands in place of the figures of all together, which wait unseen
+  const view = placesView(st);
+  const each = comparingIn(view);
+  document.getElementById('sec-one').hidden = each;
+  if (HOOK) document.getElementById('sec-topics-note').hidden = !each;
+  drawCompare(document.getElementById('sec-compare'), view, lens).catch((e) => console.error(e));
+  drawCompare(document.getElementById('sec-cmphex'), st.hexes.length ? st : { ...st, sel: null }, lens).catch((e) => console.error(e));
   const area = st.sel ? unit(st.sel).area : null;
   const fill = (id, promise, wrap = (x) => x) => promise.then((html) => {
     if (t !== tok) return;
     const el = document.getElementById(id);
     if (!el) return;
     const focused = document.activeElement?.id === 'listFilter';
-    el.innerHTML = wrap(html);
+    keepFocus(el, () => { el.innerHTML = wrap(html); });
     if (id === 'sec-figs') { el.style.minHeight = ''; figsH = el.offsetHeight || figsH; }
     if (focused) { const f = document.getElementById('listFilter'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   }).catch((e) => console.error(e));
   fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : Promise.resolve(''));
+  fill('sec-relation', relationBlock(st, lens)); // a second variable on the map: how the two go together
   fill('sec-results', resultsBlock(st, lens)); // AC/PC election results card
   fill('sec-block', lensBlock(st, lens));
   // the election's own figures: booth counts where there are booths (India), else the official results' electors, votes, turnout
@@ -871,14 +863,4 @@ export async function renderPanel() {
   fill('sec-lc', landCover(st.sel));
   if (HOOK) fill('sec-topics', HOOK.topics(st, lens));
   fill('sec-list', listBlock(st, lens));
-}
-
-function renderPins(st) {
-  const el = document.getElementById('pins');
-  if (!CTX.cfg.features.pin_compare || !st.pinned.length) { el.hidden = true; return; }
-  el.hidden = false;
-  el.innerHTML = st.pinned.map((p) => {
-    const [l, id] = p.split(':');
-    return `<span class="pin"><button data-sel="${l}:${id}" style="width:auto;height:auto;border-radius:0">${esc(units()[l][+id].name)}</button><button data-act="unpin" data-pin="${p}" title="Remove">✕</button></span>`;
-  }).join('') + (st.pinned.length > 1 || st.panel !== 'compare' ? `<button class="go" data-act="${st.panel === 'compare' ? 'back' : 'compare'}">${st.panel === 'compare' ? 'Close' : 'Compare →'}</button>` : '');
 }

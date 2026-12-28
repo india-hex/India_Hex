@@ -460,7 +460,7 @@ html.poc-ui .poc-pop-party { min-width: 170px; transform-origin: 100% 100%; }
   html.poc-ui .poc-right { display: none; border-left: 0; overflow: visible; }
   html.poc-ui.poc-r-off .poc-right { visibility: visible; }
   html.poc-ui.poc-tab-politics .poc-right { display: block; flex: 1; min-height: 0; overflow-y: auto; }
-  html.poc-ui.poc-tab-politics #panel, html.poc-ui.poc-tab-politics #crumbs, html.poc-ui.poc-tab-politics #pins { display: none !important; }
+  html.poc-ui.poc-tab-politics #panel, html.poc-ui.poc-tab-politics #crumbs { display: none !important; }
   html.poc-ui .poc-edge-r, html.poc-ui .poc-rgrip, html.poc-ui .poc-rhide { display: none !important; }
   html.poc-ui.poc-r-off .tools { right: var(--gut); }
   .pr-body { display: block; }
@@ -777,8 +777,8 @@ html.poc-ui .hl-seg button.on { font-weight: 600; }
 
 /* ---- touch: every control can be hit with a finger; the look and the layout stay, the area that reacts reaches further ---- */
 @media (pointer: coarse) {
-  html.poc-ui :is(.mast .icon, .pin button, .compare-bar .x, .hl-i, .poc-rhide, .poc-hid-row > .close, .acts .icon, .poc-tabs button, .tabs-bm button, .ov-btn, .seg button, .pb-vbtn, .pb-party, .rs-topn button, .pr-back, .pr-step, .pr-house button, .pr-tabs button, .pl-tabs button) { position: relative; }
-  html.poc-ui :is(.mast .icon, .poc-allbtn, .pb-fold, .pin button, .compare-bar .x, .hl-i, .poc-rhide, .poc-hid-row > .close, .pr-back, .pr-step)::before { content: ''; position: absolute; inset: 50% auto auto 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  html.poc-ui :is(.mast .icon, .compare-bar .x, .hl-i, .poc-rhide, .poc-hid-row > .close, .acts .icon, .poc-tabs button, .tabs-bm button, .ov-btn, .seg button, .pb-vbtn, .pb-party, .rs-topn button, .pr-back, .pr-step, .pr-house button, .pr-tabs button, .pl-tabs button) { position: relative; }
+  html.poc-ui :is(.mast .icon, .poc-allbtn, .pb-fold, .compare-bar .x, .hl-i, .poc-rhide, .poc-hid-row > .close, .pr-back, .pr-step)::before { content: ''; position: absolute; inset: 50% auto auto 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
   html.poc-ui :is(.poc-tabs button, .tabs-bm button, .ov-btn, .seg button, .pb-vbtn, .pb-party, .rs-topn button, .acts .icon, .pr-house button, .pr-tabs button, .pl-tabs button)::before { content: ''; position: absolute; inset: -4px -2px; }
   html.poc-ui .tools-fold { height: 32px; }
   html.poc-ui .chip, html.poc-ui .bchip { min-height: 34px; }

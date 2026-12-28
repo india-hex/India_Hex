@@ -311,7 +311,7 @@ function layout(ctx) {
   });
   const place = () => {
     const narrow = window.matchMedia(NARROW).matches;
-    if (narrow && right.parentElement !== side) side.insertBefore(right, document.getElementById('pins'));
+    if (narrow && right.parentElement !== side) side.append(right);
     if (!narrow && right.parentElement !== app) { app.appendChild(right); setTab('place'); }
     requestAnimationFrame(() => ctx.view.map.resize());
   };
