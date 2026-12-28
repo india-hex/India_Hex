@@ -7,10 +7,11 @@
 // Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
 // and writes to it the same way the explorer does.
-import { lensOf, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
+import { lensOf, lens2Of, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
 import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
-import { togglePlay, isPlaying } from '../ui/controls.js';
+import { togglePlay, isPlaying, coverageNote } from '../ui/controls.js';
+import { twoMode, whyFlat, heightWords, called, canSecond } from '../map/two.js';
 import { model, many, seriesFor, partiesIn, readLens, sameIn } from './model.js';
 import { initVarList, openVarList, followVarList, pick } from './varlist.js';
 
@@ -70,7 +71,7 @@ export function initBar(ctx) {
   el.className = 'poc-bar';
   el.id = 'pocBar';
   el.setAttribute('aria-label', 'What the map shows');
-  el.innerHTML = '<button type="button" class="pb-fold" data-pb="fold" aria-controls="pocBar"></button><div class="pb-top"></div><div class="pb-mid"><div class="pb-years"></div></div>';
+  el.innerHTML = '<button type="button" class="pb-fold" data-pb="fold" aria-controls="pocBar"></button><div class="pb-top"></div><div class="pb-mid"><div class="pb-years"></div></div><div class="pb-two" hidden></div>';
   fold(folded());
   const lg = document.getElementById('legend');
   if (lg) el.querySelector('.pb-mid').appendChild(lg); // India's legend, kept up to date by its own code, shown here
@@ -89,7 +90,7 @@ export function initBar(ctx) {
     wide = window.innerWidth;
   });
   // the timer of "play the years" stops a moment after the last year: draw its button again then
-  ctx.S.on(['var', 'year', 'mode', 'from', 'density', 'scale'], () => { render(); if (isPlaying()) setTimeout(render, 1500); });
+  ctx.S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'var2', 'year2', 'view2'], () => { render(); if (isPlaying()) setTimeout(render, 1500); });
   // an election chosen by its booths (Layers) while another kind of variable is on the map: the bar and the right panel
   // take that election too
   ctx.S.on(['bel'], (st) => {
@@ -102,8 +103,9 @@ export function initBar(ctx) {
   el.addEventListener('change', (e) => {
     if (e.target.dataset?.pbKind != null) ctx.act.pickVar(e.target.value);
     else if (e.target.dataset?.pbFrom != null) ctx.S.set({ from: +e.target.value });
+    else if (e.target.dataset?.pbYear2 != null) ctx.S.set({ year2: +e.target.value });
   });
-  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick };
+  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick, draw: render, second: secondLine, short: (on) => fold(on || folded()) };
   // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
   // does the work)
   const bm = document.createElement('button');
@@ -119,6 +121,7 @@ export function initBar(ctx) {
   ctx.act.basesDrawn = () => requestAnimationFrame(() => { bmLabel(); if (POP?.dataset.kind === 'bm') bmFill(); }); // hexagon names: the switch and its hint follow the map
   bmLabel();
   render();
+  ctx.two.barHere();
 }
 
 /** Put an election on the map: a party in a view, falling back swing → share → seats where a view has no series. */
@@ -186,7 +189,9 @@ function onClick(e) {
   const M = model();
   const k = b.dataset.pb;
   const lens = lensOf(CTX.S.get());
-  if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
+  if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, true); } else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
+  else if (k === 'off2') { CTX.two.remove(); requestAnimationFrame(() => el.querySelector('#pocVar2Btn')?.focus({ preventScroll: true })); }
+  else if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
     setElection(M.list[Math.max(0, Math.min(M.list.length - 1, i + (k === 'enext' ? 1 : -1)))]);
   } else if (k === 'etick') setElection(M.list[+b.dataset.i]);
@@ -243,7 +248,7 @@ function bmList(anchor) {
 
 // ---- lists: one fixed layer above everything, opening upward from their button -----------------------------
 let POP = null;
-const OPENER = { var: '#pocVarBtn', party: '.pb-party', bm: '#pocBm' };
+const OPENER = { var: '#pocVarBtn', var2: '#pocVar2Btn', party: '.pb-party', bm: '#pocBm' };
 /** Close the open list; `back`: the keyboard returns to the button that opened it. */
 function closePop(back = false) {
   if (!POP) return;
@@ -257,7 +262,8 @@ function closePop(back = false) {
 function openPop(anchor, kind, html) {
   closePop();
   const p = document.createElement('div');
-  p.className = `poc-pop poc-pop-${kind}`;
+  const vars = kind === 'var' || kind === 'var2';
+  p.className = `poc-pop poc-pop-${vars ? 'var' : kind}${kind === 'var2' ? ' is-second' : ''}`;
   p.id = 'pocPop';
   p.dataset.kind = kind;
   p.innerHTML = html;
@@ -265,7 +271,7 @@ function openPop(anchor, kind, html) {
   POP = p;
   anchor.setAttribute('aria-expanded', 'true');
   const r = anchor.getBoundingClientRect();
-  if (kind === 'var' && window.innerWidth <= 820) { // a phone: a sheet from the bottom edge (css), the map dimmed behind it
+  if (vars && window.innerWidth <= 820) { // a phone: a sheet from the bottom edge (css), the map dimmed behind it
     p.classList.add('is-sheet');
     const scrim = document.createElement('div');
     scrim.className = 'pp-scrim';
@@ -274,7 +280,7 @@ function openPop(anchor, kind, html) {
     return p;
   }
   // the list of variables keeps one height while its headings open and close, so nothing under the pointer jumps
-  if (kind === 'var') p.style.height = `${Math.max(240, Math.min(640, window.innerHeight * 0.76, r.top - 14))}px`;
+  if (vars) p.style.height = `${Math.max(240, Math.min(640, window.innerHeight * 0.76, r.top - 14))}px`;
   else p.style.maxHeight = `${Math.max(160, Math.min(window.innerHeight * 0.6, r.top - 14))}px`;
   p.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
   p.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - p.offsetWidth - 8, kind === 'party' ? r.right - p.offsetWidth : r.left)))}px`;
@@ -303,13 +309,15 @@ const CARET = '<svg class="pb-caret" viewBox="0 0 24 24" aria-hidden="true"><pat
  *  side by side, the legend goes under them). */
 function fit() {
   if (!el) return;
-  el.classList.remove('pb-stack', 'pb-tight', 'pb-raise');
+  el.classList.remove('pb-stack', 'pb-tight', 'pb-tighter', 'pb-raise');
   if (window.innerWidth <= 820) return;
   requestAnimationFrame(raise);
-  // name and view switch on one line: on a narrow map the small "Map shows" and "Party" labels give way
+  // name and view switch on one line: on a narrow map the small "Party" and "Map shows" labels give way
   const top = el.querySelector('.pb-var');
   const view = el.querySelector('.pb-view');
-  if (top && view?.childElementCount && view.offsetTop > top.offsetTop + 4) el.classList.add('pb-tight');
+  const under = () => top && view?.childElementCount && view.offsetTop > top.offsetTop + 4;
+  if (under()) el.classList.add('pb-tight');
+  if (under()) el.classList.add('pb-tighter');
   const steps = el.querySelector('.pb-steps');
   const a = steps?.firstElementChild;
   const b = steps?.lastElementChild;
@@ -344,6 +352,36 @@ function options(s, lens, st) {
   return out.join('');
 }
 
+/**
+ * The second variable's line (map/two.js): "With", its name (click: another one), its year, how it is shown, and away with it.
+ * Under it only what must be said: how tall the hexagons stand for what, and the data note of an election.
+ */
+function secondLine() {
+  if (!el) return;
+  const st = CTX.S.get();
+  const two = twoMode(st);
+  const box = el.querySelector('.pb-two');
+  el.classList.toggle('is-two', two === 'maps');
+  el.classList.toggle('has-two', !!two);
+  box.hidden = !two;
+  if (!two) { box.innerHTML = ''; return; }
+  const l = lens2Of(st);
+  const s = l.series;
+  const { name, when } = called(l);
+  const ys = l.years || [];
+  const house = when.startsWith('VS ') || when.startsWith('LS ') ? when.slice(0, 3) : '';
+  const year = ys.length > 1 ? `<select class="pb-opt pb-y2" data-pb="year2" data-pb-year2 aria-label="Year of ${esc(name)}">${ys.map((y) => `<option value="${y}"${y === l.year ? ' selected' : ''}>${house}${esc(yearLabel(s, y))}</option>`).join('')}</select>` : when ? `<span class="pb-y1">${esc(when)}</span>` : '';
+  const flat = two === 'height' ? whyFlat() : '';
+  const { legend: lg, legend2: lg2 } = CTX.rt;
+  const words = two !== 'height' ? '' : flat ? `${esc(flat)} <button type="button" class="pb-lnk" data-pb="view2" data-v="maps">Show two maps</button>` : esc(heightWords(l, lg2?.lens.id === l.id && lg2.lens.year === l.year ? lg2.sc : null));
+  const note = coverageNote(l);
+  const at = box.contains(document.activeElement) ? document.activeElement.closest('[data-pb]')?.dataset : null;
+  box.innerHTML = `<div class="pb-var"><span class="pb-k">With</span><button type="button" class="pb-vbtn" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Choose another second variable"><span class="pb-vn">${escName(name)}</span>${CARET}</button>${auditBadge(s, l.year)}${when ? `<span class="pb-when">${esc(when)}</span>` : ''}${year}</div>
+    <div class="pb-view"><div class="seg pb-views" role="group" aria-label="How the two variables are shown">${[['maps', 'Two maps', ''], ['height', 'Height', canSecond(s) ? 'One map: the colour is the first variable, how tall a hexagon stands is the second' : 'Only a variable with numbers can be shown as height']].map(([v, t, tip]) => `<button type="button" data-pb="view2" data-v="${v}" class="${two === v ? 'on' : ''}" aria-pressed="${two === v}"${tip ? ` title="${esc(tip)}"` : ''}${v === 'height' && !canSecond(s) ? ' disabled' : ''}>${t}</button>`).join('')}</div><button type="button" class="pb-opt pb-off" data-pb="off2" title="Remove the second variable"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>Remove</button></div>
+    ${words ? `<div class="pb-tall${flat ? ' is-flat' : ''}" role="note">${words}</div>` : ''}${note && note !== coverageNote(lg?.lens) ? `<div class="legend pb-note2">${note}</div>` : ''}`;
+  if (at) box.querySelector(`[data-pb="${at.pb}"]${at.v != null ? `[data-v="${at.v}"]` : ''}`)?.focus({ preventScroll: true });
+}
+
 /** An election by its full name: "Vidhan Sabha 2023". */
 const nameOf = (e) => `${HOUSE[e.house].name} ${e.year}`;
 
@@ -358,7 +396,7 @@ export function render() {
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
   el.classList.toggle('is-none', lens.none);
-  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}${s && !twoMode(st) ? `<button type="button" class="pb-opt pb-add" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Show a second variable with this one: two maps side by side, or as height">+ Second variable</button>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
   let views = '';
   let years = '';
   if (elections) {
@@ -407,6 +445,7 @@ export function render() {
   el.querySelector('.pb-top').innerHTML = `${chooser}<div class="pb-view">${views}</div>`;
   el.querySelector('.pb-years').innerHTML = years;
   el.querySelector('.pb-years').hidden = !years;
+  secondLine();
   if (again) el.querySelector(again)?.focus({ preventScroll: true });
   // phones: a house's years run in one row that a finger moves; the chosen one is in view
   for (const row of el.querySelectorAll('.pb-hy')) { const x = row.querySelector('.on'); if (row.scrollWidth > row.clientWidth) row.scrollLeft = x ? x.offsetLeft - row.offsetLeft - (row.clientWidth - x.offsetWidth) / 2 : row.scrollWidth; }

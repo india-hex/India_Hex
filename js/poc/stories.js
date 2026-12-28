@@ -97,6 +97,7 @@ export function play(id) {
     res0 = CTX.S.get().res;
     lensWasOpen = !document.getElementById('lens')?.classList.contains('closed');
     if (lensWasOpen) lensOpen(false);
+    if (CTX.S.get().var2) CTX.two.remove(); // a story is told on one map
   }
   cur = { story, i: -1, year: null };
   playing = true;

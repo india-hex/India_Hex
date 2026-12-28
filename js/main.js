@@ -12,14 +12,14 @@ import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv, routeFor, set
 import { initHexStore, cellSet, findCell, chunksFor, manifest, values as hexRaw } from './data/hexstore.js';
 import { loadUnits, unit, LEVEL_FIELD, placeOf, placeFromKey, isCombo, idsOf, stateOf, manyOf, childrenOf, watchSelection } from './data/units.js';
 import { initCombine, combinedCells } from './data/combine.js';
-import { initLens, lensOf, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
+import { initLens, lensOf, lens2Of, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
 import { MapView } from './map/view.js';
 import { loadVectorStyle } from './map/overlays.js';
 import { rampFor, scaleFromValues, scaleFromBreaks, colourOf, position, rgba, fmtValue, periodLabel } from './scales.js';
 import { initPanel, renderPanel } from './ui/panel.js';
 import { initCompare } from './ui/compare.js';
 import { initRelation } from './ui/relation.js';
-import { initTwo } from './map/two.js';
+import { initTwo, pair, raise, twoMode, standsUp, whyFlat, canSecond, called, NO_SECOND, tallest } from './map/two.js';
 import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareValue } from './ui/controls.js';
 import { initSearch } from './ui/search.js';
 import { initPrefetch } from './prefetch.js';
@@ -89,7 +89,11 @@ function knownLayers(h) {
     return next?.id || null;
   };
   if (out.var && !(out.var = here(out.var))) for (const k of ['var', 'year', 'mode', 'from', 'density']) delete out[k];
-  if (out.compare?.kind === 'variable') { const id = here(out.compare.value); if (id) out.compare = { ...out.compare, value: id }; else delete out.compare; }
+  if (out.compare?.kind === 'variable') { // a swipe between two variables, in links until December 2026: the second variable now
+    const id = here(out.compare.value);
+    delete out.compare;
+    if (id && id !== 'none' && !out.var2) Object.assign(out, out.var && out.var !== 'none' ? { var2: id } : { var: id });
+  }
   if (out.var2 && !(out.var2 = here(out.var2))) for (const k of ['var2', 'year2', 'view2']) delete out[k];
   return out;
 }
@@ -105,7 +109,7 @@ function sanitize(h) {
     mode: (v) => v === 'value' || v === 'change',
     scale: (v) => v === 'relative' || v === 'india',
     year: (v) => Number.isFinite(v), from: (v) => Number.isFinite(v),
-    compare: (v) => !!v && ['year', 'variable', 'basemap'].includes(v.kind),
+    compare: (v) => !!v && !h.var2 && ['year', 'basemap'].includes(v.kind),
     view: (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite),
     hex: (v) => typeof v === 'string' && h3.isValidCell(v),
     hexes: (v) => v.length > 1 && v.includes(h.hex) && v.every((x) => h3.isValidCell(x) && h3.getResolution(x) === h3.getResolution(h.hex)),
@@ -119,9 +123,9 @@ function sanitize(h) {
     fp: (v) => typeof v === 'boolean',
     hexNames: () => nameSets().length > 0,
     each: (v) => typeof v === 'boolean',
-    var2: (v) => v !== 'none' && cfg.variables.some((s) => s.id === v && !s.unit_levels),
+    var2: (v) => v !== 'none' && v !== h.var && cfg.variables.some((s) => s.id === v),
     year2: (v) => Number.isFinite(v),
-    view2: (v) => v === 'maps' || v === 'height',
+    view2: (v) => v === 'maps' || (v === 'height' && canSecond(seriesById(h.var2))),
   };
   const out = { ...h };
   for (const [k, test] of Object.entries(ok)) if (k in out && !test(out[k])) delete out[k];
@@ -189,6 +193,8 @@ function copyText(text, said, btn) {
 }
 
 function padding() {
+  const two = ctx.two?.padding(); // two maps side by side: each half's own
+  if (two) return two;
   const own = ctx.poc?.padding?.(); // team environments (js/poc): clear of their map bar
   if (own) return own;
   if (isMobile()) return { top: 60, bottom: Math.round(window.innerHeight * 0.5) + 20, left: 20, right: 60 };
@@ -267,7 +273,15 @@ async function cellsNow(moved) {
   if (rt.unitOnly) { ctx.cs = null; rt.shownRes = null; rt.hexHint = 'no hexagons for this variable · AC and PC results'; return recolour(); }
   const useView = st.scope === 'view' || !st.sel || st.adding === 'hex'; // hexagons can be added from anywhere in view
   let res; let cs = null;
-  const fallback = (r) => { let x = r; while (x > cfg.hex.resolutions[0] && !resAvailable(lens, x)) x--; if (x !== r) rt.notice = `${lens.label}${lens.year ? ` ${periodLabel(lens.year, false, lens.series.period)}` : ''} is published down to H${x}`; return x; };
+  const lens2 = twoMode(st) ? lens2Of(st) : null;
+  const both = lens2 && cfg.hex.resolutions.some((r) => resAvailable(lens2, r)) ? [lens, lens2] : [lens]; // hexagons of a size that both variables have
+  rt.forTwo = false;
+  const fallback = (r) => {
+    let x = r; let short = null;
+    for (;;) { const l = x > cfg.hex.resolutions[0] && both.find((k) => !resAvailable(k, x)); if (!l) break; short = l; x--; }
+    if (short) { rt.notice = `${short.label}${short.year ? ` ${periodLabel(short.year, false, short.series.period)}` : ''} is published down to H${x}`; rt.forTwo = short === lens2; }
+    return x;
+  };
   const viewRes = useView ? (st.res === 'auto' ? autoResForView() : st.res) : null;
   if (useView && viewRes == null) rt.notice = 'zoom in for hexagons';
   if (useView && viewRes != null) {
@@ -336,12 +350,13 @@ function inSelMask(cs, st) {
 }
 
 /** The colour scale of a set, kept while nothing it depends on changes. */
-let bulkScale = null;
+let bulkScales = []; // of the last two variables drawn: two maps ask for both, by turns
 function hexScale(vals, cs, lens, st, mask) {
   if (vals.partial) return makeScale(vals, cs, lens, st, mask); // a file did not load: worked out again next time
   const key = JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density, st.scale, mask ? st.sel : null]);
-  if (bulkScale?.cs !== cs || bulkScale.key !== key) bulkScale = { cs, key, sc: makeScale(vals, cs, lens, st, mask) };
-  return bulkScale.sc;
+  let own = bulkScales.find((x) => x.cs === cs && x.key === key);
+  if (!own) { own = { cs, key, sc: makeScale(vals, cs, lens, st, mask) }; bulkScales = [own, ...bulkScales.filter((x) => x.cs === cs)].slice(0, 2); }
+  return own.sc;
 }
 
 function makeScale(vals, cs, lens, st, mask) {
@@ -363,15 +378,16 @@ function makeScale(vals, cs, lens, st, mask) {
 // No-data (NA) cells and units: faint grey on India; in a team environment a pale tone, hatched up close
 // (map/bulkhex.js), so it never reads as a party's grey ("Others")
 const NA_TONE = SCOPE.env ? { rgb: [236, 233, 226], k: 0.8 } : { rgb: [128, 128, 128], k: 0.75 };
+const NA_FLAT = 0.55; // its opacity where the other hexagons stand up in full colour
 const naCss = (opacity) => `rgba(${NA_TONE.rgb.join(', ')}, ${(opacity * NA_TONE.k).toFixed(3)})`;
 /** The no-data class's name, the same in the legend and the tooltip. */
 const naText = (lens) => ctx.poc?.naText?.(lens) || lens.naLabel || (SCOPE.env && lens.states ? 'No booth data' : 'No data (NA)');
 
 /**
  * RGBA per cell. drawn (optional): {na: NA cells drawn, present: category codes drawn} for the legend;
- * hatch (optional): collects the NA cells of the selection (team environments hatch them).
+ * hatch (optional): collects the NA cells of the selection (team environments hatch them); solid: no class is drawn faintly.
  */
-function fills(vals, sc, cs, st, mask, naAcs, hatch, drawn) {
+function fills(vals, sc, cs, st, mask, naAcs, hatch, drawn, solid = false) {
   const n = cs.n;
   const px = new Uint32Array(n); // one colour per cell, written as one number (red, green, blue, opacity in memory order)
   const word = (c, a) => new Uint32Array(Uint8Array.of(c[0], c[1], c[2], a).buffer)[0];
@@ -379,13 +395,13 @@ function fills(vals, sc, cs, st, mask, naAcs, hatch, drawn) {
   const a0 = Math.round(st.opacity * 255 * 0.32);
   const rgb = sc ? sc.colors.map((c) => (c ? rgba(c) : null)) : []; // one per class or category
   const nk = rgb.length;
-  const faint = (k, a) => (sc.faintFirst && k === 0 && sc.breaks.length ? Math.round(a * 0.3) : a);
+  const faint = (k, a) => (sc.faintFirst && !solid && k === 0 && sc.breaks.length ? Math.round(a * 0.3) : a);
   const has = Uint8Array.from(rgb, (c) => (c ? 1 : 0));
   const seen = new Uint8Array(nk);
   // the colour of each class inside the selection, then outside it
   const inside = Uint32Array.from(rgb, (c, k) => (c ? word(c, faint(k, a1)) : 0));
   const outside = Uint32Array.from(rgb, (c, k) => (c ? word(c, faint(k, a0)) : 0));
-  const na1 = word(NA_TONE.rgb, Math.round(a1 * NA_TONE.k));
+  const na1 = word(NA_TONE.rgb, Math.round(solid ? 255 * NA_FLAT : a1 * NA_TONE.k));
   const na0 = word(NA_TONE.rgb, Math.round(a0 * NA_TONE.k));
   const cat = !!sc?.cat;
   const br = Float64Array.from((!cat && sc?.breaks) || []);
@@ -435,13 +451,15 @@ function naAcsOf(lens) {
   return ids.length ? new Set(ids) : null;
 }
 
-/** Colour one view: hexes if drawn, otherwise the unit choropleth. */
-async function paint(v, lens, st) {
+/** Colour one view: hexes if drawn, otherwise the unit choropleth. tall: a second variable for how tall the hexagons stand. */
+async function paint(v, lens, st, tall = null) {
   const cs = ctx.cs;
   const mask = cs ? inSelMask(cs, st) : null;
   const scoped = lens.none ? null : scopedStates(lens);
   const vals = cs && !lens.none ? await hexValues(cs, lens) : null;
   const uvals = !lens.none && (!vals) ? await unitValues(st.level, lens, U) : null;
+  const vals2 = tall && vals && !whyFlat() ? await hexValues(cs, tall) : null;
+  const threeD = standsUp(st) && (!tall || !!vals2);
   return (shared) => {
     let sc = null;
     let scopeLabel = '';
@@ -456,11 +474,19 @@ async function paint(v, lens, st) {
       const naAcs = naAcsOf(lens);
       const hatch = SCOPE.env ? [] : null;
       const drawn = { na: 0, present: new Set() };
-      const fill = fills(vals, sc, cs, st, mask, naAcs, hatch, sc ? drawn : null);
+      const fill = fills(vals, sc, cs, vals2 ? { ...st, opacity: 1 } : st, mask, naAcs, hatch, sc ? drawn : null, !!vals2);
+      const sc2 = vals2 ? hexScale(vals2, cs, tall, st, mask) : null;
+      let elev = null;
+      if (vals2) {
+        const { up, without } = raise(cs, { vals, vals2, fill, mask, at: (x) => position(x, sc2), none: { rgb: NA_TONE.rgb, k: NA_FLAT } });
+        elev = up;
+        drawn.na += without;
+        rt.legend2 = { sc: sc2, lens: tall };
+      } else if (threeD) elev = elevations(vals, sc, cs);
       // the legend lists what is drawn: the NA swatch only with NA cells, categories only with cells of theirs
       if (sc && !shared) { sc.na = drawn.na ? naText(lens) : ''; sc.present = sc.cat ? drawn.present : null; } // a shared scale keeps the main map's
-      v.setHexes({ cs, fill, elev: st.threeD ? elevations(vals, sc, cs) : null, threeD: st.threeD, lines: st.hexLines, version: ++ver, hatch, cat: !!sc?.cat });
-      if (st.threeD && cs.bulk && !v.hexSolid && rt.flatFor !== cs) {
+      v.setHexes({ cs, fill, elev, metres: vals2 ? (m) => tallest(m, cs.res) : null, threeD, lines: st.hexLines, version: ++ver, hatch, cat: !!sc?.cat });
+      if (threeD && !tall && cs.bulk && !v.hexSolid && rt.flatFor !== cs) {
         rt.flatFor = cs;
         toast('Too many hexagons to stand up in 3D, so they are drawn flat: zoom in, pick a place or a larger hexagon size', { ttl: 6000 });
       }
@@ -502,22 +528,28 @@ async function coloursNow() {
   const t = ++colTok;
   const st = S.get();
   const lens = lensOf(st);
-  const applyMain = await paint(view, lens, st);
+  const two = twoMode(st);
+  const second = two ? lens2Of(st) : null;
+  const applyMain = await paint(view, lens, st, two === 'height' ? second : null);
   let applyCmp = null;
-  if (ctx.cview && st.compare) {
-    const c = st.compare;
-    const lens2 = c.kind === 'year' ? lensOf(st, { year: +c.value }) : c.kind === 'variable' ? lensOf(st, { var: c.value, mode: 'value', density: false }) : lens;
+  let lens2 = null;
+  if (ctx.cview && (two === 'maps' || (!two && st.compare))) {
+    lens2 = second || (st.compare.kind === 'year' ? lensOf(st, { year: +st.compare.value }) : lens);
     applyCmp = await paint(ctx.cview, lens2, st);
-    rt.cmpLens = lens2;
   }
   if (t !== colTok) return;
+  rt.legend2 = null;
   const { sc, scopeLabel, coverage } = applyMain();
-  // comparing years: one shared scale so colours mean the same on both sides
-  rt.cmpSc = applyCmp ? applyCmp(st.compare.kind === 'year' ? sc : null).sc : null;
+  // comparing years: one shared scale so colours mean the same on both sides; two variables: each its own
+  const other = applyCmp ? applyCmp(!second && st.compare.kind === 'year' ? sc : null) : null;
+  rt.cmpLens = lens2;
+  rt.cmpSc = other?.sc || null;
+  if (other && second) rt.legend2 = { sc: other.sc, lens: second, coverage: other.coverage, scopeName: second.states ? scopeName(second) : '' };
   rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '' };
   applyBooths();
   hexLabels?.update();
   updateLegend();
+  ctx.two.drawn();
   renderPanel();
 }
 
@@ -923,29 +955,42 @@ async function goToHex(h3id, outside = '') {
   view.map.flyTo({ center: [lng, lat], zoom });
 }
 
-// ---- compare (swipe) --------------------------------------------------------------------------------
-async function setCompare(on) {
+// ---- a second map: beside the first (a second variable, map/two.js), or over its right part (swipe) ------------------
+let secondKind = ''; // '' | 'two' | 'swipe'
+let cellsIn = false;  // the first hexagons (or places) are on the map
+let endSecond = null; // takes the second map away again, also while it still loads
+async function setCompare(kind) {
+  if (kind === secondKind) return;
+  endSecond?.();
+  endSecond = null;
+  secondKind = kind;
+  if (!kind) return;
   const mapB = $('#mapB');
-  if (on && !ctx.cview) {
-    mapB.hidden = false;
-    const c = view.map.getCenter();
-    const cv = new MapView('mapB', { cfg, vs, interactive: false, view: { center: [c.lng, c.lat], zoom: view.map.getZoom(), pitch: view.map.getPitch() } });
-    await cv.ready;
-    if (!S.get().compare) { cv.map.remove(); mapB.hidden = true; return; } // switched off while it loaded
-    ctx.cview = cv; // only once its layers exist: views() feeds every update to it from here on
-    for (const [level, text] of Object.entries(ctx.geo)) ctx.cview.setBoundaryData(level, text);
-    mirror();
-    view.map.on('move', syncCompare);
-    $('#swipe').hidden = false;
-    positionSwipe();
-    recolour();
-  } else if (!on && ctx.cview) {
-    view.map.off('move', syncCompare);
-    ctx.cview.map.remove();
+  mapB.hidden = false;
+  mapB.style.clipPath = '';
+  const m = view.map;
+  const cv = new MapView('mapB', { cfg, vs, interactive: kind === 'two', view: { center: m.getCenter(), zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing() } });
+  let undo = null;
+  const end = () => {
+    undo?.();
     ctx.cview = null;
-    mapB.hidden = true;
+    cv.map.remove();
+    const next = mapB.cloneNode(false); // a new element: MapLibre leaves a listener on the old one, which would keep the whole map in memory
+    next.className = 'map map-b';
+    next.hidden = true;
+    mapB.replaceWith(next);
     $('#swipe').hidden = true;
-  }
+  };
+  endSecond = end;
+  if (kind === 'swipe') { $('#swipe').hidden = false; positionSwipe(); }
+  await cv.ready;
+  if (endSecond !== end) return; // switched off while it loaded
+  ctx.cview = cv; // only once its layers exist: views() feeds every update to it from here on
+  for (const [level, text] of Object.entries(ctx.geo)) ctx.cview.setBoundaryData(level, text);
+  mirror();
+  if (kind === 'two') undo = pair(view, cv);
+  else { syncCompare(); m.on('move', syncCompare); undo = () => m.off('move', syncCompare); }
+  if (cellsIn) await recolour(); // at the start both maps are drawn once the hexagons are here
 }
 function syncCompare() {
   if (!ctx.cview) return;
@@ -957,9 +1002,7 @@ function positionSwipe() {
   const pct = st.comparePos * 100;
   $('#mapB').style.clipPath = `inset(0 0 0 ${pct}%)`;
   $('#swipe').style.left = `${pct}%`;
-  const bar = $('#compareBar');
-  bar.style.left = `calc(${pct}% + ${(100 - pct) / 2}% )`;
-  bar.style.transform = 'translateX(-50%)';
+  $('#compareBar').style.setProperty('--at', `${pct + (100 - pct) / 2}%`); // over the middle of the right side (css/two.css)
 }
 /** The hexagons outlined on the map: the one chosen, or all that are read together. */
 const chosenHexes = (st) => (st.hexes.length ? st.hexes : st.hex);
@@ -977,6 +1020,7 @@ function mirror() {
   cv.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
   cv.setSelection(st.sel ? rt.selFeat : null, st.mask);
   cv.setHexSelection(chosenHexes(st));
+  cv.setHere(st.here);
   hexLabels?.mirror(cv);
 }
 
@@ -1043,17 +1087,18 @@ ctx.act = {
     else if (id === 'zout') m.zoomOut();
     else if (id === 'home') clearSelection();
     else if (id === 'full') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
-    else if (id === '3d') S.set({ threeD: !st.threeD });
-    else if (id === 'compare') { const k = (lensOf(st).years || []).length >= 2 ? 'year' : 'basemap'; S.set({ compare: st.compare ? null : { kind: k, value: defaultCompareValue(k, st) } }); }
+    else if (id === '3d') { if (twoMode(st)) ctx.two.tool3d(st); else S.set({ threeD: !st.threeD }); }
+    else if (id === 'compare') { const k = (lensOf(st).years || []).length >= 2 ? 'year' : 'basemap'; S.set({ compare: st.compare ? null : { kind: k, value: defaultCompareValue(k, st) }, ...NO_SECOND }); }
     else if (id === 'png') {
       toast('Preparing image…', { spin: true });
       const lens = lensOf(st);
       const place = st.sel ? unit(st.sel).full || unit(st.sel).name : SCOPE.name;
-      await (await EX()).png(ctx, { title: lens.none ? place : `${place}: ${lens.title}`, subtitle: [lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
+      const second = ctx.two.inPicture(place);
+      await (await EX()).png(ctx, { second, title: lens.none ? place : `${place}: ${lens.title}${second ? ` and ${second.title}` : ''}`, subtitle: [second ? '' : lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
     else if (id === 'measure') S.set({ measuring: !st.measuring });
-    else if (id === 'north') m.easeTo({ bearing: 0, pitch: st.threeD ? (cfg.hex.pitch_3d ?? 52) : 0, duration: 600 });
+    else if (id === 'north') m.easeTo({ bearing: 0, pitch: standsUp(st) ? (cfg.hex.pitch_3d ?? 52) : 0, duration: 600 });
   },
   run(action, data, btn) {
     const st = S.get();
@@ -1177,6 +1222,8 @@ let hoverUnit = null;
 function pickAt(point, level) {
   const p = view.pick(point, level);
   if (p.hex != null && view.hexCs !== ctx.cs) p.hex = null;
+  // a standing hexagon covers the ground of another place behind it: the place is the hexagon's own
+  if (p.hex != null && view.hexSolid) { const u = ctx.cs[LEVEL_FIELD[level]][p.hex]; p.unit = u >= 0 ? u : null; }
   return p;
 }
 function wireMap() {
@@ -1185,19 +1232,23 @@ function wireMap() {
   const place = (at) => {
     const box = m.getCanvas();
     const w = tip.offsetWidth; const h = tip.offsetHeight;
-    tip.style.left = `${Math.min(at.x + 14, box.clientWidth - w - 8)}px`;
-    tip.style.top = `${Math.min(at.y + 14, box.clientHeight - h - 8)}px`;
+    const from = over.map.getContainer(); // the map under the pointer: of two maps the second answers through this one (map/two.js pair)
+    tip.style.left = `${from.offsetLeft + Math.min(at.x + 14, box.clientWidth - w - 8)}px`;
+    tip.style.top = `${from.offsetTop + Math.min(at.y + 14, box.clientHeight - h - 8)}px`;
   };
+  let over = view;
   m.on('mousemove', (e) => {
     const st = S.get();
+    over = e.over || view;
+    lastMove = { point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, over: e.over };
     if (st.measuring) return; // the ruler owns the pointer: no hover, no picking
-    if (m.dragPan.isActive()) { if (!tip.hidden) place(e.point); return; } // the ground moves with the pointer: the hover text goes along
+    if (over.map.dragPan.isActive()) { if (!tip.hidden) place(e.point); return; } // the ground moves with the pointer: the hover text goes along
     const p = pickAt(e.point, st.level);
     const bt = boothTarget(e.point, p.hex != null);
     const hl = bt ? bt.f.properties.loc : null;
     if (hl !== (rt.boothHover ?? null)) { rt.boothHover = hl; highlightBooths(); }
     if (hoverUnit !== p.unit) { view.setUnitHover(st.level, hoverUnit, false); hoverUnit = p.unit; view.setUnitHover(st.level, hoverUnit, true); }
-    m.getCanvas().style.cursor = bt || p.hex != null || p.unit != null ? 'pointer' : '';
+    over.map.getCanvas().style.cursor = bt || p.hex != null || p.unit != null ? 'pointer' : '';
     if (bt) {
       tip.innerHTML = boothTip(bt.kind, bt.f);
       tip.hidden = false;
@@ -1206,6 +1257,7 @@ function wireMap() {
     }
     if (p.hex == null && p.unit == null) { tip.hidden = true; return; }
     const lens = lensOf(st);
+    const lens2 = twoMode(st) ? lens2Of(st) : null;
     let html = '';
     if (p.unit != null) {
       const u = U[st.level][p.unit];
@@ -1215,7 +1267,12 @@ function wireMap() {
     if (p.hex != null && ctx.cs) {
       if (st.adding === 'hex') html += `<div class="t2 t-add">${chosenHexes(st).includes(ctx.cs.id(p.hex)) ? 'In the list' : 'Click to add this hexagon'}</div>`;
       html += `${hexTipName(p.hex)}<div class="t2" style="margin-top:3px" data-hx="${ctx.cs.id(p.hex)}">H${ctx.cs.res} · ${ctx.cs.id(p.hex)}</div>`;
-      if (!lens.none) html += hexTipValue(p.hex, lens);
+      if (lens2) html += tipTwo([[lens, hexTipValue(p.hex, lens)], [lens2, hexTipValue(p.hex, lens2)]]);
+      else if (!lens.none) html += hexTipValue(p.hex, lens);
+    } else if (p.unit != null && lens2) {
+      Promise.all([lens, lens2].map((l) => unitValues(st.level, l, U))).then((vs) => {
+        if (hoverUnit === p.unit && !tip.innerHTML.includes('t3')) tip.innerHTML += tipTwo([lens, lens2].map((l, k) => [l, vs[k] ? `<div class="t3"><b>${fmtValue(vs[k][p.unit], l)}</b> ${l.unitLabel}</div>` : '']));
+      });
     } else if (p.unit != null && !lens.none) {
       unitValues(st.level, lens, U).then((vals) => {
         if (hoverUnit === p.unit && vals) {
@@ -1230,7 +1287,7 @@ function wireMap() {
     place(e.point);
   });
   m.getCanvas().addEventListener('mouseleave', () => {
-    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.bulk?.setHover(-1);
+    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1);
     if (rt.boothHover != null) { rt.boothHover = null; highlightBooths(); }
   });
 
@@ -1259,7 +1316,8 @@ function wireMap() {
     }
   });
 
-  m.on('moveend', () => {
+  m.on('moveend', (e) => {
+    if (e.two) return; // a step of the map beside this one: its own end is handed on (map/two.js pair)
     const st = S.get();
     updateCurState();
     updateAcDetailSoon();
@@ -1305,12 +1363,18 @@ function hexFirst() {
 }
 
 // value cache for hex tooltips (main lens values of the current cells)
-let tipVals = null;
+let tipCache = []; // of the last two variables asked for
+let lastMove = null; // where the pointer is
+/** Both variables of two, each with its name. */
+const tipTwo = (rows) => rows.map(([l, v]) => { const { name, when } = called(l); return `<div class="t-two"><span>${esc(name)}${when ? `, ${esc(when)}` : ''}</span>${/<b>–<\/b>/.test(v) ? '<div class="t3">No data</div>' : v.replace(/(₹[^<]*<\/b>) ₹\//, '$1/')}</div>`; }).join('');
 function hexTipValue(i, lens) {
-  if (!tipVals || tipVals.cs !== ctx.cs || tipVals.key !== JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density])) {
-    const mine = { cs: ctx.cs, key: JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density]), vals: null };
+  const key = JSON.stringify([lens.id, lens.year, lens.mode, lens.from, lens.density]);
+  let tipVals = tipCache.find((x) => x.cs === ctx.cs && x.key === key);
+  if (!tipVals) {
+    const mine = { cs: ctx.cs, key, vals: null };
     tipVals = mine;
-    hexValues(ctx.cs, lens).then((v) => { mine.vals = v; }); // `mine`: another variable may be asked for by then
+    tipCache = [mine, ...tipCache.filter((x) => x.cs === ctx.cs)].slice(0, 2);
+    hexValues(ctx.cs, lens).then((v) => { mine.vals = v; if (!$('#tip').hidden && lastMove) view.map.fire('mousemove', lastMove); }); // the pointer may rest already
   }
   const v = tipVals.vals ? tipVals.vals[i] : null;
   if (tipVals.vals && ctx.poc?.naAcs?.(lens)?.has(ctx.cs.a[i])) return `<div class="t3">${esc(naText(lens))}</div>`;
@@ -1425,10 +1489,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.get().
 S.on(['here'], (st) => views().forEach((v) => v.setHere(st.here)));
 S.on(['res', 'scope', 'sel'], () => updateCellsSoon(st0Ready ? 50 : 0));
 S.on(['adding'], (st, prev) => { if ((st.adding === 'hex' || prev.adding === 'hex') && st.scope !== 'view' && st.sel) updateCellsSoon(50); });
-S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'hexLines', 'threeD', 'opacity'], (st) => {
+S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'hexLines', 'threeD', 'opacity', 'var2', 'year2', 'view2'], (st) => {
   const lens = lensOf(st);
+  const lens2 = twoMode(st) ? lens2Of(st) : null;
   if (st.res !== 'off' && !!rt.unitOnly !== unitOnly(lens)) updateCellsSoon(0); // to or from a unit-only series
   else if (ctx.cs && !lens.none && !resAvailable(lens, ctx.cs.res)) updateCellsSoon(0);
+  else if (ctx.cs && (rt.forTwo || (lens2 && !resAvailable(lens2, ctx.cs.res)))) updateCellsSoon(0); // the size follows both variables, or the first alone again
   else recolour();
 });
 S.on(['opacity'], (st) => views().forEach((v) => v.setFillOpacity(st.opacity)));
@@ -1441,13 +1507,12 @@ S.on(['pins', 'catch', 'bel', 'res', 'opacity'], () => applyBooths());
 S.on(['booth'], () => highlightBooths());
 S.on(['sel', 'hex'], () => updateCurState());
 S.on(['threeD'], (st) => {
+  if (twoMode(st)) return; // the second variable has the map: the switch counts again without it
   view.map.easeTo({ pitch: st.threeD ? (cfg.hex.pitch_3d ?? 52) : 0, duration: 900 });
 });
 view.map.on('no3d', () => toast('3D could not be loaded. Check the connection and try again.', { ttl: 6000 }));
-S.on(['compare'], async (st, prev) => {
-  if (!!st.compare !== !!prev.compare) await setCompare(!!st.compare);
-  else { mirror(); recolour(); }
-});
+S.on(['compare'], (st, prev) => { if (st.compare && prev.compare) { mirror(); recolour(); } }); // on and off: map/two.js arrange
+S.on(['var2', 'view2'], () => { $('#tip').hidden = true; }); // its words and its place belong to the view before
 S.on(['comparePos'], positionSwipe);
 S.on(['sel', 'hex', 'hexes', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'level', 'bel', 'each', 'ref'], () => renderPanel());
 S.on(['measuring'], (st) => {
@@ -1482,7 +1547,7 @@ initControls(ctx);
 initPanels(ctx);
 initCompare(ctx);
 initRelation(ctx);
-initTwo(ctx);
+initTwo(ctx, { second: setCompare, home: HOME, padding });
 initSearch(ctx);
 initStatusBar(ctx);
 initMeasure(ctx);
@@ -1495,12 +1560,14 @@ subscribe();
 if (st0.adding) { document.documentElement.classList.add('adding'); ctx.act.searchFor?.(st0.adding === 'place' ? st0.sel.level : st0.adding); }
 if (st0.hexNames) showHexNames();
 if (st0.sel) { showSelection(); if (!hash.view) fit(U[st0.sel.level][st0.sel.id].bbox, { duration: 0 }); }
-if (st0.compare) await setCompare(true);
 if (st0.threeD) view.map.setPitch(cfg.hex.pitch_3d ?? 52);
+const second = ctx.two.start(!!hash.view); // two maps or a swipe from the link
 st0Ready = true;
 if (isMobile() && !st0.sel) $('#side').classList.add('peek'); // phones open on the map with a short sheet
 renderPanel(); // sidebar first; hexagons follow
 await updateCells();
+cellsIn = true;
+if (ctx.cview) recolour(); else second.then(() => { if (ctx.cview) recolour(); });
 if (S.get().hex) views().forEach((v) => v.setHexSelection(chosenHexes(S.get()))); // from the link: in the state since the start, so no change draws its outline
 updateCurState();
 renderLens();

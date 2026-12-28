@@ -6,12 +6,13 @@
 //   bases      (bottom-left) Map / Satellite / Terrain tabs + a Labels popover
 //   compare bar              what the right side of a swipe compare shows
 import { esc, escName, legendNum, legendTicks, periodLabel } from '../scales.js';
-import { lensOf, allSeries, familyOf, yearLabel } from '../lens.js';
+import { lensOf, familyOf, yearLabel } from '../lens.js';
 import { SCOPE, auditBadge } from '../data/env.js';
 import { unit, units, stateOf } from '../data/units.js';
 import { stateNotice, changeNotice } from '../data/nation.js';
 import { nameSets } from '../data/hexnames.js';
 import { boothElections, boothColour, pinless } from '../booths.js';
+import { standsUp, twoMode } from '../map/two.js';
 import { initExplorer, toggleExplorer, closeExplorer, isExplorerOpen } from './explorer.js';
 
 let CTX = null;
@@ -168,7 +169,7 @@ export function initControls(ctx) {
     if (['level', 'res', 'scope', 'mask', 'labels', 'stateLines', 'hexLines', 'theme', 'sel', 'pins', 'catch', 'bel', 'lines', 'var', 'year', 'fp'].some((k) => changed.has(k))) renderLens();
     if (['var', 'year', 'mode', 'from', 'density', 'scale'].some((k) => changed.has(k))) { renderBar(); renderTimeline(); }
     if (['basemap', 'overlays', 'hexNames', 'res'].some((k) => changed.has(k))) renderBases();
-    if (['threeD', 'compare', 'measuring'].some((k) => changed.has(k))) renderTools();
+    if (['threeD', 'compare', 'measuring', 'var', 'var2', 'view2'].some((k) => changed.has(k))) renderTools();
     if (['compare', 'var', 'year', 'basemap'].some((k) => changed.has(k))) renderCompareBar();
   });
   renderLens(); renderBar(); renderBases(); renderTimeline(); renderTools(); renderCompareBar();
@@ -177,8 +178,7 @@ export function initControls(ctx) {
 export function defaultCompareValue(kind, st) {
   const l = lensOf(st);
   if (kind === 'year') return String(l.years.length ? l.years[0] : '');
-  if (kind === 'basemap') return visibleBasemaps().find((b) => b.id !== st.basemap)?.id || st.basemap;
-  return CTX.cfg.featured.find((id) => id !== st.var) || allSeries()[0].id;
+  return visibleBasemaps().find((b) => b.id !== st.basemap)?.id || st.basemap;
 }
 
 const visibleBasemaps = () => CTX.cfg.basemaps.filter((b) => b.show !== false);
@@ -313,7 +313,7 @@ function boothLegend(lens, sc) {
 
 /** The booth-catchment producer's plain "votes on the map" message for an election map, for the year or years on
  * the map (owner, 12 Dec 2026: every coverage gap visible; notice and strong levels drawn more strongly). */
-function coverageNote(lens) {
+export function coverageNote(lens) {
   const c = lens?.series?.coverage;
   if (!c) return '';
   const ys = lens.mode === 'change' ? [lens.from, lens.year] : [lens.year];
@@ -341,6 +341,37 @@ function noteBox(warn, text) {
   return `<div class="lnote lcov ${warn}">${cut < 0 ? esc(text) : `${esc(text.slice(0, cut))}<span class="lcov-r">${esc(text.slice(cut))}</span> <button type="button" class="lcov-m" aria-expanded="false">More</button>`}</div>`;
 }
 
+/** A scale's colours with the numbers at their edges. */
+function rampHTML(sc, lens, cells) {
+  const t = sc.one ? null : legendTicks(sc, lens);
+  const ticks = !t ? `<span style="flex:1">${cells ? 'every cell' : 'every unit'}: ${esc(sc.lo == null || !Number.isFinite(sc.lo) ? '' : legendNum(sc.lo, lens))}</span>`
+    : `<span style="text-align:left;overflow:visible">${esc(t[0])}</span>${t.slice(1, -1).map((l) => `<span>${esc(l)}</span>`).join('')}<span style="display:flex;justify-content:flex-end;overflow:visible">${esc(t[t.length - 1])}</span>`;
+  return `<div class="ramp">${sc.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</div>
+    <div class="ticks">${ticks}</div>`;
+}
+const catsHTML = (sc, na) => sc.shown.filter((i) => !sc.present || sc.present.has(i)).map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('') + na;
+const naHTML = (sc) => (sc.na ? `<span class="na"><i></i>${esc(sc.na)}</span>` : '');
+
+/** Why a map has no colours, in one line; '' when it has. */
+function emptyWhy(lg) {
+  const { lens, coverage: cov } = lg;
+  if (cov && lg.scopeName && !cov.n) return `${lens.label} covers ${lg.scopeName} only: zoom there, or choose it from the state list.`;
+  if (cov && cov.n && !cov.fin) return `No ${lens.label.toLowerCase()} data for these ${cov.n.toLocaleString('en-IN')} cells.`;
+  const ul = lens.series?.unit_levels;
+  if (!lg.sc && ul && !ul.includes(CTX.S.get().level)) return `${lens.label} is mapped for ${ul.map((l) => CTX.cfg.boundaries.levels[l]?.label || l).join(' and ')} only: switch Boundaries.`;
+  return '';
+}
+
+/** The colours alone (each of two maps carries its own, map/two.js): the scale with its numbers, or why there is none. */
+export function scaleHTML(lg) {
+  const why = emptyWhy(lg);
+  if (why) return `<div class="lnote nodata">${esc(why)}</div>`;
+  const { sc, lens, coverage } = lg;
+  if (!sc) return '';
+  if (sc.cat) return `<div class="cats">${catsHTML(sc, naHTML(sc))}</div>`;
+  return `${rampHTML(sc, lens, coverage)}${sc.na ? `<div class="cats">${naHTML(sc)}</div>` : ''}`;
+}
+
 export function legendHTML() {
   const lg = CTX.rt.legend;
   if (!lg) return '';
@@ -349,18 +380,16 @@ export function legendHTML() {
   const { lens } = lg;
   // a marked year (config mark_by_year, e.g. 2013* in a team environment): its footnote, under the legend
   const caveat = coverageNote(lens) + boothLegend(lens, lg.sc) + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
-  if (cov && lg.scopeName && !cov.n) return `<div class="lnote nodata">${esc(lens.label)} covers ${esc(lg.scopeName)} only: zoom there, or choose it from the state list.</div>${caveat}`;
-  if (cov && cov.n && !cov.fin) return `<div class="lnote nodata">No ${esc(lens.label.toLowerCase())} data for these ${cov.n.toLocaleString('en-IN')} cells.</div>${caveat}`;
-  const ul = lens.series?.unit_levels;
-  if (!lg.sc && ul && !ul.includes(CTX.S.get().level)) return `<div class="lnote nodata">${esc(lens.label)} is mapped for ${ul.map((l) => esc(CTX.cfg.boundaries.levels[l]?.label || l)).join(' and ')} only: switch Boundaries.</div>${caveat}`;
+  const why = emptyWhy(lg);
+  if (why) return `<div class="lnote nodata">${esc(why)}</div>${caveat}`;
   if (!lg.sc) return '';
   const { sc, scopeLabel } = lg;
-  const na = sc.na ? `<span class="na"><i></i>${esc(sc.na)}</span>` : '';
+  const na = naHTML(sc);
   const per = lens.series?.period;
   const when = lens.year ? (lens.mode === 'change' ? `${yearLabel(lens.series, lens.from)}–${yearLabel(lens.series, lens.year)}` : yearLabel(lens.series, lens.year)) : '';
   if (sc.cat) {
     const full = `${lens.title}.${lens.note ? ` ${lens.note}.` : ''}`;
-    return `<div class="cats">${sc.shown.filter((i) => !sc.present || sc.present.has(i)).map((i) => `<span><i style="background:${sc.colors[i]}"></i>${esc(sc.labels[i])}</span>`).join('')}${na}</div>
+    return `<div class="cats">${catsHTML(sc, na)}</div>
       ${when ? `<div class="lnote lwhen" title="${esc(full)}">${esc(when)}</div>` : ''}${caveat}`;
   }
   // D6: scope and method on the note line, the true extremes (0 for counts and shares) at the ends
@@ -375,14 +404,7 @@ export function legendHTML() {
     : kind === 'diverging' ? `Breaks symmetric around 0, relative to ${scope === `All-${SCOPE.name}` ? `all of ${SCOPE.name}` : scope.replace(/^relative to /, '')}: the middle class is about no change (between ${n(sc.breaks[(sc.breaks.length >> 1) - 1])} and ${n(sc.breaks[sc.breaks.length >> 1])}); the outer classes hold ${n(-sc.cap)} or less and ${n(sc.cap)} or more.`
     : `Quantile breaks ${sc.rel ? scope : `over ${lg.scopeName ? `all of ${lg.scopeName}` : SCOPE.name}`}, ${kind === 'level' ? 'from the minimum' : kind === 'share' ? 'within 0–100%, anchored at 0%' : 'anchored at 0'}${sc.zero ? ': cells at 0 have their own faint class' : ''}.`;
   const full = `${lens.title}${lens.unitLabel ? ` (${lens.unitLabel})` : ''}. ${how}${range ? ` Values from ${range}.` : ''}${lens.note ? ` ${lens.note}.` : ''}`;
-  let ticks;
-  if (sc.one) ticks = `<div class="ticks"><span style="flex:1">${cov ? 'every cell' : 'every unit'}: ${esc(n(sc.lo))}</span></div>`;
-  else {
-    const t = legendTicks(sc, lens);
-    ticks = `<div class="ticks"><span style="text-align:left;overflow:visible">${esc(t[0])}</span>${t.slice(1, -1).map((l) => `<span>${esc(l)}</span>`).join('')}<span style="display:flex;justify-content:flex-end;overflow:visible">${esc(t[t.length - 1])}</span></div>`;
-  }
-  return `<div class="ramp">${sc.colors.map((c) => `<i style="background:${c}"></i>`).join('')}</div>
-    ${ticks}
+  return `${rampHTML(sc, lens, cov)}
     ${na ? `<div class="cats">${na}</div>` : ''}
     <div class="lnote${lens.unitLabel ? '' : ' lwhen'}" title="${esc(full)}">${esc(lens.unitLabel || '')}${when ? `<span class="lwhen">${lens.unitLabel ? ' · ' : ''}${esc(when)}</span>` : ''}</div>${caveat}`;
 }
@@ -437,7 +459,12 @@ function renderCompass() {
 
 function renderTools() {
   const st = CTX.S.get();
-  document.querySelectorAll('[data-tool="3d"]').forEach((b) => b.classList.toggle('on', !!st.threeD));
+  const two = twoMode(st); // a second variable: the button switches between the two ways to show it
+  document.querySelectorAll('[data-tool="3d"]').forEach((b) => {
+    b.classList.toggle('on', standsUp(st));
+    b.title = !two ? '3D hexagons' : two === 'height' ? 'Back to two maps' : 'Height: the second variable as how tall the hexagons stand';
+    b.setAttribute('aria-label', b.title);
+  });
   document.querySelectorAll('[data-tool="compare"]').forEach((b) => b.classList.toggle('on', !!st.compare));
   document.querySelectorAll('[data-tool="measure"]').forEach((b) => { b.classList.toggle('on', !!st.measuring); b.setAttribute('aria-pressed', String(!!st.measuring)); });
   renderCompass();
@@ -487,17 +514,12 @@ function renderCompareBar() {
   bar.hidden = false;
   const lens = lensOf(st);
   const years = lens.years || []; // none: boundaries only
-  const kinds = [['year', 'Year', years.length >= 2], ['variable', 'Variable', true], ['basemap', 'Map style', true]];
+  const kinds = [['year', 'Year', years.length >= 2], ['basemap', 'Map style', true]]; // another variable: "+ Second variable" (map/two.js)
   let opts = '';
   if (st.compare.kind === 'year') opts = years.map((y) => `<option value="${y}" ${String(y) === st.compare.value ? 'selected' : ''}>${yearLabel(lens.series, y)}</option>`).join('');
-  else if (st.compare.kind === 'basemap') opts = visibleBasemaps().map((b) => `<option value="${b.id}" ${b.id === st.compare.value ? 'selected' : ''}>${esc(b.label)}</option>`).join('');
-  else { // one group per theme or election ("Karnataka Lok Sabha 2024 results"): many share a label (Winner)
-    const groups = new Map();
-    for (const s of allSeries()) { const g = s.group || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
-    const opt = (s) => `<option value="${s.id}" ${s.id === st.compare.value ? 'selected' : ''}>${esc(s.audit ? `${s.label} · ${s.audit}` : s.label)}</option>`;
-    opts = [...groups].map(([g, ss]) => (g ? `<optgroup label="${esc(g)}">${ss.map(opt).join('')}</optgroup>` : ss.map(opt).join(''))).join('');
-  }
+  else opts = visibleBasemaps().map((b) => `<option value="${b.id}" ${b.id === st.compare.value ? 'selected' : ''}>${esc(b.label)}</option>`).join('');
   bar.innerHTML = `<span>Right side</span>
-    <select id="cmpKind">${kinds.filter((k) => k[2]).map(([k, l]) => `<option value="${k}" ${k === st.compare.kind ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <select id="cmpValue">${opts}</select><button class="x" title="Close compare">✕</button>`;
+    <select id="cmpKind" aria-label="Compare by">${kinds.filter((k) => k[2]).map(([k, l]) => `<option value="${k}" ${k === st.compare.kind ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="cmpValue" aria-label="What the right side shows">${opts}</select><button class="x" title="Close compare" aria-label="Close compare">✕</button>`;
+  bar.style.setProperty('--cw', `${bar.offsetWidth}px`); // it stays on the map wherever the line stands (css/two.css)
 }

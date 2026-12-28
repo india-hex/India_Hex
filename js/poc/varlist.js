@@ -9,15 +9,17 @@
 // The list opens on the variable the map shows, and follows when that, its year or the state in view changes meanwhile.
 // Keyboard: ↓ from the search into the list; ↑ ↓ Home End move, → opens, ← closes or goes up to the heading, Enter
 // chooses (or opens a heading), a letter goes on with the search, Escape closes.
-import { allSeries, seriesById, partsOf, lensOf } from '../lens.js';
+import { allSeries, seriesById, partsOf, lensOf, lens2Of } from '../lens.js';
 import { units, unit } from '../data/units.js';
 import { SCOPE } from '../data/env.js';
+import { canSecond, called } from '../map/two.js';
 import { esc, escName, periodLabel } from '../scales.js';
 import { matches, openExplorer } from '../ui/explorer.js';
 import { houseText, rowName, exampleName, examples, isVoteShare } from '../ui/categories.js';
 import { model, many, heldIn, homeState } from './model.js';
 
 let BAR = null; // from bar.js: {ctx, openPop, closePop, pref}
+let SECOND = false; // the open list chooses the second variable (map/two.js): only those that can be one are in it
 let P = null; // the open list
 let CATS = [];
 let DRAWN = ''; // what the open list was drawn for: the state in view, the variable and the year
@@ -33,6 +35,9 @@ const phone = () => window.matchMedia('(max-width: 820px)').matches;
 const isOpen = () => !!P?.isConnected;
 
 export function initVarList(bar) { BAR = bar; }
+
+/** The variables of the list. */
+const listed = () => { if (!SECOND) return allSeries(); const { var: first } = BAR.ctx.S.get(); return allSeries().filter((s) => s.id !== first && canSecond(s)); };
 
 // ---- the categories ------------------------------------------------------------------------------------------
 const isElection = (s) => s.menu?.[0] === 'Elections' && s.menu.length >= 3;
@@ -79,7 +84,7 @@ function houseRows(key, title, ss, ys) {
 
 /** A state's elections, a category for each house; then the all-India layers. */
 function electionCats(here) {
-  const all = allSeries().filter(isElection);
+  const all = listed().filter(isElection);
   const hex = here ? all.filter((s) => !s.nation && !s.results && (!many() || s.states?.includes(here.key))) : [];
   const now = BAR.pref.e; // the election on the bar: its official results are listed
   const held = (BAR.ctx.cfg.results?.elections || []).filter((e) => here && (!many() || heldIn(e, here.key)));
@@ -106,7 +111,7 @@ function electionCats(here) {
 /** Every other category: the topics in their order (model.js), then any group of variables no topic names. */
 function topicCats() {
   const by = new Map();
-  for (const s of allSeries()) if (!s.results && s.menu?.[0] !== 'Elections') { if (!by.has(s.group)) by.set(s.group, []); by.get(s.group).push(s); }
+  for (const s of listed()) if (!s.results && s.menu?.[0] !== 'Elections') { if (!by.has(s.group)) by.set(s.group, []); by.get(s.group).push(s); }
   const topics = model().topics.filter((t) => !t.elections);
   const named = new Set(topics.map((t) => t.group));
   return [...topics, ...[...by.keys()].filter((g) => !named.has(g)).map((g) => ({ title: g, group: g, vars: [] }))].map((t) => {
@@ -133,7 +138,7 @@ function namesOf(rows, like = null) {
 }
 
 // ---- drawing -------------------------------------------------------------------------------------------------
-const cur = () => BAR.ctx.S.get().var;
+const cur = () => BAR.ctx.S.get()[SECOND ? 'var2' : 'var'];
 /** Keys of the headings above a variable: its category, then the list in it. */
 function pathTo(id) {
   for (const c of CATS) {
@@ -189,7 +194,7 @@ function found() {
   }));
   CATS.forEach((c) => c.rows.flatMap(under).forEach((x) => seen.add(x.id)));
   const more = new Map();
-  for (const s of allSeries()) {
+  for (const s of listed()) {
     if (seen.has(s.id) || !hit(s)) continue;
     const title = isElection(s) ? [s.menu[1], houseText(s.menu[2]), ...s.menu.slice(3)].join(' · ') : s.group;
     if (!more.has(title)) more.set(title, { key: `m/${title}`, title, rows: [] });
@@ -225,7 +230,7 @@ function draw() {
   const el = CATS.filter((c) => !c.key.startsWith('t/'));
   const votes = !here || el.some((c) => c.key !== 'in' && c.rows.some((x) => under(x).some((k) => !k.s.results)));
   const none = !here ? 'Choose a state for its Vidhan Sabha and Lok Sabha elections.'
-    : el.some((c) => c.key !== 'in') ? (votes ? '' : 'Results by seat; no votes on hexagons yet.') : `No elections of ${here.name} yet.`;
+    : el.some((c) => c.key !== 'in') ? (votes ? '' : 'Results by seat; no votes on hexagons yet.') : SECOND ? 'No votes on hexagons here yet.' : `No elections of ${here.name} yet.`;
   list.innerHTML = `<div class="pp-sec" role="none">${here ? `${escName(here.name)} elections` : 'Elections'}${none ? `<small>${esc(none)}</small>` : ''}</div>${el.map(catHtml).join('')}<div class="pp-sec pp-line" role="none"></div>${CATS.filter((c) => c.key.startsWith('t/')).map(catHtml).join('')}`;
   tabStop();
 }
@@ -275,6 +280,7 @@ export function pick(id) {
   const { S, act, poc } = BAR.ctx;
   const s = seriesById(id);
   if (!s) { act.pickVar(id); return; } // boundaries only
+  const second = S.get().var2 === id ? lens2Of(S.get()) : null; // it was the second variable: the two trade places, each keeps its year
   const from = lensOf(S.get());
   const h = houseOf(s);
   const h0 = from.none ? null : houseOf(from.series);
@@ -283,13 +289,13 @@ export function pick(id) {
   const y = near != null && ys.length ? [...ys].sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || b - a)[0] : null;
   act.pickVar(id);
   const level = h && !s.nation && h !== h0 ? (h === 'ge' ? 'pc' : 'ac') : null;
-  S.set({ year: y ?? lensOf(S.get()).year ?? S.get().year, ...(level && (!s.unit_levels || s.unit_levels.includes(level)) ? { level } : {}) });
+  S.set({ year: second?.year ?? y ?? lensOf(S.get()).year ?? S.get().year, ...(level && (!s.unit_levels || s.unit_levels.includes(level)) ? { level } : {}) });
   if (h) poc.onElection?.();
 }
 
 // ---- the open list ---------------------------------------------------------------------------------------------
 const items = () => [...P.querySelectorAll('.pp-list [role="treeitem"]')].filter((x) => x.getClientRects().length);
-const stamp = () => { const st = BAR.ctx.S.get(); return `${stateHere()?.key || ''}|${BAR.pref.e?.key || ''}|${st.var}`; };
+const stamp = () => { const st = BAR.ctx.S.get(); return `${stateHere()?.key || ''}|${BAR.pref.e?.key || ''}|${st.var}|${SECOND ? st.var2 : ''}`; };
 
 function refresh() {
   CATS = [...electionCats(stateHere()), ...topicCats()];
@@ -346,12 +352,15 @@ function onKey(e) {
   } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) q.focus(); // the letter goes on with the search
 }
 
-export function openVarList(anchor) {
+/** second: the list for the second variable, else for the one the map shows. */
+export function openVarList(anchor, second = false) {
+  SECOND = second;
   WORDS = [];
   HIDE = new Set();
-  P = BAR.openPop(anchor, 'var', `<div class="pp-top"><h2 class="pp-tt" id="ppTitle">Map shows</h2><button type="button" class="pp-x" data-px aria-label="Close">${X}</button></div>
+  const first = second ? called(lensOf(BAR.ctx.S.get())).name : '';
+  P = BAR.openPop(anchor, second ? 'var2' : 'var', `<div class="pp-top"><h2 class="pp-tt" id="ppTitle">${second ? `Second variable<small>Shown beside ${escName(first)}. Only variables with numbers on hexagons are listed.</small>` : 'Map shows'}</h2><button type="button" class="pp-x" data-px aria-label="Close">${X}</button></div>
     <div class="pp-q"><input type="text" id="pocVarQ" placeholder="Search variables" autocomplete="off" spellcheck="false" aria-label="Search variables" aria-controls="ppList" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other"><span class="cx-sr pp-say" role="status"></span></div>
-    <div class="pp-list" id="ppList" role="tree" aria-label="Variables by category"></div><button type="button" class="pp-all" data-pall data-ex-toggle>All variables…</button>`);
+    <div class="pp-list" id="ppList" role="tree" aria-label="Variables by category"></div>${second ? '' : '<button type="button" class="pp-all" data-pall data-ex-toggle>All variables…</button>'}`);
   P.setAttribute('role', 'dialog');
   P.setAttribute('aria-labelledby', 'ppTitle');
   const q = P.querySelector('#pocVarQ');
@@ -375,6 +384,7 @@ export function openVarList(anchor) {
     if (b.dataset.pg) { const k = b.dataset.pg; toggle(k); if (keys) focusOn(nodeEl(k)?.querySelector('[role="treeitem"]')); return; }
     BAR.closePop(keys || b.dataset.px != null);
     if (b.dataset.pall != null) openExplorer();
+    else if (b.dataset.pv && second) BAR.ctx.two.choose(b.dataset.pv);
     else if (b.dataset.pv) pick(b.dataset.pv); // the bar keeps the keyboard on its button when it is drawn again
   });
   if (!phone() && window.matchMedia('(pointer: fine)').matches) q.focus({ preventScroll: true });

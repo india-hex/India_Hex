@@ -199,6 +199,7 @@ function autoLayers() {
     }
   };
   document.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; px = e.clientX; py = e.clientY; if (!raf) raf = requestAnimationFrame(look); }, { passive: true });
+  lens.addEventListener('makeroom', fold); // two maps need its place (map/two.js)
   lens.addEventListener('pointerdown', () => { held = true; });
   window.addEventListener('pointerup', () => { held = false; });
   btn.addEventListener('click', () => { // after India's own handler has folded or opened it

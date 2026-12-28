@@ -9,7 +9,7 @@
 import '../whole.js';
 import { esc, escName, fmtValue, rampFor, periodLabel } from '../scales.js';
 import { allSeries, seriesById, lensOf, yearLabel } from '../lens.js';
-import { isCombo, manyOf, units, unit } from '../data/units.js';
+import { isCombo, manyOf, units, unit, LEVEL_FIELD } from '../data/units.js';
 import { several, comparing, placesOf, placeValues } from '../data/places.js';
 import { exampleName } from './categories.js';
 import { categories, pick } from '../poc/varlist.js';
@@ -154,7 +154,14 @@ function listen(v) {
     const st = CTX.S.get();
     const now = nowShown();
     if (!now || !point || st.measuring) return;
-    hot(now.kind === 'hex' ? h3.latLngToCell(point.lngLat.lat, point.lngLat.lng, h3.getResolution(now.places[0].k)) : unitAt(m, point, st.level, now.level), true);
+    const up = v === CTX.view && v.hexSolid && document.querySelector('#tip:not([hidden]) [data-hx]')?.dataset.hx; // standing: the one the map's own hover found
+    if (now.kind === 'hex') {
+      const res = h3.getResolution(now.places[0].k);
+      hot(up && h3.getResolution(up) === res ? up : h3.latLngToCell(point.lngLat.lat, point.lngLat.lng, res), true);
+    } else {
+      const i = up && v.hexCs ? v.hexCs.find(up) : -1;
+      hot(i >= 0 ? String(v.hexCs[LEVEL_FIELD[now.level]][i]) : unitAt(m, point, st.level, now.level), true);
+    }
   };
   m.on('mousemove', (e) => { if (DRAWN.size) { point = e; at ||= requestAnimationFrame(look); } });
   m.getCanvas().addEventListener('mouseleave', () => { point = null; if (DRAWN.size) hot(null, true); });

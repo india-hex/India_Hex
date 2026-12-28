@@ -695,7 +695,7 @@ function about() {
     <ol class="steps">
       <li>Choose a boundary level and click a place, or search.</li>
       <li>Turn on H6, H7 or H8 hexagons. Auto picks one from the zoom.</li>
-      <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it.</li>
+      <li>Map shows any of ${CTX.cfg.variables.length} variables: pick one with the "Map shows" button or press /. Years, change and per km² are beside it. "+ Second variable" shows two at once: as two maps, or one as the height of the hexagons.</li>
       <li>Click a hexagon for its values. Add places with + Add, then read them together or compare them. Export PNG, CSV or GeoJSON.</li>
       ${nameSets().length ? `<li>${namedStates()} have names (H8-173-Jayanagar: size, Vidhan Sabha seat, place). Search one with its state on the map, or show them on the map: the map style button at the bottom left, then Hexagon names.</li>` : ''}
     </ol>
@@ -735,7 +735,7 @@ function tabsOf(st, lens) {
 function tabNow(st) {
   const spot = spotOf(st);
   const several = isCombo(st.sel); // several places: their figures first, also for states; several seats have no list
-  return (several && st.sel.level === 'ac' && chosen[spot] === 'list' ? null : chosen[spot]) || (spot === 'spot' ? 'spot' : !st.sel || (st.sel.level === 'state' && !several) ? 'topics' : 'over');
+  return (several && st.sel.level === 'ac' && chosen[spot] === 'list' ? null : chosen[spot]) || (spot === 'spot' ? 'spot' : st.var2 ? 'over' : !st.sel || (st.sel.level === 'state' && !several) ? 'topics' : 'over');
 }
 function setTab(id) {
   chosen[spotOf(CTX.S.get())] = id;

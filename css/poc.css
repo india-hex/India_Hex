@@ -384,7 +384,7 @@ html.poc-ui .poc-bar .pb-mid > .legend { flex: 0 1 190px; width: 190px; min-widt
 html.poc-ui .poc-bar.pb-stack .pb-mid { flex-direction: column; row-gap: 5px; }
 html.poc-ui .poc-bar.pb-stack .pb-mid > .legend { flex: none; width: min(260px, 100%); }
 html.poc-ui .poc-bar.pb-stack .legend .ticks { margin-top: 1px; }
-html.poc-ui .poc-bar.pb-tight .pb-var > .pb-k, html.poc-ui .poc-bar.pb-tight .pb-party > .pb-k { display: none; }
+html.poc-ui .poc-bar.pb-tight .pb-party > .pb-k, html.poc-ui .poc-bar.pb-tighter .pb-top .pb-var > .pb-k { display: none; }
 html.poc-ui .poc-bar.pb-tight .pb-top { column-gap: 6px; }
 .pb-years[hidden] { display: none; }
 html.poc-ui .poc-bar .legend { padding: 0; }

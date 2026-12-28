@@ -15,7 +15,7 @@ import * as HX from '../data/hexstore.js'; // as a whole: a hexstore.js of the v
 
 const { ORIGIN, NEAR } = HX;
 const DECK = { src: 'vendor/deck.gl.min.js', integrity: 'sha384-tEG529toczQRv/bqd2PyHy5vTO49FMjQri0c1oB44gSkYiNouZz8L9yNTVx0YGl+' };
-const SOLID = 500000;     // most cells drawn standing up in 3D
+export const MOST_UP = 500000; // most cells drawn standing up in 3D
 const HATCH_MAX = 40000;  // most no-data cells of a bulk set hatched; more keep the pale tone alone
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const NOLOC = ['==', ['get', 'loc'], -1];
@@ -82,6 +82,8 @@ export class MapView {
       fadeDuration: 150,
     });
     this.overlay = null; // deck.gl's, once hexagons stand up
+    this.map.on('zoom', () => this._rise());
+    this.twin = null; // the map beside this one (map/two.js pair): it marks and measures the same
     this.ready = new Promise((resolve) => this.map.on('load', () => { this._setup(); resolve(); }));
     // one count badge per polling location: mark its first booth whenever pin tiles arrive
     this.map.on('sourcedata', (e) => {
@@ -292,6 +294,7 @@ export class MapView {
   setUnitHover(level, id, on) {
     if (id == null) return;
     this.map.setFeatureState({ source: `b-${level}`, id }, { hover: on });
+    this.twin?.setUnitHover(level, id, on);
   }
 
   setSelection(feature, mask) {
@@ -325,8 +328,8 @@ export class MapView {
     this.hexCs = cs && cs.n ? cs : null; // the set on screen (pick() gives indices into it)
     this.asked = d;
     if (!this.hexCs) { this._stand(null); this._flat(null); return; }
-    // up to SOLID cells stand up in 3D (deck.gl); more than that stay flat
-    this.hexSolid = !!threeD && !!elev && cs.n <= SOLID;
+    // up to MOST_UP cells stand up in 3D (deck.gl); more than that stay flat
+    this.hexSolid = !!threeD && !!elev && cs.n <= MOST_UP;
     const up = this.hexSolid && !!window.deck;
     if (this.hexSolid && !up) loadDeck().then(() => { if (this.asked === d) this.setHexes(d); }, (e) => { console.error(e); if (this.asked === d) this.map.fire('no3d'); });
     this._stand(up ? d : null);
@@ -356,7 +359,31 @@ export class MapView {
     }
     const { cs, fill, elev, version } = d;
     const pickable = this.pickOn !== false;
-    this.overlay.setProps({ layers: [cs.bulk ? columns(cs, fill, elev, version, pickable, this.map) : solids(cs, fill, elev, version, pickable)] });
+    const layer = cs.bulk ? columns(cs, fill, elev, version, pickable, this.map) : solids(cs, fill, elev, version, pickable);
+    this.up = d.metres ? layer.clone({ elevationScale: d.metres(this.map) }) : layer;
+    this.overlay.setProps({ layers: [this.up] });
+  }
+
+  /** Heights that follow the zoom (set with `metres`: map -> what an elevation of 1 is), so that they stay as tall on the screen. */
+  _rise() {
+    if (!this.standing?.metres || !this.overlay) return;
+    const k = this.standing.metres(this.map);
+    if (Math.abs(k / this.up.props.elevationScale - 1) < 0.02) return;
+    this.up = this.up.clone({ elevationScale: k });
+    this.overlay.setProps({ layers: [this.up] });
+  }
+
+  /**
+   * Point where the map looks now. deck.gl's own following of the map is lost when its layers are set before it has loaded (as
+   * here): it draws right, but after a move it would find the hexagon that stood under the pointer before.
+   */
+  _sameEye() {
+    const m = this.map;
+    const d = m.__deck;
+    const c = m.getCenter();
+    const now = { longitude: c.lng, latitude: c.lat, zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch(), padding: m.getPadding(), repeat: true };
+    const was = d?.props.viewState;
+    if (was && ['longitude', 'latitude', 'zoom', 'bearing', 'pitch'].some((k) => was[k] !== now[k])) d.setProps({ viewState: now });
   }
 
   /** Load what 3D needs ahead of its first use (js/prefetch.js: the pointer rests on the 3D button). */
@@ -365,7 +392,7 @@ export class MapView {
   /** Hexagon picking and hover highlight on/off (off while the ruler owns the pointer). */
   setPickable(on) {
     this.pickOn = on;
-    if (!on) this.bulk?.setHover(-1);
+    if (!on) this.setHexHover(-1);
     if (this.standing) this._stand(this.standing);
   }
 
@@ -531,7 +558,13 @@ export class MapView {
     });
   }
 
-  setMeasure(fc) { this.map.getSource('measure')?.setData(fc || EMPTY); }
+  setMeasure(fc) { this.map.getSource('measure')?.setData(fc || EMPTY); this.twin?.setMeasure(fc); }
+
+  /** Mark one hexagon (-1: none), on the map beside this one too. */
+  setHexHover(i) {
+    this.bulk?.setHover(i);
+    if (this.twin && this.twin.hexCs === this.hexCs) this.twin.bulk?.setHover(i);
+  }
 
   /**
    * Show only the compact "i" attribution button (it expands on click) so the status bar fits
@@ -559,13 +592,15 @@ export class MapView {
         const ll = this.map.unproject([x, y]);
         const i = cs.find(h3.latLngToCell(ll.lat, ll.lng, cs.res));
         // a clear cell answers on its outline only; inside it, the place under it does
-        return i >= 0 && !cs.bulk && cs.n >= NEAR && !this.rgba[4 * i + 3] && !this.bulk.onOutline(i, x, y) ? -1 : i;
+        const clear = i >= 0 && !this.rgba[4 * i + 3] && !(this.twin?.hexCs === cs && this.twin.rgba?.[4 * i + 3]);
+        return clear && !cs.bulk && cs.n >= NEAR && !this.bulk.onOutline(i, x, y) ? -1 : i;
       };
       let i = cs.bulk ? at(point.x, point.y) : -1;
       if (!cs.bulk) for (const [dx, dy] of AROUND) { i = at(point.x + 0.5 + dx, point.y + 0.5 + dy); if (i >= 0) break; }
       if (i >= 0) hex = i;
-      this.bulk.setHover(i);
+      this.setHexHover(i);
     } else if (this.standing && this.deckOn) {
+      this._sameEye();
       const info = this.overlay.pickObject({ x: point.x, y: point.y, radius: 1, layerIds: ['hex'] });
       if (info && info.index >= 0) hex = info.index; // data is a typed array of indices: deck reports the index
     }

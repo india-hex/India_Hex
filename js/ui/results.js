@@ -71,8 +71,47 @@ export function electionOnMap(lens) {
 
 export function load(el, level) {
   const path = el.files[level];
-  if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).catch(() => { files.delete(path); return null; }));   // a lost connection: asked again
+  if (!files.has(path)) files.set(path, xfetch(`data/${path}?v=${CFG.version}`).then((r) => (r.ok ? r.json() : null)).then((f) => asOnMap(f, el)).catch(() => { files.delete(path); return null; }));   // a lost connection: asked again
   return files.get(path);
+}
+
+/** A lighter shade of a colour that two parties share (as pipeline/results.py _tint). */
+const shade = (hex) => `#${[1, 3, 5].map((i) => Math.round((parseInt(hex.slice(i, i + 2), 16) + 255) / 2).toString(16).padStart(2, '0')).join('')}`;
+const OWN_MAP = new Map(); // an election -> its map when another variable is on show
+const MIXED = new Map(); // an election's file and the map its colours come from -> its colours
+
+/** The map whose colours an election's parties have: the one on show if it is of this election, else the map of leading parties by hexagon, else Winner. */
+function mapOf(el) {
+  const states = el.states || [el.state];
+  const is = (s) => s?.categories && s.menu?.[0] === 'Elections' && !/bloc/.test(s.id) && s.years.includes(el.year)
+    && (s.results ? s.results === el.key : /lok/i.test(s.menu[2]) === (el.house === 'LS') && (s.nation || (s.states || []).some((x) => states.includes(x))));
+  const on = CTX && seriesById(CTX.S.get().var);
+  if (is(on)) return on;
+  if (!OWN_MAP.has(el.key)) OWN_MAP.set(el.key, CFG.variables.find((s) => /_lead$/.test(s.id) && !s.nation && !s.results && is(s)) || seriesById(seriesFor(el)));
+  return OWN_MAP.get(el.key);
+}
+
+/**
+ * The party colours of a results file (f.colours) are those of the election's map (mapOf). The file's own, which give the
+ * partners of an alliance one colour, stay for parties that this map does not show; one that would look like a party of the
+ * map gets another shade.
+ */
+function asOnMap(f, el) {
+  if (!f?.colours || !el?.key) return f;
+  const own = f.colours;
+  Object.defineProperty(f, 'colours', { enumerable: true, get() {
+    const s = mapOf(el);
+    if (!s?.categories) return own;
+    const at = `${el.key}|${s.id}|${Object.keys(own).length}`;
+    if (!MIXED.has(at)) {
+      const map = Object.fromEntries(s.categories.filter((c) => own[c.label] || f.names?.[c.label]).map((c) => [c.label, c.color]));
+      const used = new Set(Object.values(map).map((c) => c.toLowerCase()));
+      const rest = Object.entries(own).filter(([p]) => !map[p]).map(([p, c]) => [p, used.has(c.toLowerCase()) ? shade(c) : c]);
+      MIXED.set(at, { ...Object.fromEntries(rest), ...map });
+    }
+    return MIXED.get(at);
+  } });
+  return f;
 }
 
 const colourOf = (f, p) => f?.colours?.[p] || PALETTE[p] || GREY;

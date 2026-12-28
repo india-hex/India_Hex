@@ -1,1 +1,40 @@
 /* Two variables: the sentence and the dots (ui/relation.js) */
+.rel { margin: 14px 0 4px; padding-bottom: 16px; border-bottom: 1px solid var(--hair); }
+.rel-slot > .ph { padding-top: 24px; }
+.rel-of { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink-3); }
+.rel-of b { font-weight: 500; color: var(--ink); }
+.rel-h { margin: 8px 0 0; font: 600 20px/1.25 var(--body); letter-spacing: -.005em; }
+.rel-p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); }
+.rel-chart { margin-top: 14px; }
+.rel-y, .rel-x { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+.rel-x { text-align: right; margin-top: 2px; }
+.rel-plot { position: relative; touch-action: pan-y; }
+.rel-plot.on { cursor: pointer; }
+.rel-plot > svg, .rel-plot > canvas { position: absolute; inset: 0; }
+.rel-plot line { stroke: var(--hair); stroke-width: 1; shape-rendering: crispEdges; }
+.rel-plot line.t { stroke: var(--hair-2); }
+.rel-plot text { fill: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* the dot pointed at: a ring in the ink colour, its middle left free */
+.rel-on { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid var(--ink); border-radius: 50%; box-shadow: 0 0 0 1.5px var(--paper), inset 0 0 0 1.5px var(--paper); pointer-events: none; }
+.rel-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+.rel-key span { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
+.rel-key small { font-size: 12px; color: var(--ink-3); }
+.rel-k { width: 13px; height: 13px; flex: none; }
+.rel-k.k0 { fill: #257de0; } .rel-k.k1 { fill: #f47230; } .rel-k.k2 { fill: #00a383; } .rel-k.k3 { fill: #c98a00; } .rel-k.k4 { fill: #e0609a; } .rel-k.k5 { fill: #6a4ce2; }
+[data-theme="dark"] .rel-k.k0 { fill: #338ced; } [data-theme="dark"] .rel-k.k1 { fill: #e76624; } [data-theme="dark"] .rel-k.k2 { fill: #00a888; }
+[data-theme="dark"] .rel-k.k3 { fill: #d28e05; } [data-theme="dark"] .rel-k.k4 { fill: #e24d8b; } [data-theme="dark"] .rel-k.k5 { fill: #9887ef; }
+/* the line under the chart: a hint, or the dot pointed at; as high as the longest, so that nothing below it moves */
+.rel-r { margin: 8px 0 0; min-height: 60px; font-size: 13px; line-height: 20px; color: var(--ink-3); }
+.rel-r b { font-weight: 600; color: var(--ink); }
+.rel-s { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.rel-s .rel-n { font-weight: 600; color: var(--ink-2); }
+.rel-bars { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.rel-bars li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: baseline; font-size: 14px; }
+.rel-bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rel-c i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+.rel-c small { font-size: 12px; color: var(--ink-3); }
+.rel-b { grid-column: 1 / -1; position: relative; height: 8px; border-radius: var(--r-bar); background: var(--paper-2); }
+.rel-b i { position: absolute; top: 0; bottom: 0; border-radius: 0 var(--r-bar) var(--r-bar) 0; }
+.rel-bars + .rel-r { min-height: 0; }
+/* on the map: the hexagon or seat of the dot pointed at */
+.rel-pin { width: 26px; height: 26px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #1b1a17, inset 0 0 0 1.5px #1b1a17; pointer-events: none; }
