@@ -11,11 +11,14 @@ import { lensOf, lens2Of, moreOf, hexValues, unitValues, yearLabel } from '../le
 import { units, unit, isCombo, idsOf, childrenOf, LEVEL_FIELD } from '../data/units.js';
 import { FEW, HEADS, resting, relation, withThird, thirdWords, level, expected, strength, shown, num, wordsOf } from '../data/relate.js';
 import { called, moreEntry, MOST_MORE } from '../map/two.js';
+import { showSide } from './panels.js';
 
 let CTX = null;
 let tok = 0;          // of the newest box: work for an older one stops
 let BOX = null;       // the newest one
 let KEYS = '';        // the button here that has the keyboard: drawn again, it gets it back
+
+let SHOW = 0;         // one was chosen in the bar: until this moment its answer, once it is there, is brought into view
 
 const X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 const n0 = (x) => Math.round(x).toLocaleString('en-IN');
@@ -27,6 +30,7 @@ export function initMore(ctx) {
     if (b) KEYS = nameOf(b); else if (!e.target.closest?.('#pocPop')) KEYS = '';
   });
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.rel-more, #pocPop')) KEYS = ''; }, true);
+  for (const k of ['wheel', 'touchmove', 'pointerdown']) document.getElementById('panel').addEventListener(k, () => { SHOW = 0; }, { passive: true });
   // the panel is drawn again after every choice, and takes the block out and puts it back: the keyboard goes on where it was
   new MutationObserver(() => {
     if (!KEYS || !BOX?.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
@@ -39,6 +43,11 @@ const nameOf = (b) => `${b.dataset.pair ? `[data-pair="${b.dataset.pair}"]` : `$
 const twice = (a, b) => a.id === b.id && a.year === b.year && a.mode === 'value' && !a.density;
 /** The two have a number of their own: not with a category, one variable twice, or too few places (whyNot() says which). */
 const measured = (q, lens, lens2) => !lens.categorical && !lens2.categorical && q.a.n >= FEW && !twice(lens, lens2);
+/** Is one more offered beside the two on the map (the button in the bar)? How many places there are is not known yet: the block says it. */
+export function canMore(st) {
+  const [lens, lens2] = [lensOf(st), lens2Of(st)];
+  return !!lens2 && !lens.none && !lens.categorical && !lens2.categorical && !twice(lens, lens2) && st.more.length < MOST_MORE;
+}
 function whyNot(q, lens, lens2) {
   const cats = [lens, lens2].filter((l) => l.categorical).map(name);
   if (cats.length) return `A third variable needs two amounts to compare: ${cats.join(' and ')} ${cats.length > 1 ? 'are categories' : 'is a category'}.`;
@@ -158,10 +167,12 @@ export function drawMore(box, q, st, lens, lens2) {
   box.innerHTML = '';
   if (!xs.length && (!can || q.a.rho == null)) return;
   const ls = [lens, lens2, ...xs];
-  const open = document.querySelector('#pocPop')?.dataset.kind === 'var3';
+  const pop = document.querySelector('#pocPop')?.dataset;
+  const open = pop?.kind === 'var3' && !pop.by;
   box.innerHTML = `${xs.length ? `<ul class="more-l">${xs.map((l, i) => rowHtml(l, !i, xs.length > 1)).join('')}</ul>` : ''}
     ${!can ? `<p class="more-say">${escName(whyNot(q, lens, lens2))}</p>` : xs.length < MOST_MORE ? `<button type="button" class="more-add" data-more="add" data-pp-open aria-haspopup="dialog" aria-expanded="${open}">+ ${xs.length ? 'Another' : 'Third'} variable</button>` : ''}
     ${!can ? '' : xs.length ? `<div class="more-by"></div>${tableHtml(ls)}` : '<p class="more-hint">Does this hold where a third one is low, and where it is high? It colours the dots; the map stays.</p>'}`;
+  if (xs.length && performance.now() < SHOW) { SHOW = 0; intoView(box, live); }
   const S = () => CTX.S.get();
   const put = (more) => CTX.S.set({ more });
   box.onclick = (e) => {
@@ -183,6 +194,22 @@ export function drawMore(box, q, st, lens, lens2) {
   const oops = (e) => { if (e !== GONE) console.error(e); };
   holds(box.querySelector('.more-by'), q, st, lens, lens2, xs[0], live).catch(oops)
     .then(() => (live() ? fillTable(box, q, st, ls, live) : null)).catch(oops);
+}
+
+/** Before one is chosen in the bar: the panel opens, and the block comes into view when it is drawn with it, unless the reader scrolls first. */
+export function showMore() {
+  SHOW = performance.now() + 30000;
+  showSide();
+  document.querySelector('#panel [data-pltab="over"]:not(.on)')?.click();
+}
+function intoView(box, live, tries = 90) {
+  if (!live() || !tries) return;
+  if (!box.isConnected) { requestAnimationFrame(() => intoView(box, live, tries - 1)); return; }
+  // only the panel moves (scrollIntoView would move the whole page as well), and the block stands clear of the tabs that stay at its top
+  const panel = document.getElementById('panel');
+  const tabs = document.getElementById('sec-tabs')?.offsetHeight || 0;
+  panel.scrollTop += box.getBoundingClientRect().top - panel.getBoundingClientRect().top - tabs;
+  box.classList.add('is-new');
 }
 
 /** The block is gone: what is still being worked out for it stops. (KEYS stays: a new block may stand there in a moment.) */

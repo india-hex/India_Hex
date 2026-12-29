@@ -37,6 +37,12 @@ function setSide(off, remember = true) {
   resizeMaps();
 }
 
+/** Something new stands in the place panel: it is shown if it was hidden (a phone: the whole sheet, for half of it holds only a few lines), on its place tab. */
+export function showSide() {
+  if (isMobile()) setSheet('full'); else if ($('#app').classList.contains('side-off')) setSide(false, false);
+  $('.poc-tabs [data-ptab="place"]:not(.on)')?.click();
+}
+
 // ---- lens bar: one line (variable + ramp) or full ------------------------------------------------------
 function setBar(folded, remember = true) {
   const bar = $('#lensbar');

@@ -5,7 +5,7 @@
 //   the years      large steps: the elections of each house under its name (VS, LS), or the variable's own years
 //   the view       Seats | Vote share | Swing and a party (elections), else Value | Change
 // Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself. The list for a third variable opens
-// from a button in the left panel (ui/more.js), wherever that has scrolled to: upward, downward or beside it.
+// from the bar and from a button in the left panel (ui/more.js), wherever that has scrolled to: upward, downward or beside it.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
 // and writes to it the same way the explorer does.
 import { lensOf, lens2Of, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
@@ -13,6 +13,7 @@ import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
 import { togglePlay, isPlaying, coverageNote } from '../ui/controls.js';
 import { twoMode, whyFlat, heightWords, called, canSecond } from '../map/two.js';
+import { canMore } from '../ui/more.js';
 import { model, many, seriesFor, partiesIn, readLens, sameIn } from './model.js';
 import { initVarList, openVarList, followVarList, pick } from './varlist.js';
 
@@ -93,6 +94,7 @@ export function initBar(ctx) {
   });
   // the timer of "play the years" stops a moment after the last year: draw its button again then
   ctx.S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'var2', 'year2', 'view2'], () => { render(); if (isPlaying()) setTimeout(render, 1500); });
+  ctx.S.on(['more'], () => { secondLine(); fit(); });
   // an election chosen by its booths (Layers) while another kind of variable is on the map: the bar and the right panel
   // take that election too
   ctx.S.on(['bel'], (st) => {
@@ -107,7 +109,7 @@ export function initBar(ctx) {
     else if (e.target.dataset?.pbFrom != null) ctx.S.set({ from: +e.target.value });
     else if (e.target.dataset?.pbYear2 != null) ctx.S.set({ year2: +e.target.value });
   });
-  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick, draw: render, second: secondLine, short: (on) => fold(on || folded()), third: (b) => (POP?.dataset.kind === 'var3' ? closePop() : openVarList(b, 'var3')) };
+  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick, draw: render, fit, second: secondLine, short: (on) => fold(on || folded()), third: (b) => (POP?.dataset.kind === 'var3' ? closePop() : openVarList(b, 'var3')) };
   // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
   // does the work)
   const bm = document.createElement('button');
@@ -191,7 +193,7 @@ function onClick(e) {
   const M = model();
   const k = b.dataset.pb;
   const lens = lensOf(CTX.S.get());
-  if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, 'var2'); } else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
+  if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, 'var2'); } else if (k === 'var3') CTX.poc.bar.third(b); else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
   else if (k === 'off2') { CTX.two.remove(); requestAnimationFrame(() => el.querySelector('#pocVar2Btn')?.focus({ preventScroll: true })); }
   else if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
@@ -254,12 +256,12 @@ const OPENER = { var: '#pocVarBtn', var2: '#pocVar2Btn', var3: '.more-add', part
 /** Close the open list; `back`: the keyboard returns to the button that opened it. */
 function closePop(back = false) {
   if (!POP) return;
-  const kind = POP.dataset.kind;
+  const { kind, by } = POP.dataset;
   POP.remove();
   POP = null;
   document.querySelector('.pp-scrim')?.remove();
   document.querySelectorAll('[data-pp-open]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
-  if (back === true) document.querySelector(OPENER[kind])?.focus({ preventScroll: true });
+  if (back === true) document.querySelector(by === 'var3' ? '#pocVar3Btn' : OPENER[kind])?.focus({ preventScroll: true });
 }
 function openPop(anchor, kind, html) {
   closePop();
@@ -268,6 +270,7 @@ function openPop(anchor, kind, html) {
   p.className = `poc-pop poc-pop-${vars ? 'var' : kind}${vars && kind !== 'var' ? ' is-second' : ''}`; // is-second: with a title
   p.id = 'pocPop';
   p.dataset.kind = kind;
+  if (anchor.dataset.pb) p.dataset.by = anchor.dataset.pb; // a button of the bar
   p.innerHTML = html;
   document.body.appendChild(p);
   POP = p;
@@ -333,6 +336,8 @@ const CARET = '<svg class="pb-caret" viewBox="0 0 24 24" aria-hidden="true"><pat
 function fit() {
   if (!el) return;
   el.classList.remove('pb-stack', 'pb-tight', 'pb-tighter', 'pb-raise');
+  const two = el.querySelector('.pb-two');
+  two.classList.remove('is-short', 'is-shorter');
   if (window.innerWidth <= 820) return;
   requestAnimationFrame(raise);
   // name and view switch on one line: on a narrow map the small "Party" and "Map shows" labels give way
@@ -341,6 +346,12 @@ function fit() {
   const under = () => top && view?.childElementCount && view.offsetTop > top.offsetTop + 4;
   if (under()) el.classList.add('pb-tight');
   if (under()) el.classList.add('pb-tighter');
+  // the second variable's line stays one line, so that the bar is as high as without "+ Third variable": first the words "With" and
+  // "Remove" give way (its cross stays), then "variable"
+  const [name2, view2] = ['.pb-var', '.pb-view'].map((x) => two.querySelector(x));
+  const under2 = () => !!view2 && view2.offsetTop > name2.offsetTop + name2.offsetHeight / 2;
+  if (under2()) two.classList.add('is-short');
+  if (under2()) two.classList.add('is-shorter');
   const steps = el.querySelector('.pb-steps');
   const a = steps?.firstElementChild;
   const b = steps?.lastElementChild;
@@ -376,7 +387,8 @@ function options(s, lens, st) {
 }
 
 /**
- * The second variable's line (map/two.js): "With", its name (click: another one), its year, how it is shown, and away with it.
+ * The second variable's line (map/two.js): "With", its name (click: another one), its year, how it is shown, a third one for the left
+ * panel (ui/more.js), and away with it.
  * Under it only what must be said: how tall the hexagons stand for what, and the data note of an election.
  */
 function secondLine() {
@@ -398,11 +410,12 @@ function secondLine() {
   const { legend: lg, legend2: lg2 } = CTX.rt;
   const words = two !== 'height' ? '' : flat ? `${esc(flat)} <button type="button" class="pb-lnk" data-pb="view2" data-v="maps">Show two maps</button>` : esc(heightWords(l, lg2?.lens.id === l.id && lg2.lens.year === l.year ? lg2.sc : null));
   const note = coverageNote(l);
+  const third = !canMore(st) ? '' : `<button type="button" class="pb-opt pb-third" id="pocVar3Btn" data-pb="var3" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.by === 'var3'}" title="Does the relation hold when one more variable is taken into account? The answer stands in the left panel; the map stays as it is">+ ${st.more.length ? 'Another' : 'Third'}<span class="pb-w"> variable</span></button>`;
   const at = box.contains(document.activeElement) ? document.activeElement.closest('[data-pb]')?.dataset : null;
   box.innerHTML = `<div class="pb-var"><span class="pb-k">With</span><button type="button" class="pb-vbtn" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Choose another second variable"><span class="pb-vn">${escName(name)}</span>${CARET}</button>${auditBadge(s, l.year)}${when ? `<span class="pb-when">${esc(when)}</span>` : ''}${year}</div>
-    <div class="pb-view"><div class="seg pb-views" role="group" aria-label="How the two variables are shown">${[['maps', 'Two maps', ''], ['height', 'Height', canSecond(s) ? 'One map: the colour is the first variable, how tall a hexagon stands is the second' : 'Only a variable with numbers can be shown as height']].map(([v, t, tip]) => `<button type="button" data-pb="view2" data-v="${v}" class="${two === v ? 'on' : ''}" aria-pressed="${two === v}"${tip ? ` title="${esc(tip)}"` : ''}${v === 'height' && !canSecond(s) ? ' disabled' : ''}>${t}</button>`).join('')}</div><button type="button" class="pb-opt pb-off" data-pb="off2" title="Remove the second variable"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>Remove</button></div>
+    <div class="pb-view"><div class="seg pb-views" role="group" aria-label="How the two variables are shown">${[['maps', 'Two maps', ''], ['height', 'Height', canSecond(s) ? 'One map: the colour is the first variable, how tall a hexagon stands is the second' : 'Only a variable with numbers can be shown as height']].map(([v, t, tip]) => `<button type="button" data-pb="view2" data-v="${v}" class="${two === v ? 'on' : ''}" aria-pressed="${two === v}"${tip ? ` title="${esc(tip)}"` : ''}${v === 'height' && !canSecond(s) ? ' disabled' : ''}>${t}</button>`).join('')}</div>${third}<button type="button" class="pb-opt pb-off" data-pb="off2" title="Remove the second variable" aria-label="Remove the second variable"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg><span class="pb-w">Remove</span></button></div>
     ${words ? `<div class="pb-tall${flat ? ' is-flat' : ''}" role="note">${words}</div>` : ''}${note && note !== coverageNote(lg?.lens) ? `<div class="legend pb-note2">${note}</div>` : ''}`;
-  if (at) box.querySelector(`[data-pb="${at.pb}"]${at.v != null ? `[data-v="${at.v}"]` : ''}`)?.focus({ preventScroll: true });
+  if (at) (box.querySelector(`[data-pb="${at.pb}"]${at.v != null ? `[data-v="${at.v}"]` : ''}`) || box.querySelector('#pocVar2Btn')).focus({ preventScroll: true }); // the last third one takes its button away
 }
 
 /** An election by its full name: "Vidhan Sabha 2023". */

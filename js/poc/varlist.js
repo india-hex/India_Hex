@@ -13,6 +13,7 @@ import { allSeries, seriesById, partsOf, lensOf, lens2Of, moreOf } from '../lens
 import { units, unit } from '../data/units.js';
 import { SCOPE } from '../data/env.js';
 import { canSecond, called } from '../map/two.js';
+import { showMore } from '../ui/more.js';
 import { esc, escName, periodLabel } from '../scales.js';
 import { matches, openExplorer } from '../ui/explorer.js';
 import { houseText, rowName, exampleName, examples, isVoteShare } from '../ui/categories.js';
@@ -403,7 +404,7 @@ export function openVarList(anchor, what = 'var') {
     BAR.closePop(keys || b.dataset.px != null);
     if (b.dataset.pall != null) openExplorer();
     else if (b.dataset.pv && what === 'var2') BAR.ctx.two.choose(b.dataset.pv);
-    else if (b.dataset.pv && what === 'var3') BAR.ctx.two.addMore(b.dataset.pv);
+    else if (b.dataset.pv && what === 'var3') { if (anchor.dataset.pb) showMore(); BAR.ctx.two.addMore(b.dataset.pv); } // chosen in the bar: its answer comes into view
     else if (b.dataset.pv) pick(b.dataset.pv); // the bar keeps the keyboard on its button when it is drawn again
   });
   if (!phone() && window.matchMedia('(pointer: fine)').matches) q.focus({ preventScroll: true });

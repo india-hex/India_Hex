@@ -1,5 +1,8 @@
 /* A third to fifth variable in the left panel (ui/more.js) */
 .rel-more:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.rel-more.is-new { animation: more-new 1.8s ease-out; }
+@keyframes more-new { from { background: var(--paper-3); box-shadow: 0 0 0 8px var(--paper-3); } to { background: transparent; box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) { .rel-more.is-new { animation: none; } }
 .more-add { padding: 8px 12px; border: 1px dashed var(--ink-3); border-radius: var(--r-ctl); font-size: 14px; font-weight: 500; color: var(--ink); }
 .more-add:hover, .more-add[aria-expanded="true"] { border-style: solid; border-color: var(--accent); background: var(--paper-2); }
 .more-hint { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }

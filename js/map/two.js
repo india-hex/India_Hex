@@ -254,6 +254,7 @@ function glide(c, duration) {
 }
 /** The bar came, or became higher with its colours and notes: a place that would now be under it moves out again. */
 function settle(duration = 300) {
+  CTX.poc?.bar?.fit?.(); // its colours and notes have just come: it fits its lines to the width first, then its height counts
   if (!mine?.sight || barHigh() <= mine.bar + 4 || !untouched()) return;
   const f = mode === 'height' ? tilted(mine.sight, mine.pitch) : framed(mine.sight);
   mine = { ...mine, center: f.center, zoom: f.zoom, bar: barHigh() };

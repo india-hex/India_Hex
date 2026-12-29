@@ -36,6 +36,9 @@
 .pb-two { justify-self: stretch; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; min-width: 0; padding-top: 7px; border-top: 1px solid var(--hair-2); }
 .pb-y1 { font-size: 14px; font-weight: 700; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pb-y2 { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pb-third { border: 1px dashed var(--ink-3); font-size: 13px; }
+.pb-third[aria-expanded="true"] { border-style: solid; border-color: var(--accent); }
+.pb-two.is-short :is(.pb-k, .pb-off .pb-w), .pb-two.is-shorter .pb-third .pb-w { display: none; }
 .pb-off { display: inline-flex; align-items: center; gap: 5px; }
 .pb-off svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .pb-tall { flex-basis: 100%; contain: inline-size; text-align: center; font-size: 13px; line-height: 1.4; color: var(--ink); }
@@ -81,6 +84,7 @@ html.poc-ui .poc-bar.is-fold.has-two .pb-top { padding-right: 0; }
   .two-cap .ramp { height: 6px; margin-top: 3px; }
   .two-cap .ticks { margin-top: 1px; font-size: 10.5px; }
   .pb-two .pb-k { display: inline; }
+  .pb-third .pb-w, .pb-third + .pb-off .pb-w { display: none; } /* beside the arrow that folds the bar there is room for one row */
   /* folded: both names in one line, "Two maps | Height" and Remove under them; years and colours are on the maps */
   html.poc-ui .poc-bar.is-fold.has-two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px 8px; padding: 9px 10px; }
   .poc-bar.is-fold.has-two .pb-two { display: contents; }
