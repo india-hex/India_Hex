@@ -89,7 +89,8 @@ function choose(id) {
   act.selectBooth(b.el, 'b', b.uid, b.ac);
   const m = view.map;
   const u = acByNo(b.ac);
-  if (b.lon != null) m.flyTo({ center: [b.lon, b.lat], zoom: Math.max(15, m.getZoom()), duration: 1400, padding: CTX.poc?.padding?.() || undefined });
+  const padding = CTX.poc?.padding?.(); // none on a phone; the map stops with an error on `padding: undefined`
+  if (b.lon != null) m.flyTo({ center: [b.lon, b.lat], zoom: Math.max(15, m.getZoom()), duration: 1400, ...(padding ? { padding } : {}) });
   else if (u?.bbox) CTX.fit?.(u.bbox);
 }
 

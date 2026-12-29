@@ -79,9 +79,11 @@ export async function boothBand(st) {
     const b = d.booth.get(sel.id);
     if (!b) return `${head('Polling booth')}<p class="note">Booth not found in this AC.</p></section>`;
     const loc = d.loc.get(b.loc);
-    const mates = d.boothsAt(b.loc);
+    const mates = b.loc == null ? [] : d.boothsAt(b.loc);
     const aux = /[A-Za-z]$/.test(String(b.booth)) || ((b.flags || 0) & 8);
-    const where = mates.length > 1
+    const where = b.loc == null
+      ? '<div class="bloc"><div class="lab">Not on the map: the place of this booth is not proven</div></div>'
+      : mates.length > 1
       ? `<div class="bloc"><div class="lab">${mates.findIndex((x) => x.uid === b.uid) + 1} of ${mates.length} booths at this location</div><div class="bchips">${mates.map((x) => btn(x, x.uid === b.uid)).join('')}</div></div>`
       : '<div class="bloc"><div class="lab">The only booth at this location</div></div>';
     return `${head('Polling booth')}
