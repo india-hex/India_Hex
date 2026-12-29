@@ -18,7 +18,7 @@ let tok = 0;          // of the newest box: work for an older one stops
 let BOX = null;       // the newest one
 let KEYS = '';        // the button here that has the keyboard: drawn again, it gets it back
 
-let SHOW = 0;         // one was chosen in the bar: until this moment its answer, once it is there, is brought into view
+let SHOW = 0;         // one was chosen in the bar: until this moment its answer is brought into view and kept there
 
 const X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 const n0 = (x) => Math.round(x).toLocaleString('en-IN');
@@ -30,7 +30,7 @@ export function initMore(ctx) {
     if (b) KEYS = nameOf(b); else if (!e.target.closest?.('#pocPop')) KEYS = '';
   });
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.rel-more, #pocPop')) KEYS = ''; }, true);
-  for (const k of ['wheel', 'touchmove', 'pointerdown']) document.getElementById('panel').addEventListener(k, () => { SHOW = 0; }, { passive: true });
+  for (const k of ['wheel', 'touchmove', 'pointerdown', 'keydown']) document.getElementById('panel').addEventListener(k, () => { SHOW = 0; }, { passive: true });
   // the panel is drawn again after every choice, and takes the block out and puts it back: the keyboard goes on where it was
   new MutationObserver(() => {
     if (!KEYS || !BOX?.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
@@ -172,7 +172,7 @@ export function drawMore(box, q, st, lens, lens2) {
   box.innerHTML = `${xs.length ? `<ul class="more-l">${xs.map((l, i) => rowHtml(l, !i, xs.length > 1)).join('')}</ul>` : ''}
     ${!can ? `<p class="more-say">${escName(whyNot(q, lens, lens2))}</p>` : xs.length < MOST_MORE ? `<button type="button" class="more-add" data-more="add" data-pp-open aria-haspopup="dialog" aria-expanded="${open}">+ ${xs.length ? 'Another' : 'Third'} variable</button>` : ''}
     ${!can ? '' : xs.length ? `<div class="more-by"></div>${tableHtml(ls)}` : '<p class="more-hint">Does this hold where a third one is low, and where it is high? It colours the dots; the map stays.</p>'}`;
-  if (xs.length && performance.now() < SHOW) { SHOW = 0; intoView(box, live); }
+  if (xs.length && performance.now() < SHOW) intoView(box, live);
   const S = () => CTX.S.get();
   const put = (more) => CTX.S.set({ more });
   box.onclick = (e) => {
@@ -202,14 +202,22 @@ export function showMore() {
   showSide();
   document.querySelector('#panel [data-pltab="over"]:not(.on)')?.click();
 }
-function intoView(box, live, tries = 90) {
-  if (!live() || !tries) return;
-  if (!box.isConnected) { requestAnimationFrame(() => intoView(box, live, tries - 1)); return; }
-  // only the panel moves (scrollIntoView would move the whole page as well), and the block stands clear of the tabs that stay at its top
+/** Only the panel moves (scrollIntoView would move the whole page as well), at once, and the block stands clear of the tabs that stay at its top.
+ *  For a few seconds it is held there: the panel can be drawn again, and what stands above the block can still grow. */
+function intoView(box, live) {
   const panel = document.getElementById('panel');
-  const tabs = document.getElementById('sec-tabs')?.offsetHeight || 0;
-  panel.scrollTop += box.getBoundingClientRect().top - panel.getBoundingClientRect().top - tabs;
-  box.classList.add('is-new');
+  let seen = false;
+  const go = () => {
+    if (!live() || performance.now() > SHOW) return;
+    if (box.isConnected) {
+      if (!seen) { seen = true; box.classList.add('is-new'); SHOW = Math.min(SHOW, performance.now() + 4000); }
+      const tabs = document.getElementById('sec-tabs')?.offsetHeight || 0;
+      const off = box.getBoundingClientRect().top - panel.getBoundingClientRect().top - tabs;
+      if (Math.abs(off) > 1) panel.scrollTo({ top: panel.scrollTop + off, behavior: 'instant' });
+    }
+    requestAnimationFrame(go);
+  };
+  go();
 }
 
 /** The block is gone: what is still being worked out for it stops. (KEYS stays: a new block may stand there in a moment.) */
