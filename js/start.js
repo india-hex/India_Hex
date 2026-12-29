@@ -25,8 +25,8 @@
     'map/bulkhex.js', 'map/overlays.js', 'ui/panel.js', 'ui/panels.js', 'ui/controls.js', 'ui/explorer.js', 'ui/search.js',
     'ui/results.js', 'ui/statusbar.js', 'ui/measure.js', 'ui/geo.js', 'ui/boothcard.js', 'ui/names.js', 'poc/index.js',
     'poc/bar.js', 'poc/hexled.js', 'poc/model.js', 'poc/politics.js', 'poc/seathex.js', 'poc/stories.js', 'poc/topics.js',
-    'poc/varlist.js', 'ui/categories.js', 'elections/footprint.js', 'data/places.js', 'data/relate.js', 'ui/compare.js',
-    'ui/relation.js', 'poc/seatbyseat.js', 'map/two.js'];
+    'poc/varlist.js', 'ui/categories.js', 'elections/footprint.js', 'data/places.js', 'data/relate.js', 'data/wider.js', 'ui/compare.js',
+    'ui/relation.js', 'ui/more.js', 'poc/seatbyseat.js', 'map/two.js'];
   // loaded when they are first used
   const LATER = ['map/hexlabels.js', 'poc/boothsearch.js', 'poc/register.js', 'ui/exporter.js', 'ui/namesearch.js'];
   const MARK = 'indiahex.code';

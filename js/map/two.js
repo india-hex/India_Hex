@@ -4,6 +4,8 @@
 //   height   one map: the colour is the first variable, how tall a hexagon stands is the second.
 // main.js draws both (paint, setCompare); here: when which of them is on, where the maps lie, what they frame, their labels.
 // The second variable never changes the first one, the places or the 3D switch: taking it away leaves the map as it was.
+// A third to fifth variable (store more) stand in the left panel only (ui/more.js) and never touch the map; the rules for them
+// are here because they follow those of the second: they need it, are never one of the two, and go when it goes.
 import '../whole.js';
 import { lensOf, lens2Of, seriesById, yearLabel } from '../lens.js';
 import { unit } from '../data/units.js';
@@ -23,10 +25,28 @@ const phone = () => window.matchMedia('(max-width: 820px)').matches;
 const $ = (s) => document.querySelector(s);
 
 /** Without a second variable. */
-export const NO_SECOND = { var2: '', year2: null, view2: 'maps' };
+export const NO_SECOND = { var2: '', year2: null, view2: 'maps', more: [] };
+/** Beside the two on the map: at most so many more. */
+export const MOST_MORE = 3;
 
 /** Can this variable be the second one: a number for every hexagon (not a category, not a figure of whole seats only)? */
 export const canSecond = (s) => !!s && s.type !== 'categorical' && !s.unit_levels && Object.values(s.res_years || {}).some((y) => y.length);
+/** The store's `more` ('id' or 'id:year' each) as it may stand beside the two on the map: only variables that can be the second one, none
+ *  twice, none of the two, a year only where the variable has it. The list itself when nothing is wrong with it. */
+export function fitMore(st) {
+  if (!st.var2) return NO_SECOND.more;
+  const seen = new Set([st.var, st.var2]);
+  const out = [];
+  for (const x of st.more) {
+    const [id, y] = x.split(':');
+    const s = seriesById(id);
+    if (seen.has(id) || !canSecond(s) || out.length === MOST_MORE) continue;
+    seen.add(id);
+    out.push(y && !s.years?.includes(+y) ? id : x);
+  }
+  return out.join() === st.more.join() ? st.more : out;
+}
+export const moreEntry = (id, year) => (year == null ? id : `${id}:${year}`);
 /** '' | 'maps' | 'height': how the map shows a second variable. */
 export const twoMode = (st) => (!st.var2 || lensOf(st).none || !lens2Of(st) ? '' : st.view2 === 'height' && canSecond(seriesById(st.var2)) ? 'height' : 'maps');
 /** Do the hexagons stand up: for the height of the second variable, else for the 3D switch. */
@@ -47,7 +67,7 @@ export function initTwo(ctx, main) {
   CTX = ctx;
   H = main;
   const { S } = ctx;
-  ctx.two = { padding, choose, remove, drawn, tool3d, start: (view) => arrange(S.get(), view), barHere, inPicture };
+  ctx.two = { padding, choose, remove, addMore, drawn, tool3d, start: (view) => arrange(S.get(), view), barHere, inPicture };
   for (const k of ['A', 'B']) {
     const el = document.createElement('div');
     el.className = `two-cap two-cap-${k.toLowerCase()}`;
@@ -55,52 +75,83 @@ export function initTwo(ctx, main) {
     el.hidden = true;
     $('#stage').append(el);
   }
-  S.on(['var', 'var2', 'compare'], tidy);
+  S.on(['var', 'var2', 'compare', 'more'], tidy);
   S.on(['var', 'var2', 'view2', 'compare'], arrange);
-  S.on(['year'], (st, prev) => { // both show the same year: they go on together where the second has that year
-    if (st.var2 && st.var === prev.var && st.var2 === prev.var2 && st.year2 === prev.year2 && lens2Of(st)?.year === lensOf(prev).year && seriesById(st.var2).years.includes(st.year)) S.set({ year2: st.year });
+  S.on(['year'], (st, prev) => { // they show the same year: they go on together where the others have that year
+    if (!st.var2 || st.var !== prev.var || st.var2 !== prev.var2) return;
+    const was = lensOf(prev).year;
+    if (st.year2 === prev.year2 && lens2Of(st)?.year === was && seriesById(st.var2).years.includes(st.year)) S.set({ year2: st.year });
+    if (st.more !== prev.more || !st.more.length) return;
+    const more = st.more.map((x) => { const [id, y] = x.split(':'); return y && +y === was && seriesById(id)?.years.includes(st.year) ? moreEntry(id, st.year) : x; });
+    if (more.join() !== st.more.join()) S.set({ more });
   });
   S.on(['sel', 'var'], () => setTimeout(sameElection)); // once the bar has gone to the state in view (poc/index.js)
   S.on(['measuring'], () => { if (ctx.view.twin) ruler(ctx.view.twin); });
 }
 
-/** Choose (or change) the second variable: it opens as two maps, in the year the first one shows where it has that year. */
+/** The year in which a variable comes beside the first one: the same where it has that year. */
+function yearBeside(st, id) {
+  const y = lensOf(st).year;
+  return (seriesById(id).years || []).includes(y) ? y : lensOf(st, { var: id, year: null }).year;
+}
+/** Choose (or change) the second variable: it opens as two maps. */
 export function choose(id) {
   const { S } = CTX;
   const st = S.get();
-  const s = seriesById(id);
-  if (!canSecond(s) || id === st.var) return;
-  const y = lensOf(st).year;
-  S.set({ var2: id, year2: (s.years || []).includes(y) ? y : lensOf(st, { var: id, year: null }).year, compare: null, ...(st.var2 ? {} : { view2: 'maps' }) });
+  if (!canSecond(seriesById(id)) || id === st.var) return;
+  S.set({ var2: id, year2: yearBeside(st, id), compare: null, ...(st.var2 ? {} : { view2: 'maps' }) });
+}
+/** One more variable for the left panel, after those that are there. */
+function addMore(id) {
+  const { S } = CTX;
+  const st = S.get();
+  if (!st.var2 || !canSecond(seriesById(id))) return;
+  const more = fitMore({ ...st, more: [...st.more, moreEntry(id, yearBeside(st, id))] });
+  if (more.join() !== st.more.join()) S.set({ more });
 }
 export function remove() { CTX.S.set(NO_SECOND); }
 /** The 3D button while there is a second variable: two maps, or height. */
 function tool3d(st) { CTX.S.set({ view2: st.view2 === 'height' ? 'maps' : 'height' }); }
 
-/** The second variable goes with the first, trades places with it, and gives way to the swipe. */
+/** The second variable goes with the first, trades places with it, and gives way to the swipe; those of the panel go with the second. */
 function tidy(st, prev) {
-  if (!st.var2) return;
   const { S, act } = CTX;
+  if (!st.var2) { if (st.more.length) S.set({ more: NO_SECOND.more }); return; }
   if (st.compare) { S.set(prev.compare ? { compare: null } : NO_SECOND); return; }
   if (lensOf(st).none) { S.set(NO_SECOND); return; }
-  if (st.var !== st.var2) return;
+  if (st.var !== st.var2) { const more = fitMore(st); if (more !== st.more) S.set({ more }); return; }
   if (st.var !== prev.var && canSecond(seriesById(prev.var))) { S.set({ var2: prev.var, year2: lensOf(prev).year }); return; }
   S.set(NO_SECOND);
   if (st.var !== prev.var) act.toast('Both would be the same variable now, so one map is left', { ttl: 4000 });
 }
 
-/** Another state in view: an election measure of the state before goes on as the same measure there, where it has one. */
+/** Another state in view: an election measure of the state before goes on as the same measure there. Where there is none, the second
+ *  variable stays (its map says that it has nothing here); one of the panel goes. */
 function sameElection() {
   const st = CTX.S.get();
-  const s = seriesById(st.var2);
   const M = model();
-  if (!s?.states || s.nation || !M?.state || s.states.includes(M.state.key)) return;
-  const own = /^[a-z]{2}_([ag]e|vs)_/.exec(s.id);
-  if (!own) return;
-  const next = (M.prefixes[own[1] === 'ge' ? 'ge' : 'ae'] || []).map((p) => seriesById(p + s.id.slice(own[0].length))).find((x) => canSecond(x) && x.id !== st.var);
-  if (!next) return;
-  const y = lens2Of(st).year;
-  CTX.S.set({ var2: next.id, year2: [...next.years].sort((a, b) => Math.abs(a - y) - Math.abs(b - y))[0] ?? null });
+  if (!st.var2 || !M?.state) return;
+  const there = (id, year, taken) => { // {id, year}: itself where it needs no other; null: none
+    const s = seriesById(id);
+    if (!s?.states || s.nation || s.states.includes(M.state.key)) return { id, year };
+    const own = /^[a-z]{2}_([ag]e|vs)_/.exec(id);
+    const next = own && (M.prefixes[own[1] === 'ge' ? 'ge' : 'ae'] || []).map((p) => seriesById(p + id.slice(own[0].length))).find((x) => canSecond(x) && !taken.includes(x.id));
+    return next ? { id: next.id, year: [...next.years].sort((a, b) => Math.abs(a - year) - Math.abs(b - year))[0] ?? null } : null;
+  };
+  const patch = {};
+  const two = there(st.var2, lens2Of(st)?.year, [st.var]) || { id: st.var2 };
+  if (two.id !== st.var2) Object.assign(patch, { var2: two.id, year2: two.year });
+  const taken = [st.var, two.id];
+  const more = [];
+  for (const x of st.more) {
+    const [id, y] = x.split(':');
+    const to = there(id, y ? +y : lensOf(st, { var: id, year: null }).year, taken);
+    if (!to || taken.includes(to.id)) continue;
+    taken.push(to.id);
+    more.push(to.id === id ? x : moreEntry(to.id, to.year));
+  }
+  if (more.join() !== st.more.join()) patch.more = more;
+  if (Object.keys(patch).length) CTX.S.set(patch);
 }
 
 // ---- where the maps lie and what they show -------------------------------------------------------------------

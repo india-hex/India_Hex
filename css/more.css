@@ -1,0 +1,80 @@
+/* A third to fifth variable in the left panel (ui/more.js) */
+.rel-more:not(:empty) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.more-add { padding: 8px 12px; border: 1px dashed var(--ink-3); border-radius: var(--r-ctl); font-size: 14px; font-weight: 500; color: var(--ink); }
+.more-add:hover, .more-add[aria-expanded="true"] { border-style: solid; border-color: var(--accent); background: var(--paper-2); }
+.more-hint { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+
+/* the extra variables, a row each; the one with a filled dot colours the chart */
+.more-l { list-style: none; margin: 0 0 8px; padding: 0; }
+.more-v { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.more-n { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 5px 4px 5px 0; border-radius: var(--r-ctl); text-align: left; font-size: 14.5px; line-height: 1.3; color: var(--ink-2); }
+.more-n > span { min-width: 0; overflow-wrap: anywhere; }
+.more-n:hover { color: var(--accent-ink); }
+.more-v.on .more-n { font-weight: 600; color: var(--ink); }
+.more-d { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--ink-3); border-radius: 50%; }
+.more-v.on:not(.no) .more-d { border-color: transparent; background: var(--dot, var(--ink-3)) border-box; }
+.more-y { flex: none; max-width: 112px; padding: 4px 6px; border: 1px solid var(--hair-2); border-radius: var(--r-ctl); background: var(--paper); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.more-y1 { flex: none; padding: 0 4px; font-size: 13px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.more-x { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-3); }
+.more-x:hover { background: var(--paper-2); color: var(--ink); }
+.more-x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
+/* what the dots' colours mean */
+.mz { font-size: 13px; line-height: 1.4; color: var(--ink-3); }
+.mz-n b { font-weight: 500; color: var(--ink); }
+.mz-r { display: flex; gap: 2px; margin-top: 5px; }
+.mz-r i { flex: 1; height: 9px; }
+.mz-r i:first-child { border-radius: 3px 0 0 3px; } .mz-r i:last-child { border-radius: 0 3px 3px 0; } .mz-r i:only-child { border-radius: 3px; }
+.mz i { background: var(--l); }
+[data-theme="dark"] .mz i { background: var(--d); }
+.mz-t { position: relative; height: 17px; margin-top: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mz-t span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.mz-t .s { transform: none; } .mz-t .e { transform: translateX(-100%); }
+.mz-0 { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-size: 12.5px; }
+.mz-0 i { width: 9px; height: 9px; border-radius: 50%; }
+
+/* does the relation hold with the third one: a sentence, and the number where it is low, middle and high */
+.more-by { margin-top: 12px; }
+.more-by:empty { min-height: 118px; }
+.more-say { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); }
+.more-gh { margin: 10px 0 2px; font-size: 12.5px; color: var(--ink-3); }
+.more-gs { list-style: none; margin: 0; padding: 0; }
+.more-g { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(64px, 22%); align-items: center; column-gap: 8px; min-height: 26px; padding: 3px 0; font-size: 13.5px; line-height: 1.3; }
+.more-g b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.more-gl { color: var(--ink-2); }
+.more-g.none { grid-template-columns: minmax(0, 1fr) auto; } /* words in place of a number */
+.more-gx { max-width: 170px; text-align: right; color: var(--ink-3); font-size: 12.5px; }
+.more-gb { position: relative; height: 8px; border-radius: var(--r-bar); background: var(--paper-3); }
+.more-gb::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--ink-3); }
+.more-gb i { position: absolute; top: 0; bottom: 0; background: var(--ink-2); }
+.more-g.quiet b { font-weight: 400; color: var(--ink-3); }
+.more-g.quiet .more-gb i { background: var(--ink-3); opacity: .6; }
+
+/* every pair: names in the rows, their numbers over the columns */
+.more-h { margin: 18px 0 4px; font: 600 14.5px/1.35 var(--body); }
+.more-t { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; }
+.more-t th { font-weight: 400; font-size: 13px; line-height: 1.3; color: var(--ink-2); }
+.more-t thead th { padding: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--ink-3); text-align: center; width: 42px; }
+.more-t tbody th { padding: 3px 6px 3px 0; text-align: left; vertical-align: middle; }
+.more-t tbody th > span { display: inline-block; vertical-align: top; width: calc(100% - 17px); overflow-wrap: break-word; }
+.more-t th i { display: inline-block; width: 15px; margin-right: 2px; font-style: normal; font-size: 12px; font-weight: 600; line-height: 17px; color: var(--ink-3); }
+.more-t th small { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.more-t td { padding: 0; }
+.more-t td button { display: block; width: 100%; min-height: 32px; border-radius: var(--r-bar); background: var(--l, var(--paper-2)); color: var(--lt, var(--ink-3)); font-size: 13px; font-weight: 600; text-align: center; }
+[data-theme="dark"] .more-t td button { background: var(--d, var(--paper-2)); color: var(--dt, var(--ink-3)); }
+.more-t td button:hover { box-shadow: 0 0 0 2px var(--accent); }
+/* linked by the way they are made: a dotted edge inside, and under the table what it means */
+.more-t td button.made { outline: 1.5px dotted currentColor; outline-offset: -2px; }
+.more-t td button.made:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.more-made { display: block; }
+.more-made i { display: inline-block; width: 16px; height: 11px; margin-right: 7px; border: 1.5px dotted currentColor; border-radius: 3px; vertical-align: -1px; }
+.more-t td button[aria-current] { box-shadow: 0 0 0 1.5px var(--ink); }
+
+@media (max-width: 820px) {
+  .more-add { min-height: 44px; padding: 8px 16px; }
+  .more-v { min-height: 44px; }
+  .more-n { align-self: stretch; }
+  .more-x { width: 40px; height: 40px; }
+  .more-y { min-height: 36px; font-size: 16px; font-weight: 500; } /* no zoom on focus (iOS) */
+  .more-t td button { min-height: 40px; }
+}

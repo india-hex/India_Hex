@@ -90,6 +90,10 @@ export function lensOf(st, over = {}) {
 /** The second variable of the map (store var2, year2), as a lens; null without one. */
 export const lens2Of = (st) => (st.var2 && BY_ID.has(st.var2) ? lensOf(st, { var: st.var2, year: st.year2, mode: 'value', density: false }) : null);
 
+/** The third to fifth variable (store more: 'id' or 'id:year'), as lenses; they are never on the map. Only beside a second variable. */
+export const moreOf = (st) => (!st.var2 ? [] : (st.more || []).map((x) => x.split(':')).filter(([id]) => BY_ID.has(id) && id !== st.var && id !== st.var2)
+  .map(([id, y]) => lensOf(st, { var: id, year: y ? +y : null, mode: 'value', density: false })));
+
 /** Resolutions at which every year this lens needs is published. */
 export function resAvailable(lens, res) {
   if (lens.none) return true;

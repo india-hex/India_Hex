@@ -4,7 +4,8 @@
 //   the legend     India's own legend element (#legend), moved in here
 //   the years      large steps: the elections of each house under its name (VS, LS), or the variable's own years
 //   the view       Seats | Vote share | Swing and a party (elections), else Value | Change
-// Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself.
+// Every list opens upward in a fixed layer above everything (#pocPop), scrolling inside itself. The list for a third variable opens
+// from a button in the left panel (ui/more.js), wherever that has scrolled to: upward, downward or beside it.
 // It reads the store, so whatever put a variable on the map (explorer, topic cards, search, stories) shows here,
 // and writes to it the same way the explorer does.
 import { lensOf, lens2Of, seriesById, familyOf, yearLabel, markOf } from '../lens.js';
@@ -65,6 +66,7 @@ function lead(e, party) {
 
 export function initBar(ctx) {
   CTX = ctx;
+  ctx.poc.swingComing = swingComing;
   resetPref();
   initVarList({ ctx, openPop, closePop, pref });
   el = document.createElement('section');
@@ -105,7 +107,7 @@ export function initBar(ctx) {
     else if (e.target.dataset?.pbFrom != null) ctx.S.set({ from: +e.target.value });
     else if (e.target.dataset?.pbYear2 != null) ctx.S.set({ year2: +e.target.value });
   });
-  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick, draw: render, second: secondLine, short: (on) => fold(on || folded()) };
+  ctx.poc.bar = { apply, setElection, pref, lead, peek, pick, draw: render, second: secondLine, short: (on) => fold(on || folded()), third: (b) => (POP?.dataset.kind === 'var3' ? closePop() : openVarList(b, 'var3')) };
   // the map style and its labels: one compact chooser in the bottom-left corner (India's switch stays, hidden, and
   // does the work)
   const bm = document.createElement('button');
@@ -189,7 +191,7 @@ function onClick(e) {
   const M = model();
   const k = b.dataset.pb;
   const lens = lensOf(CTX.S.get());
-  if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, true); } else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
+  if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, 'var2'); } else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
   else if (k === 'off2') { CTX.two.remove(); requestAnimationFrame(() => el.querySelector('#pocVar2Btn')?.focus({ preventScroll: true })); }
   else if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
@@ -248,7 +250,7 @@ function bmList(anchor) {
 
 // ---- lists: one fixed layer above everything, opening upward from their button -----------------------------
 let POP = null;
-const OPENER = { var: '#pocVarBtn', var2: '#pocVar2Btn', party: '.pb-party', bm: '#pocBm' };
+const OPENER = { var: '#pocVarBtn', var2: '#pocVar2Btn', var3: '.more-add', party: '.pb-party', bm: '#pocBm' };
 /** Close the open list; `back`: the keyboard returns to the button that opened it. */
 function closePop(back = false) {
   if (!POP) return;
@@ -262,8 +264,8 @@ function closePop(back = false) {
 function openPop(anchor, kind, html) {
   closePop();
   const p = document.createElement('div');
-  const vars = kind === 'var' || kind === 'var2';
-  p.className = `poc-pop poc-pop-${vars ? 'var' : kind}${kind === 'var2' ? ' is-second' : ''}`;
+  const vars = kind.startsWith('var');
+  p.className = `poc-pop poc-pop-${vars ? 'var' : kind}${vars && kind !== 'var' ? ' is-second' : ''}`; // is-second: with a title
   p.id = 'pocPop';
   p.dataset.kind = kind;
   p.innerHTML = html;
@@ -279,12 +281,33 @@ function openPop(anchor, kind, html) {
     p.before(scrim);
     return p;
   }
+  if (kind === 'var3') { putBeside(p, r); return p; }
   // the list of variables keeps one height while its headings open and close, so nothing under the pointer jumps
   if (vars) p.style.height = `${Math.max(240, Math.min(640, window.innerHeight * 0.76, r.top - 14))}px`;
   else p.style.maxHeight = `${Math.max(160, Math.min(window.innerHeight * 0.6, r.top - 14))}px`;
   p.style.bottom = `${Math.round(window.innerHeight - r.top + 6)}px`;
   p.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - p.offsetWidth - 8, kind === 'party' ? r.right - p.offsetWidth : r.left)))}px`;
   return p;
+}
+
+/** A list whose button (r) can stand anywhere: above it, else below it, where there is room for a useful height; else on its right,
+ *  as high as the window allows; else on the larger side. Always inside the window, and never over the button. */
+function putBeside(p, r) {
+  const W = window.innerWidth; const H = window.innerHeight;
+  const EDGE = 8; const GAP = 6;
+  const want = Math.min(640, H * 0.76);
+  const up = r.top - GAP - EDGE; const down = H - r.bottom - GAP - EDGE;
+  const some = Math.min(want, 400);
+  const w = p.offsetWidth;
+  const put = (left, top, h, from) => {
+    Object.assign(p.style, { left: `${Math.round(Math.max(EDGE, Math.min(W - w - EDGE, left)))}px`, top: `${Math.round(top)}px`, height: `${Math.floor(h)}px`, transformOrigin: from });
+  };
+  const above = () => { const h = Math.min(want, up); put(r.left, r.top - GAP - h, h, '0 100%'); };
+  const below = () => put(r.left, r.bottom + GAP, Math.min(want, down), '0 0');
+  if (up >= some) above();
+  else if (down >= some) below();
+  else if (W - r.right - GAP - EDGE >= w) { const h = Math.min(want, H - 2 * EDGE); put(r.right + GAP, Math.max(EDGE, Math.min(H - EDGE - h, r.top + r.height / 2 - h / 2)), h, '0 50%'); }
+  else if (up >= down) above(); else below();
 }
 
 function partyList(anchor) {
@@ -385,6 +408,27 @@ function secondLine() {
 /** An election by its full name: "Vidhan Sabha 2023". */
 const nameOf = (e) => `${HOUSE[e.house].name} ${e.year}`;
 
+// ---- a swing: the seats the party did not contest both times --------------------------------------------------------
+// There a hexagon's 0.0 is no swing: the relation block (ui/relation.js) leaves it out, and the map's hover text says so. Which seats they are
+// is read from the results of both elections (politics.js): asked for here, once for each election and party; then map and panel are drawn again.
+const asked = new Map();   // election and party -> true while it is on its way, false once nothing more comes
+const swingId = ({ e, party }) => `${e.key}|${party}`;
+async function swingSeats(r) {
+  const k = swingId(r);
+  if (CTX.poc.swingReady?.(r.e, r.party) || asked.has(k)) return;
+  asked.set(k, true);
+  await null;              // a page opened with a swing: politics.js starts right after the first drawing of this bar
+  await CTX.poc.prepareSwing?.(r.e, r.party).catch((e) => console.error(e));
+  asked.set(k, false);
+  CTX.repaint();
+  CTX.poc.renderPanel?.();
+}
+/** Is a lens a swing whose list of seats is still on its way? */
+function swingComing(lens) {
+  const r = readLens(lens);
+  return r?.view === 'swing' && !CTX.poc.swingReady?.(r.e, r.party) && asked.get(swingId(r)) !== false;
+}
+
 export function render() {
   if (!el) return;
   const M = model();
@@ -392,7 +436,7 @@ export function render() {
   const lens = lensOf(st);
   const r = readLens(lens);
   if (r) { pref.e = r.e; if (r.party) pref.party = r.party; pref.view = r.view || null; }
-  if (r?.view === 'swing' && !CTX.poc.swingReady?.(r.e, r.party)) CTX.poc.prepareSwing?.(r.e, r.party).then(() => CTX.repaint());
+  if (r?.view === 'swing') swingSeats(r);
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
   el.classList.toggle('is-none', lens.none);

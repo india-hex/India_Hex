@@ -19,7 +19,8 @@ import { rampFor, scaleFromValues, scaleFromBreaks, colourOf, position, rgba, fm
 import { initPanel, renderPanel } from './ui/panel.js';
 import { initCompare } from './ui/compare.js';
 import { initRelation } from './ui/relation.js';
-import { initTwo, pair, raise, twoMode, standsUp, whyFlat, canSecond, called, NO_SECOND, tallest } from './map/two.js';
+import { initMore } from './ui/more.js';
+import { initTwo, pair, raise, twoMode, standsUp, whyFlat, canSecond, called, NO_SECOND, fitMore, tallest } from './map/two.js';
 import { initControls, renderLens, updateLegend, renderTimeline, defaultCompareValue } from './ui/controls.js';
 import { initSearch } from './ui/search.js';
 import { initPrefetch } from './prefetch.js';
@@ -67,7 +68,7 @@ const DEFAULTS = {
   basemap: D.basemap, overlays: D.overlays || [], var: D.variable || 'none', year: null, mode: 'value', from: null,
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
-  each: false, var2: '', year2: null, view2: 'maps', // places compared one by one (ui/compare.js); a second variable (map/two.js)
+  each: false, ...NO_SECOND, // places compared one by one (ui/compare.js); a second variable, and more of them in the panel (map/two.js)
 };
 let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
 const hash = sanitize(knownLayers(readHash()));
@@ -79,12 +80,13 @@ const hash = sanitize(knownLayers(readHash()));
  */
 function knownLayers(h) {
   const out = { ...h };
-  const here = (id) => {
+  const here = (id, panel = false) => { // panel: a third variable, never on the map
     if (id === 'none' || seriesById(id)) return id;
     const same = cfg.variables.find((s) => s.aka?.includes(id));
     if (same) return same.id;
     const next = seriesById(cfg.replaced?.[id]);
-    linkNote ||= next ? `The map layer in this link is no longer in the ${SCOPE.name} data. The map shows “${next.label}” instead.`
+    if (panel) linkNote ||= `The third variable in this link is not in the ${SCOPE.name} data${next ? `. “${next.label}” is shown instead.` : ', so it is left out.'}`;
+    else linkNote ||= next ? `The map layer in this link is no longer in the ${SCOPE.name} data. The map shows “${next.label}” instead.`
       : `The map layer in this link is not in the ${SCOPE.name} data. Pick another one from the list of variables.`;
     return next?.id || null;
   };
@@ -94,7 +96,8 @@ function knownLayers(h) {
     delete out.compare;
     if (id && id !== 'none' && !out.var2) Object.assign(out, out.var && out.var !== 'none' ? { var2: id } : { var: id });
   }
-  if (out.var2 && !(out.var2 = here(out.var2))) for (const k of ['var2', 'year2', 'view2']) delete out[k];
+  if (out.var2 && !(out.var2 = here(out.var2))) for (const k of ['var2', 'year2', 'view2', 'more']) delete out[k];
+  if (out.more) out.more = out.more.map((x) => { const [id, y] = x.split(':'); const to = here(id, true); return to && (y ? `${to}:${y}` : to); }).filter(Boolean);
   return out;
 }
 
@@ -129,6 +132,7 @@ function sanitize(h) {
   };
   const out = { ...h };
   for (const [k, test] of Object.entries(ok)) if (k in out && !test(out[k])) delete out[k];
+  if (out.more) out.more = out.var2 ? fitMore(out) : [];
   if (out.overlays) out.overlays = out.overlays.filter((o) => cfg.overlays.groups?.[o] || cfg.overlays.raster?.[o]);
   return out;
 }
@@ -1547,6 +1551,7 @@ initControls(ctx);
 initPanels(ctx);
 initCompare(ctx);
 initRelation(ctx);
+initMore(ctx);
 initTwo(ctx, { second: setCompare, home: HOME, padding });
 initSearch(ctx);
 initStatusBar(ctx);

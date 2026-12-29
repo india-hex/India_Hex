@@ -52,6 +52,8 @@ const HASH_KEYS = {
   hexes: 'xs', adding: 'ad',
   // several places each on its own (ui/compare.js); a second variable, its year, and how the map shows it: 'maps' | 'height' (map/two.js)
   each: 'ea', var2: 'v2', year2: 'y2', view2: 'w2',
+  // a third to fifth variable, only in the panel: 'id' or 'id:year' each, the first one colours the dots (ui/more.js)
+  more: 'v3',
   // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
   env: 'e',
 };
@@ -62,7 +64,7 @@ const enc = {
   compare: (v) => (v ? `${v.kind}:${v.value}` : ''),
   view: (v) => (v ? v.join('/') : ''),
   booth: (v) => (v ? `${v.el}:${v.k}${v.id}:${v.ac}` : ''),
-  lines: (v) => v.join(','), hexes: (v) => v.join(','),
+  lines: (v) => v.join(','), hexes: (v) => v.join(','), more: (v) => v.join(','),
   lw: (v) => Object.entries(v || {}).filter(([, x]) => x !== 1).map(([l, x]) => `${l}:${x}`).join(','),
 };
 const dec = {
@@ -74,7 +76,7 @@ const dec = {
   density: (s) => s === '1', threeD: (s) => s === '1', fp: (s) => s === '1', hexNames: (s) => s === '1',
   view: (s) => s.split('/').map(Number),
   booth: (s) => { const m = /^([a-z]{2}_[a-z]{2}\d{4}):([bc])(\d+):(\d+)$/.exec(s); return m ? { el: m[1], k: m[2], id: +m[3], ac: +m[4] } : null; },
-  lines: (s) => (s ? s.split(',') : []), hexes: (s) => (s ? s.split(',') : []),
+  lines: (s) => (s ? s.split(',') : []), hexes: (s) => (s ? s.split(',') : []), more: (s) => (s ? s.split(',') : []),
   lw: (s) => Object.fromEntries(s.split(',').map((p) => p.split(':')).filter(([l, x]) => l && Number.isFinite(+x)).map(([l, x]) => [l, +x])),
 };
 

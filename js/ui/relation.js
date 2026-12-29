@@ -1,10 +1,12 @@
 /* global maplibregl, h3 */
-// Two variables on show: how they go together, in the left panel (a sentence, one dot per hexagon or seat, the number).
+// Two variables on show: how they go together, in the left panel: a heading with the number, a small scale, a sentence, a few facts in plain
+// words (the gap, how often it holds, the wider area, the exceptions), one dot per hexagon or seat, and a third variable (ui/more.js).
 //
 // relationBlock() returns an empty frame; what goes into it (NODE) is built once per question and put into the new frame each
 // time the panel is drawn, so nothing flickers and a dot pointed at stays marked. The numbers and the words: data/relate.js.
 // What is measured: the hexagons the map draws (ctx.cs), inside the chosen places; without hexagons, or when one of the
 // two variables has none, the seats, districts or states, by their own values.
+// The wider area takes long to look through: it is asked for when the block stands, and its line keeps its place until then.
 import '../whole.js';
 import { esc, escName, fmtValue, legendNums, rampFor } from '../scales.js';
 import { lensOf, lens2Of, hexValues, unitValues, resAvailable } from '../lens.js';
@@ -13,11 +15,15 @@ import { SCOPE } from '../data/env.js';
 import { comparing, placesOf } from '../data/places.js';
 import { renderPanel } from './panel.js';
 import { namesOfState, nameNow, loadNames } from '../data/hexnames.js';
-import { FEW, relation, spread, byCategory, alike, tagOf, sentence, remarks, strength, shown, wordsOf, HEADS, axisOf, dotColour } from '../data/relate.js';
+import { FEW, relation, spread, byCategory, alike, tagOf, sentence, remarks, expected, level, num, shown, wordsOf, HEADS, axisOf, dotColour,
+  facts, gapWords, pairWords, chanceWords, widerWords, resting } from '../data/relate.js';
+import { wider } from '../data/wider.js';
+import { thirdFor, drawMore, stopMore } from './more.js';
 
 let CTX = null;
 const DOTS = 1500;    // up to this many every dot is drawn
 const SOME = 4000;    // above it: this many, spread evenly over the area
+const ODD = 3;        // exceptions named
 const MOST = 6;       // places compared with a colour each
 // One colour and one shape per place, so that no two are told apart by colour alone; for the dark and the light interface
 const PLACE = { dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef'], light: ['#257de0', '#f47230', '#00a383', '#c98a00', '#e0609a', '#6a4ce2'] };
@@ -28,7 +34,7 @@ const isPlace = (u) => !u.nod;
 
 export function initRelation(ctx) {
   CTX = ctx;
-  ctx.S.on(['var2', 'year2'], () => renderPanel());
+  ctx.S.on(['var2', 'year2', 'more'], () => renderPanel());
   ctx.S.on(['theme'], () => setTimeout(() => NODE?.paint(), 0));
   wireMap(ctx.view.map);
 }
@@ -36,7 +42,8 @@ export function initRelation(ctx) {
 // ---- which question, and its answer ------------------------------------------------------------------------------
 let tok = 0;
 let LATEST = Promise.resolve('');
-let ANSWER = null;    // {key, cs, a: the answer}: kept while nothing it depends on changes
+let ANSWER = null;    // {key, cs, a: the answer, f: the facts, z: the third variable, wide: the wider area}: kept while nothing it depends on changes
+let ASKED = null;     // {key, cs, p}: the one being worked out: a panel drawn again meanwhile waits for the same one
 let NODE = null;      // what stands in the panel: {el, key, paint(), mark(dot), ...}
 let height = 420;     // of the last one: the frame of the next is as high while it is worked out
 let opened = null;    // the tab that was open before a second variable opened this one
@@ -44,7 +51,8 @@ let opened = null;    // the tab that was open before a second variable opened t
 /** The block for the variable on the map and the second one (store var2); '' without a second variable. */
 export function relationBlock(st, lens) {
   const t = ++tok;
-  const mine = answer(st, lens, () => t === tok).then((html) => (t === tok ? html : LATEST)); // an older request gives what the newest one gives
+  const mine = answer(st, lens, () => t === tok).then((html) => (t === tok ? html : LATEST), // an older request gives what the newest one gives
+    (e) => { if (e !== GONE || t === tok) throw e; return LATEST; });
   LATEST = mine;
   return mine;
 }
@@ -52,13 +60,14 @@ export function relationBlock(st, lens) {
 async function answer(st, lens, newest) {
   const lens2 = CTX && !lens.none ? lens2Of(st) : null;
   showTab(!!lens2);
-  if (!lens2) { drop(); return ''; }
+  if (!lens2) { ASKED = null; drop(); return ''; }
   if (CTX.cview) wireMap(CTX.cview.map);
-  if (waiting(st)) return frame('<div class="ph" aria-hidden="true"><i></i><i></i></div>');
+  if (waiting(st) || seatsComing(lens)) { ASKED = null; return frame('<div class="ph" aria-hidden="true"><i></i><i></i></div>'); }
   const q = await question(st, lens, lens2);
-  const places = comparing(st) ? await placesOf(st) : [];
+  const [places, z] = await Promise.all([comparing(st) ? placesOf(st) : [], numbers(q, lens, lens2) ? thirdFor(q, st).catch(() => null) : null]);
   if (!newest()) return ''; // asked again meanwhile: that one builds the block
-  const key = JSON.stringify([q.key, st.hexes.length ? st.hexes : st.hex, places.map((p) => p.k)]);
+  q.z = z;
+  const key = JSON.stringify([q.key, st.hexes.length ? st.hexes : st.hex, places.map((p) => p.k), st.more || []]);
   if (NODE?.key !== key || NODE.a !== q.a) { drop(); NODE = build(q, st, lens, lens2, places); NODE.key = key; NODE.a = q.a; }
   place();
   return frame('');
@@ -74,10 +83,11 @@ function place() {
     slot.replaceChildren(node.el);
     slot.style.minHeight = '';
     if (node.el.offsetHeight) height = node.el.offsetHeight;
+    node.later?.();
   };
   if (document.hidden) setTimeout(go, 0); else requestAnimationFrame(go);
 }
-function drop() { mapMark(null); NODE?.away(); NODE = null; }
+function drop() { mapMark(null); NODE?.away(); NODE = null; stopMore(); }
 
 /** The hexagons of another place are still on the map: the new ones come in a moment, and the panel is drawn again then. */
 function waiting(st) {
@@ -88,6 +98,17 @@ function waiting(st) {
   const mine = !(st.scope === 'view' || st.adding === 'hex');
   const of = /^\d\|(.*?)\|/.exec(cs.key || '')?.[1];
   return mine && !!of && of !== `${LEVEL_FIELD[st.sel.level]}${st.sel.ids ? st.sel.ids.join('.') : st.sel.id}`;
+}
+
+/** A swing leaves out the seats the party did not contest both times. Which ones they are comes a moment later (poc/bar.js), and the panel is
+ *  drawn again then; until that part of the website is there itself, nobody else knows. */
+let alone = 0;           // the timer that ends the wait for it, should it never come; then false
+function seatsComing(lens) {
+  if (lens.mode !== 'change' || lens.series.menu?.[0] !== 'Elections') return false;
+  if (CTX.poc) return !!CTX.poc.swingComing?.(lens);
+  if (!SCOPE.columns || alone === false) return false;
+  alone ||= setTimeout(() => { alone = false; if (!CTX.poc) renderPanel(); }, 15000);
+  return true;
 }
 
 /** A second variable opens the tab this block is on, also when the reader had chosen another (panel.js tabNow does the rest; an open
@@ -101,32 +122,61 @@ function showTab(on) {
 }
 
 const of = (l) => [l.id, l.year, l.mode, l.from, l.density];
+const GONE = new Error('a newer question');
+/** The pause for long work: once nobody asks for it any more, it ends there. */
+const pause = (live) => { const rest = resting(); return async () => { await rest(); if (!live()) throw GONE; }; };
 async function question(st, lens, lens2) {
   const { cs } = CTX;
   const hex = !!cs?.n && resAvailable(lens, cs.res) && resAvailable(lens2, cs.res);
   const level = hex ? '' : levelOf(st);
-  const key = JSON.stringify([of(lens), of(lens2), st.sel && [st.sel.level, st.sel.id], hex ? 'hex' : level]);
-  if (ANSWER && ANSWER.key === key && ANSWER.cs === (hex ? cs : null)) return ANSWER;
-  let q = hex ? await ofHexes(st, lens, lens2, cs) : null;
-  q ||= await ofUnits(st, lens, lens2, levelOf(st));
-  q.key = key;
-  q.a = await relation(q.x, q.y, q.inside);
-  if (lens.categorical !== lens2.categorical && q.a.n) await groups(q.a, lens, lens2);
-  if (!q.x.partial && !q.y.partial && (!cs || cs === CTX.cs)) ANSWER = q; // a file that did not load is asked for again
-  return q;
+  const key = JSON.stringify([of(lens), of(lens2), st.sel && [st.sel.level, st.sel.id], hex ? 'hex' : level, CTX.poc?.naAcs?.(lens)?.size ?? '']);
+  const from = hex ? cs : null;
+  if (ANSWER && ANSWER.key === key && ANSWER.cs === from) { ASKED = null; return ANSWER; }
+  if (ASKED && ASKED.key === key && ASKED.cs === from) return ASKED.p;
+  const mine = ASKED = { key, cs: from };          // the one before is asked for no more: it stops at its next pause
+  mine.p = work(st, lens, lens2, cs, hex, key, pause(() => ASKED === mine));
+  try {
+    const q = await mine.p;
+    // only the newest one is kept, and not one with a file that did not load: that is asked for again
+    if (ASKED === mine && !q.x.partial && !q.y.partial && (!cs || cs === CTX.cs)) ANSWER = q;
+    return q;
+  } finally { if (ASKED === mine) ASKED = null; }
 }
 
+async function work(st, lens, lens2, cs, hex, key, rest) {
+  let q = hex ? await ofHexes(st, lens, lens2, cs) : null;
+  q ||= await ofUnits(st, lens, lens2, levelOf(st));
+  await rest();
+  q.key = key;
+  q.a = await relation(q.x, q.y, q.inside, rest);
+  if (lens.categorical !== lens2.categorical && q.a.n) await groups(q.a, lens, lens2, rest);
+  if (numbers(q, lens, lens2) && q.a.rho != null) {
+    q.f = await facts(q.a, lens, lens2, rest);
+    if (q.cs) for (const i of q.f.odd.slice(0, ODD)) nameOfDot(q, i, () => {}); // on their way before they are shown
+  }
+  return q;
+}
+const same = (a, b) => a.id === b.id && a.year === b.year && a.mode === 'value' && !a.density;
+/** Two amounts with dots of their own: they have a chart, and mostly a number. */
+const numbers = (q, a, b) => !a.categorical && !b.categorical && !same(a, b) && q.a.n > 1;
+
+const BOTH = 'that the party contested both times';
 async function ofHexes(st, lens, lens2, cs) {
   const [x, y] = await Promise.all([hexValues(cs, lens), hexValues(cs, lens2)]);
   if (!x || !y) return null;
   const left = CTX.poc?.naAcs?.(lens);       // seats the map shows as without data
-  let inside = null;
-  if (st.sel || left) {
+  let inside = null; let out = 0;
+  if (st.sel || left?.size) {
     inside = new Uint8Array(cs.n).fill(1);
     if (st.sel) { const f = cs[LEVEL_FIELD[st.sel.level]]; const on = new Set(idsOf(st.sel)); const is = Uint8Array.from({ length: Math.max(...on) + 1 }, (_, i) => +on.has(i)); for (let i = 0; i < cs.n; i++) inside[i] = is[f[i]] || 0; }
-    if (left) for (let i = 0; i < cs.n; i++) if (left.has(cs.a[i])) inside[i] = 0;
+    if (left?.size) {                        // what is left are the seats the party contested both times, in the states of this election
+      const its = Uint8Array.from(units().state, (u) => +(!lens.states || lens.states.includes(u.key)));
+      for (let i = 0; i < cs.n; i++) if (inside[i] && (cs.a[i] < 0 || left.has(cs.a[i]) || !its[cs.s[i]])) { inside[i] = 0; out++; }
+    }
   }
-  return { cs, level: '', x, y, inside, what: `H${cs.res} hexagon`, many: `H${cs.res} hexagons`, where: st.sel ? `in ${isCombo(st.sel) ? 'the ' : ''}${unit(st.sel).name}` : 'on the map now' };
+  const name = st.sel && `${isCombo(st.sel) ? 'the ' : ''}${unit(st.sel).name}`;
+  const where = !out ? (name ? `in ${name}` : 'on the map now') : `in the seats ${name ? `of ${name}` : 'on the map'} ${BOTH}`;
+  return { cs, level: '', x, y, inside, out, what: `H${cs.res} hexagon`, many: `H${cs.res} hexagons`, where };
 }
 
 /** Which places are measured without hexagons: those the map draws; inside a seat or district its Vidhan Sabha seats. */
@@ -146,20 +196,21 @@ async function ofUnits(st, lens, lens2, first) {
     where = one ? `of ${stateName(unit(sel).st)}` : isCombo(sel) && sel.level === level ? 'chosen' : `in ${isCombo(sel) ? 'the ' : ''}${unit(sel).name}`;
   }
   const inside = new Uint8Array(U[level].length);
-  for (const u of xs) inside[u.id] = 1;
+  let out = 0;
+  for (const u of xs) if (CTX.poc?.naUnit?.(lens, level, u)) out++; else inside[u.id] = 1; // a swing: as with hexagons
   const none = () => new Float64Array(U[level].length).fill(NaN);
   // several places on show have a value of their own under a name (units.js): the list itself is all that is read here
-  return { cs: null, level, x: x || none(), y: y || none(), inside, what: ONE_OF[level], many: manyOf(level, xs.map((u) => u.id)), where };
+  return { cs: null, level, x: x || none(), y: y || none(), inside, out, what: ONE_OF[level], many: manyOf(level, xs.map((u) => u.id)), where: out ? `${where} ${BOTH}` : where };
 }
 
 /** One of the two is a category (leading party): what the other is where each leads. */
-async function groups(a, lens, lens2) {
+async function groups(a, lens, lens2, rest) {
   const first = lens.categorical;
   const num = first ? lens2 : lens;
   const [c, v, rk] = first ? [a.x, a.y, a.sy] : [a.y, a.x, a.sx];
-  a.by = await byCategory(c, v, rk);
+  a.by = await byCategory(c, v, rk, false, rest);
   a.mean = num.series.agg === 'sum' && a.by.slice(0, MOST).filter((g) => g.n >= FEW).every((g) => g.v === 0); // most hexagons have none: the middle one says nothing
-  if (a.mean) a.by = await byCategory(c, v, rk, true);
+  if (a.mean) a.by = await byCategory(c, v, rk, true, rest);
 }
 
 // ---- the block ------------------------------------------------------------------------------------------------------
@@ -167,11 +218,14 @@ const plural = (n, one, many) => `${n0(n)} ${n === 1 ? one : many}`;
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const unitOf = (lens) => (lens.unitLabel && !['people', 'places', 'POIs', 'votes', 'booths', 'electors'].includes(lens.unitLabel) ? `, ${lens.unitLabel}` : '');
 /** A value with its unit: "41%", "₹12,300/sqft", "18.2 nW/cm²/sr"; counted things need none. */
-const value = (v, lens) => { const u = unitOf(lens).slice(2); return `${fmtValue(v, lens)}${!u ? '' : u[0] === '₹' ? u.slice(1) : u[0] === '%' ? u : ` ${u}`}`; };
+const value = (v, lens) => {
+  const t = fmtValue(v, lens); const u = unitOf(lens).slice(2);
+  return !u || /(%|pp)$/.test(t) ? t : `${t}${u[0] === '₹' ? u.slice(1) : u[0] === '%' ? u : ` ${u}`}`; // a change in % or percentage points already says so
+};
 /** Both names; two that are called the same with their elections. */
 const titles = (a, b) => (alike(a, b) ? [a, b].map((l) => `${l.label.replace(/ \([^()]*\)$/, '')}, ${tagOf(l)}`) : [a.title, b.title]);
-/** A value in a sentence: only ₹ and % are named. */
-const short = (v, lens) => (/^[₹%]/.test(lens.unitLabel || '') ? value(v, lens) : fmtValue(v, lens));
+/** A value in a sentence or a small table: with its unit where that is short ("₹12,300/sqft", "2.5 m", not "18.2 nW/cm²/sr"). */
+const short = (v, lens) => (/^(₹.*|%|pp|k?m|km²|ha)$/.test(lens.unitLabel || '') ? value(v, lens) : fmtValue(v, lens));
 
 function build(q, st, lens, lens2, places) {
   const { a } = q;
@@ -179,34 +233,123 @@ function build(q, st, lens, lens2, places) {
   el.className = 'rel';
   el.setAttribute('aria-label', 'How the two variables go together');
   const cat = lens.categorical || lens2.categorical;
-  let head; let text; const small = [];
-  const twice = lens.id === lens2.id && lens.year === lens2.year && lens.mode === 'value' && !lens.density;
+  let head; let text; let number = false; let made = ''; const small = [];
+  const twice = same(lens, lens2);
   const have = a.n === a.all ? `All ${n0(a.n)} ${q.many} ${q.where} have both values.` : `${n0(a.n)} of the ${n0(a.all)} ${q.many} ${q.where} have both values.`;
   const dots = `Each dot is one ${q.what}.${a.n < FEW ? '' : ` ${have}`}`;
   if (twice) { head = 'The same variable twice'; text = 'Choose another second variable to see how two of them go together.'; }
+  else if (!a.all && q.out) { head = 'Nothing to compare here'; text = `The party did not contest ${st.sel && !isCombo(st.sel) && ['ac', 'pc'].includes(st.sel.level) ? unit(st.sel).name : 'any of the seats here'} both times, so there is no change to compare.`; }
   else if (!a.n) { head = 'Nothing to compare here'; text = a.all ? `None of the ${n0(a.all)} ${q.many} ${q.where} has both values.` : `There are no ${q.many} ${q.where} with values.`; }
   else if (cat) ({ head, text } = inCategories(q, lens, lens2));
   else if (a.n < FEW) { head = 'Too few places to say'; text = `Only ${plural(a.n, q.what, q.many)} ${q.where} ${a.n === 1 ? 'has' : 'have'} both values; at least ${FEW} are needed.${!q.cs && st.res === 'off' && [6, 7, 8].some((x) => resAvailable(lens, x) && resAvailable(lens2, x)) ? ' With hexagons on the map there are more dots.' : q.cs?.res < 8 && [lens, lens2].every((l) => resAvailable(l, q.cs.res + 1)) ? ` Smaller hexagons (H${q.cs.res + 1}) give more dots.` : ''}`; }
   else if (a.same) { head = 'No relation can be seen'; const w = wordsOf(a.same === 'x' ? lens : lens2); text = `${cap(w.s)} ${w.there || w.be === 'are' ? 'are' : 'is'} the same everywhere here.`; }
   else if (a.few) { head = 'Too few places to say'; const w = wordsOf(a.few === 'x' ? lens : lens2); const k = a.n - (a.few === 'x' ? a.sx : a.sy).zeros; text = `${cap(w.there ? `there are ${w.s}` : `${w.s} ${w.be} above 0`)} in only ${plural(k, q.what, q.many)} ${q.where}.`; }
-  else { head = HEADS[strength(a.rho)]; text = sentence(lens, lens2, a, short, q.many); }
-  const chart = !twice && !cat && a.n > 1;
+  else { number = true; head = HEADS[level(a)]; text = sentence(lens, lens2, a, short, q.many); el.dataset.k = level(a); }
+  const chart = numbers(q, lens, lens2);
   const name = titles(lens, lens2);
-  el.innerHTML = `<p class="rel-of"><b>${escName(name[0])}</b> and <b>${escName(name[1])}</b></p>
-    <h2 class="rel-h">${esc(head)}</h2><p class="rel-p">${escName(text)}</p>`;
-  if (!twice && a.n && cat) el.insertAdjacentHTML('beforeend', bars(q, lens, lens2));
-  const node = { el, q, paint() {}, mark() {}, away() {} };
-  if (chart) plot(node, st, lens, lens2, places, dots);
-  const cause = 'This shows a pattern, not a cause.';
-  if (!cat && a.rho != null && !twice) {
-    small.push(`<b class="rel-n">${shown(a.rho).toFixed(2).replace('-', '−')}</b> on a scale from −1 to +1${a.by ? `, ${esc(q.many)} with ${escName(wordsOf(a.by === 'x' ? lens : lens2).s)} against those without` : ''}. ${cause}`);
-    for (const r of remarks(lens, lens2, a.rho, [a.sx, a.sy].map((x) => x.zeros / a.n))) small.push(esc(r));
+  if (number) {
+    made = expected(lens, lens2, q.many);   // that the relation was to be expected stands right under the sentence; the other remarks are small print
+    small.push(...remarks(lens, lens2, a.rho, [a.sx, a.sy].map((x) => x.zeros / a.n)).filter((r) => r !== made).map(esc));
   }
-  if (cat && a.n && !twice) small.push(...(a.by ? [cause] : []), esc(have));
+  el.innerHTML = `<p class="rel-of"><b>${escName(name[0])}</b> and <b>${escName(name[1])}</b></p>
+    <div class="rel-top"><h2 class="rel-h">${esc(head)}</h2>${number ? `<b class="rel-n">${num(a.rho)}</b>` : ''}</div>
+    ${number ? scale(q, lens, lens2) : ''}<p class="rel-p">${escName(text)}</p>${made ? `<p class="rel-ex">${esc(made)}</p>` : ''}`;
+  if (!twice && a.n && cat) el.insertAdjacentHTML('beforeend', bars(q, lens, lens2));
+  const node = { el, q, paint() {}, mark() {}, show() {}, away() {} };
+  if (number && q.f) factList(node, st, lens, lens2);
+  if (chart) plot(node, st, lens, lens2, places, dots);
+  if (number && q.f?.odd.length) exceptions(node, st, lens, lens2); // under the chart, so that the chart is on the screen without scrolling
+  if (cat && a.n && !twice) small.push(...(a.by ? ['This shows a pattern, not a cause.'] : []), esc(have));
   const drawn = (node.note || []).map(esc);
-  if (!cat && !twice && a.both0 > a.n / 10) drawn.unshift(esc(`In ${n0((100 * a.both0) / a.n)}% of the ${q.many} both are 0 (the dot at the bottom left).`));
+  if (chart && a.both0 > a.n / 10) drawn.unshift(esc(`In ${n0((100 * a.both0) / a.n)}% of the ${q.many} both are 0 (the dot at the bottom left).`));
   for (const x of [small, drawn]) if (x.length) el.insertAdjacentHTML('beforeend', `<p class="rel-s">${x.join(' ')}</p>`);
+  if (!twice) {
+    const more = document.createElement('div');
+    more.className = 'rel-more';
+    el.append(more);
+    drawMore(more, q, st, lens, lens2);
+  }
   return node;
+}
+
+/** The number as a mark between −1 and +1; for the eye only, the number stands beside the heading. */
+function scale({ a, many }, lens, lens2) {
+  const at = 50 + 50 * shown(a.rho);
+  const of = a.by ? `, ${esc(many)} with ${escName(wordsOf(a.by === 'x' ? lens : lens2).s)} against those without` : '';
+  return `<div class="rel-scale" aria-hidden="true"><div class="rel-t"><i class="f" style="left:${Math.min(50, at)}%;width:${Math.abs(at - 50)}%"></i><i class="o"></i><i class="m" style="left:${at}%"></i></div><span>−1</span><span>0</span><span>+1</span></div>
+    <p class="rel-sc">scale −1 to +1${of} · a pattern, not a cause</p>`;
+}
+
+// ---- a few facts in plain words -----------------------------------------------------------------------------------
+const FACTS = { chance: 'Few places', gap: 'Size of the gap', pairs: 'How often it holds', wider: 'In the wider area' };
+
+/** A fact's sentence as html, with the number it is about in bold (which: what to look for). */
+const bold = (t, which) => escName(t).replace(which, '<b>$&</b>');
+const ofWider = (w, a, many) => bold(widerWords(a, w.r, w.name, many), /−?\d\.\d\d/);
+
+function factList(node, st, lens, lens2) {
+  const { q } = node; const { a, f, many } = q;
+  const say = {
+    chance: f.chance && escName(chanceWords(a, many)),
+    gap: f.gap && escName(gapWords(lens, lens2, f.gap, (v, l) => `\u0001${short(v, l)}\u0002`, many)).replace(/\u0001(.*?)\u0002/g, '<b>$1</b>'),
+    pairs: f.pairs && bold(pairWords(lens, lens2, a, f.pairs, q.what, many), /(more than )?\d+ of 100\b/),
+    wider: q.wide === undefined ? st.sel && 'Looking at the wider area…' : q.wide && ofWider(q.wide, a, many),
+  };
+  const ul = document.createElement('ul');
+  ul.className = 'rel-f';
+  ul.innerHTML = Object.keys(FACTS).filter((k) => say[k]).map((k) => `<li data-f="${k}"><b>${FACTS[k]}</b> <span>${say[k]}</span></li>`).join('');
+  if (!ul.childElementCount) return;
+  node.el.append(ul);
+  const line = (k) => ul.querySelector(`[data-f="${k}"]`);
+  if (q.wide !== undefined || !line('wider')) return;
+  line('wider').classList.add('wait');
+  node.later = async () => { // once the block stands in the panel
+    node.later = null;
+    const w = q.wide = await wider(q, st, lens, lens2, CTX).catch(() => null); // of this question only: another one has its own q and its own line
+    const li = line('wider'); const text = w && ofWider(w, a, many);
+    if (text) { li.querySelector('span').innerHTML = text; li.classList.remove('wait'); } else (ul.childElementCount > 1 ? li : ul).remove();
+    if (NODE === node && node.el.offsetHeight) height = node.el.offsetHeight;
+  };
+}
+
+/** The places furthest from the pattern, as buttons: pointed at, one is marked as its dot would be; a click opens it. */
+function exceptions(node, st, lens, lens2) {
+  const { q } = node; const { a } = q;
+  const where = q.cs || !st.sel || isCombo(st.sel) ? aboutDot : () => ''; // the seats of one place are all in one state
+  const names = alike(lens, lens2) ? [tagOf(lens), tagOf(lens2)].map(cap) : [lens.label, lens2.label];
+  const box = document.createElement('div');
+  box.className = `rel-odd${q.cs ? ' hx' : ''}`;    // a hexagon's name is long: it has a line of its own
+  const ul = document.createElement('ul');
+  ul.className = 'rel-f';
+  ul.innerHTML = '<li data-f="odd"><b>Exceptions</b> <span>Furthest from the pattern:</span></li>';
+  ul.firstChild.append(box);
+  node.el.append(ul);
+  let was = '';
+  const draw = () => {
+    const xs = []; const seen = new Set();
+    for (const i of q.f.odd) {                  // never the same name twice; a hexagon's name comes from a file: then this is done again
+      if (xs.length === ODD) break;
+      const name = nameOfDot(q, i, draw); const about = where(q, i);
+      const k = name === 'Hexagon' ? `${name} ${about}` : name.replace(/ \([^()]*\)$/, ''); // "(4)" and "(16)" of one village are one place
+      if (!seen.has(k)) { seen.add(k); xs.push({ i, name, about }); }
+    }
+    const as = JSON.stringify(xs);
+    if (as === was) return;
+    was = as;
+    const at = box.contains(document.activeElement) ? document.activeElement.dataset.i : '';
+    box.innerHTML = `<div class="rel-oh" aria-hidden="true">${names.map((t) => `<span>${escName(t)}</span>`).join('')}</div>${xs.map(({ i, name, about }) => {
+      const v = [value(a.x[i], lens), value(a.y[i], lens2)];
+      return `<button type="button" data-i="${i}" aria-label="${esc(`${name}${about && ` ${about}`}: ${names[0]} ${v[0]}, ${names[1]} ${v[1]}. Open it`)}"><span>${escName(name)}${q.cs ? '</span> ' : ' '}${about ? `<small>${escName(about)}</small>` : ''}${q.cs ? '' : '</span>'} <b>${esc(short(a.x[i], lens))}</b><b>${esc(short(a.y[i], lens2))}</b></button>`;
+    }).join('')}`;
+    if (at) box.querySelector(`[data-i="${at}"]`)?.focus({ preventScroll: true });
+  };
+  draw();
+  const of = (e) => { const b = e.target.closest('button'); return b ? +b.dataset.i : -1; };
+  box.addEventListener('pointerover', (e) => { if (e.pointerType !== 'touch') node.show(of(e)); });
+  box.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') node.show(-1); });
+  box.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) node.show(of(e)); });
+  box.addEventListener('focusout', () => node.show(-1));
+  box.addEventListener('click', (e) => { const i = of(e); if (i >= 0) openDot(q, i); });
 }
 
 // ---- categories: one bar each -------------------------------------------------------------------------------------
@@ -252,7 +395,7 @@ function bars({ a, what, many }, lens, lens2) {
 const css = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
 
 function plot(node, st, lens, lens2, places, about) {
-  const { q } = node; const { a } = q;
+  const { q } = node; const { a, z } = q;
   const whole = (l) => l.format === 'int' && !l.density && l.mode === 'value';
   const X = axisOf(a.sx, a.x, { whole: whole(lens), most: 4 }); const Y = axisOf(a.sy, a.y, { whole: whole(lens2), most: 5 });
   const some = a.n > DOTS;
@@ -278,12 +421,13 @@ function plot(node, st, lens, lens2, places, about) {
   box.innerHTML = `<div class="rel-y"><span aria-hidden="true">↑</span> ${escName(name[1])}${esc(unitOf(lens2))}</div>
     <div class="rel-plot" role="group" tabindex="0" data-dots="${dots.length}"><svg aria-hidden="true"></svg><canvas aria-hidden="true"></canvas><i class="rel-on" hidden></i></div>
     <div class="rel-x">${escName(name[0])}${esc(unitOf(lens))} <span aria-hidden="true">→</span></div>
-    ${coloured ? `<div class="rel-key">${places.map((p, k) => `<span data-k="${k}">${shapeOf(k)}${escName(p.name)} <small>${per[k] ? n0(per[k]) : 'no dots'}</small></span>`).join('')}</div>` : ''}
+    ${z ? `<div class="rel-z">${z.legend}</div>` : ''}
+    ${coloured ? `<div class="rel-key${z ? ' ink' : ''}">${places.map((p, k) => `<span data-k="${k}">${shapeOf(k)}${escName(p.name)} <small>${per[k] ? n0(per[k]) : 'no dots'}</small></span>`).join('')}</div>` : ''}
     <p class="rel-r"></p>`;
   node.el.append(box);
   const pl = box.querySelector('.rel-plot'); const svg = pl.querySelector('svg'); const cv = pl.querySelector('canvas'); const on = pl.querySelector('.rel-on'); const read = box.querySelector('.rel-r');
   const range = (l, s) => `${value(s.lo, l)} to ${value(s.hi, l)}`;
-  pl.setAttribute('aria-label', `Chart with one dot per ${q.what}. Left to right: ${name[0]}, ${range(lens, a.sx)}. Bottom to top: ${name[1]}, ${range(lens2, a.sy)}. ${a.rho != null ? `${HEADS[strength(a.rho)]}: ${sentence(lens, lens2, a, short, q.many)}` : ''} The arrow keys go from dot to dot.`);
+  pl.setAttribute('aria-label', `Chart with one dot per ${q.what}. Left to right: ${name[0]}, ${range(lens, a.sx)}. Bottom to top: ${name[1]}, ${range(lens2, a.sy)}. ${a.rho != null ? `${HEADS[level(a)]}, ${num(a.rho)}: ${sentence(lens, lens2, a, short, q.many)}` : ''}${z ? ` The colour of a dot: ${z.lens.title}.` : ''} The arrow keys go from dot to dot.`);
   const fine = window.matchMedia('(hover: hover)').matches;
   const hint = `${about} ${chosen.length ? `The chosen ${chosen.length > 1 ? 'ones are' : 'one is'} ringed. ` : ''}${fine ? 'Point at' : 'Tap'} a dot to see it on the map.`;
   read.textContent = hint;
@@ -314,9 +458,11 @@ function plot(node, st, lens, lens2, places, about) {
     const ground = css('--paper');
     const own = PLACE[dark ? 'dark' : 'light'];
     const one = dotColour(rampFor(lens), /^#\w{6}$/.test(ground) ? ground : dark ? '#131417' : '#f5f3ee');
-    const r = some ? 1.6 : a.n > 400 ? 2.5 : a.n > 120 ? 3.2 : 4;
+    const r = some ? (z ? 1.9 : 1.6) : a.n > 400 ? 2.5 : a.n > 120 ? 3.2 : 4;
     const ring = !some && a.n <= 400;       // a thin edge in the colour of the ground keeps dots apart
     const paths = SHAPE.map((d) => new Path2D(d));
+    const grey = css('--ink-3');
+    const tint = z && Array.from(dots, (i) => z.colourOf(i) || grey);   // the third variable's colours, in this theme; grey: no value
     const draw = (j, p, s, colour) => {
       g.fillStyle = colour;
       if (s) { g.save(); g.translate(px[j], py[j]); g.scale(p, p); g.fill(paths[s]); g.restore(); return; }
@@ -329,8 +475,8 @@ function plot(node, st, lens, lens2, places, about) {
         if (only !== undefined && (k2 === bright) !== only) continue;
         const s = coloured && k2 > 0 ? k2 : 0;
         if (ring) { g.globalAlpha = 1; draw(j, r + 1, s, ground); }
-        g.globalAlpha = only === false ? 0.16 : some ? (m < 3000 ? 0.55 : 0.4) : ring ? 0.92 : 0.7;
-        draw(j, only ? r + 0.4 : r, s, coloured && k2 >= 0 ? own[k2] : one);
+        g.globalAlpha = only === false ? 0.16 : some ? (tint ? 0.8 : m < 3000 ? 0.55 : 0.4) : ring ? 0.92 : 0.7;
+        draw(j, only ? r + 0.4 : r, s, tint ? tint[j] : coloured && k2 >= 0 ? own[k2] : one);
       }
     };
     if (bright >= 0 && groupOf) { put(false); put(true); } else put();
@@ -351,7 +497,7 @@ function plot(node, st, lens, lens2, places, about) {
     if (k !== bright) { bright = k; node.paint(); }
     pl.classList.toggle('on', i >= 0);
     if (i < 0) { read.textContent = hint; return; }
-    read.innerHTML = `<b>${escName(nameOfDot(q, i, () => { if (at === i) { at = -2; node.mark(i, touch); } }))}</b> ${escName(aboutDot(q, i))}<br>${escName(alike(lens, lens2) ? cap(tagOf(lens)) : lens.label)}: <b>${esc(value(a.x[i], lens))}</b><br>${escName(alike(lens, lens2) ? cap(tagOf(lens2)) : lens2.label)}: <b>${esc(value(a.y[i], lens2))}</b>${inChart(i) ? '' : '<br>Outside the chart: an extreme value.'}${touch ? '<br>Tap it again to open it.' : ''}`;
+    read.innerHTML = `<b>${escName(nameOfDot(q, i, () => { if (at === i) { at = -2; node.mark(i, touch); } }))}</b> ${escName(aboutDot(q, i))}<br>${escName(alike(lens, lens2) ? cap(tagOf(lens)) : lens.label)}: <b>${esc(value(a.x[i], lens))}</b><br>${escName(alike(lens, lens2) ? cap(tagOf(lens2)) : lens2.label)}: <b>${esc(value(a.y[i], lens2))}</b>${z ? `<br>${escName(z.lens.label)}: <b>${z.v[i] - z.v[i] === 0 ? esc(value(z.v[i], z.lens)) : 'no value'}</b>` : ''}${inChart(i) ? '' : '<br>Outside the chart: an extreme value.'}${touch ? '<br>Tap it again to open it.' : ''}`;
   };
   const near = (e) => {
     const b = pl.getBoundingClientRect(); const x = e.clientX - b.left; const y = e.clientY - b.top;
@@ -359,7 +505,7 @@ function plot(node, st, lens, lens2, places, about) {
     for (let j = 0; j < dots.length; j++) { const w = (px[j] - x) ** 2 + (py[j] - y) ** 2; if (w < d) { d = w; best = dots[j]; } }
     return best;
   };
-  const show = (i, touch) => { byMap = false; node.mark(i, touch); mapMark(i < 0 ? null : q, i); };
+  const show = node.show = (i, touch) => { byMap = false; node.mark(i, touch); mapMark(i < 0 ? null : q, i); };
   let first = false; // a finger: the first tap shows, the second opens
   pl.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') show(near(e)); });
   pl.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') show(-1); });
@@ -424,7 +570,7 @@ function nameOfDot(q, i, again) {
 }
 function aboutDot(q, i) {
   const k = q.a.at[i]; const U = units();
-  if (!q.cs) { const u = U[q.level][k]; return q.level === 'state' || U.state.length === 1 ? '' : `in ${stateName(u.st)}`; }
+  if (!q.cs) { const u = U[q.level][k]; return q.level === 'state' || U.state.length === 1 || u.name === stateName(u.st) ? '' : `in ${stateName(u.st)}`; }
   const seat = U.ac[q.cs.a[k]];
   return `in ${seat ? seat.name : stateName(q.cs.s[k])}`;
 }

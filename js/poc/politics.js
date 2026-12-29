@@ -97,6 +97,7 @@ async function prepareSwing(e, party) {
   if (!e?.key || !e.prev?.key || party === 'Others' || contest.has(`${e.key}|${party}`)) return;
   const level = fileLevel(e);
   const [f1, f0] = await Promise.all([fileOf(e, level), fileOf(e.prev, level)]);
+  if (!f1 || !f0) return; // a file did not arrive: that says nothing about who contested
   const ran = (f, id) => (f?.u?.[String(id)]?.p || []).some(([p, v]) => p === party && v > 0);
   const out = { ac: new Set(), pc: new Set() };
   for (const x of mine(level)) if (!ran(f1, x.id) || !ran(f0, x.id)) out[level].add(x.id);
