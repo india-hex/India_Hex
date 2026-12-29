@@ -69,6 +69,7 @@ const DEFAULTS = {
   density: false, scale: D.scale === 'india' ? 'india' : 'relative', threeD: false, compare: null, view: null,
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
   each: false, ...NO_SECOND, // places compared one by one (ui/compare.js); a second variable, and more of them in the panel (map/two.js)
+  areas: '', area: null, // results on the outlines of districts to villages in place of the hexagons (areas.js, only with config "areas")
 };
 let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
 const hash = sanitize(knownLayers(readHash()));
@@ -126,6 +127,8 @@ function sanitize(h) {
     fp: (v) => typeof v === 'boolean',
     hexNames: () => nameSets().length > 0,
     each: (v) => typeof v === 'boolean',
+    areas: (v) => v === '' || (!!cfg.areas && (v === 'auto' || cfg.areas.levels.some((l) => l.id === v))),
+    area: (v) => !!cfg.areas && /^[dthpnvw][\dA-Z/-]+$/.test(v),
     var2: (v) => v !== 'none' && v !== h.var && cfg.variables.some((s) => s.id === v),
     year2: (v) => Number.isFinite(v),
     view2: (v) => v === 'maps' || (v === 'height' && canSecond(seriesById(h.var2))),
@@ -271,7 +274,10 @@ async function cellsNow(moved) {
   const t = ++cellTok;
   const st = S.get();
   rt.notice = '';
-  if (st.res === 'off') { ctx.cs = null; rt.hexHint = ''; rt.shownRes = null; return recolour(); }
+  // Areas: the hexagons are not drawn, but their classes give the areas' colours
+  const areas = !!ctx.areas?.on(st);
+  const size = areas && st.res === 'off' ? 'auto' : st.res;
+  if (size === 'off') { ctx.cs = null; rt.hexHint = ''; rt.shownRes = null; return recolour(); }
   const lens = lensOf(st);
   rt.unitOnly = unitOnly(lens);
   if (rt.unitOnly) { ctx.cs = null; rt.shownRes = null; rt.hexHint = 'no hexagons for this variable · AC and PC results'; return recolour(); }
@@ -286,7 +292,7 @@ async function cellsNow(moved) {
     if (short) { rt.notice = `${short.label}${short.year ? ` ${periodLabel(short.year, false, short.series.period)}` : ''} is published down to H${x}`; rt.forTwo = short === lens2; }
     return x;
   };
-  const viewRes = useView ? (st.res === 'auto' ? autoResForView() : st.res) : null;
+  const viewRes = useView ? (size === 'auto' ? autoResForView() : size) : null;
   if (useView && viewRes == null) rt.notice = 'zoom in for hexagons';
   if (useView && viewRes != null) {
     res = fallback(viewRes);
@@ -294,20 +300,20 @@ async function cellsNow(moved) {
     // estimate from the chunks that actually exist (sea and neighbours have none)
     const m = await manifest(res);
     const est = (await chunksFor(res, bb)).length * (m.n / m.parents.length);
-    const auto = st.res === 'auto';
+    const auto = size === 'auto';
     let r = res; let n = est;
     while (auto && SCOPE.env && !st.sel && n > cfg.hex.max_cells_view && r > cfg.hex.resolutions[0] && resAvailable(lens, r - 1)) { r--; n /= 7; }
     if (!auto || n <= cfg.hex.max_cells_view) {
       if (r !== res) rt.notice = `zoom in for H${res}`;
       res = r;
-      if (t === cellTok) toast(`Loading H${res} hexagons…`, { spin: true });
+      if (t === cellTok) toast(areas ? 'Loading areas…' : `Loading H${res} hexagons…`, { spin: true });
       cs = await cellSet(res, bb, { clip: viewBBox(0.15), reuse: ctx.cs });
     } else rt.notice = st.sel ? 'zoom in to see all · showing selection' : `zoom in for H${res}`;
   }
   if (!cs && st.sel) {
     const u = unit(st.sel);
-    res = fallback(st.res === 'auto' ? autoResForUnit(u) : st.res);
-    toast(`Loading H${res} hexagons for ${esc(u.name)}…`, { spin: true });
+    res = fallback(size === 'auto' ? autoResForUnit(u) : size);
+    toast(areas ? 'Loading areas…' : `Loading H${res} hexagons for ${esc(u.name)}…`, { spin: true });
     cs = await cellSet(res, u.boxes || u.bbox, { filter: { field: LEVEL_FIELD[st.sel.level], id: st.sel.id, ids: st.sel.ids }, reuse: ctx.cs });
   }
   if (t !== cellTok) return;
@@ -464,7 +470,17 @@ async function paint(v, lens, st, tall = null) {
   const uvals = !lens.none && (!vals) ? await unitValues(st.level, lens, U) : null;
   const vals2 = tall && vals && !whyFlat() ? await hexValues(cs, tall) : null;
   const threeD = standsUp(st) && (!tall || !!vals2);
+  const area = v === view ? await ctx.areas?.values(lens, st) : null;
   return (shared) => {
+    if (area) { // areas in place of the hexagons, in the hexagons' classes
+      v.setHexes({ cs: null });
+      v.setUnitColours(st.level, null);
+      const before = !!ctx.areas.shown;
+      const out = ctx.areas.draw(area, vals && cs.n ? hexScale(vals, cs, lens, st, mask) : null, st, naCss);
+      if (!before) borders();
+      return out;
+    }
+    if (v === view && ctx.areas?.shown) { ctx.areas.clear(); borders(); }
     let sc = null;
     let scopeLabel = '';
     let coverage = null;
@@ -520,6 +536,15 @@ async function paint(v, lens, st, tall = null) {
   };
 }
 
+/** The boundary lines and the names of the units; with Areas on, the areas have their own (areas.js). */
+function borders(st = S.get()) {
+  const own = !ctx.areas?.on(st);
+  views().forEach((v) => {
+    v.setLevel(st.level, st.stateLines, st.lines, own);
+    if (own) v.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
+  });
+}
+
 function outlineFill(cs, mask) {
   // Outline-only mode in "everything in view": faintly shade the selected place's cells.
   const out = new Uint8Array(cs.n * 4);
@@ -543,13 +568,13 @@ async function coloursNow() {
   }
   if (t !== colTok) return;
   rt.legend2 = null;
-  const { sc, scopeLabel, coverage } = applyMain();
+  const { sc, scopeLabel, coverage, area } = applyMain();
   // comparing years: one shared scale so colours mean the same on both sides; two variables: each its own
   const other = applyCmp ? applyCmp(!second && st.compare.kind === 'year' ? sc : null) : null;
   rt.cmpLens = lens2;
   rt.cmpSc = other?.sc || null;
   if (other && second) rt.legend2 = { sc: other.sc, lens: second, coverage: other.coverage, scopeName: second.states ? scopeName(second) : '' };
-  rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '' };
+  rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '', area };
   applyBooths();
   hexLabels?.update();
   updateLegend();
@@ -760,7 +785,7 @@ async function showSeveral(sel, mask) {
 
 function select(level, id, { fly = true } = {}) {
   const st = S.get();
-  const patch = { sel: { level, id }, hex: null, filter: '', limit: 50, panel: 'place', adding: '' };
+  const patch = { sel: { level, id }, hex: null, area: null, filter: '', limit: 50, panel: 'place', adding: '' };
   if (level === 'state' && st.level === 'state') patch.level = rt.drill || 'ac';
   else if (level !== 'state' && st.level !== level) patch.level = level;
   if (level === 'state') patch.tab = (patch.level || st.level) === 'state' ? 'ac' : (patch.level || st.level);
@@ -770,7 +795,7 @@ function select(level, id, { fly = true } = {}) {
 }
 
 function clearSelection() {
-  S.set({ sel: null, hex: null, panel: 'place', filter: '', adding: '' });
+  S.set({ sel: null, hex: null, area: null, panel: 'place', filter: '', adding: '' });
   fit(HOME, { maxZoom: SCOPE.id ? 7 : 5 });
 }
 
@@ -1098,7 +1123,7 @@ ctx.act = {
       const lens = lensOf(st);
       const place = st.sel ? unit(st.sel).full || unit(st.sel).name : SCOPE.name;
       const second = ctx.two.inPicture(place);
-      await (await EX()).png(ctx, { second, title: lens.none ? place : `${place}: ${lens.title}${second ? ` and ${second.title}` : ''}`, subtitle: [second ? '' : lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.cs ? `H${ctx.cs.res} hexagons` : '', new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
+      await (await EX()).png(ctx, { second, title: lens.none ? place : `${place}: ${lens.title}${second ? ` and ${second.title}` : ''}`, subtitle: [second ? '' : lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.areas?.levelLabel() || (ctx.cs ? `H${ctx.cs.res} hexagons` : ''), new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
     else if (id === 'measure') S.set({ measuring: !st.measuring });
@@ -1247,7 +1272,8 @@ function wireMap() {
     lastMove = { point: e.point, lngLat: e.lngLat, originalEvent: e.originalEvent, over: e.over };
     if (st.measuring) return; // the ruler owns the pointer: no hover, no picking
     if (over.map.dragPan.isActive()) { if (!tip.hidden) place(e.point); return; } // the ground moves with the pointer: the hover text goes along
-    const p = pickAt(e.point, st.level);
+    const areas = !!ctx.areas?.on(st);
+    const p = areas ? { hex: null, unit: null } : pickAt(e.point, st.level);
     const bt = boothTarget(e.point, p.hex != null);
     const hl = bt ? bt.f.properties.loc : null;
     if (hl !== (rt.boothHover ?? null)) { rt.boothHover = hl; highlightBooths(); }
@@ -1257,6 +1283,13 @@ function wireMap() {
       tip.innerHTML = boothTip(bt.kind, bt.f);
       tip.hidden = false;
       place(e.point);
+      return;
+    }
+    if (areas) { // an area's name and value
+      tip.innerHTML = ctx.areas.tip(e.point);
+      tip.hidden = !tip.innerHTML;
+      over.map.getCanvas().style.cursor = tip.hidden ? '' : 'pointer';
+      if (!tip.hidden) place(e.point);
       return;
     }
     if (p.hex == null && p.unit == null) { tip.hidden = true; return; }
@@ -1291,7 +1324,7 @@ function wireMap() {
     place(e.point);
   });
   m.getCanvas().addEventListener('mouseleave', () => {
-    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1);
+    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1); ctx.areas?.noHover();
     if (rt.boothHover != null) { rt.boothHover = null; highlightBooths(); }
   });
 
@@ -1302,6 +1335,12 @@ function wireMap() {
     const p = pickAt(e.point, st.level);
     if (st.adding === 'hex') { if (p.hex != null && ctx.cs) addHex(ctx.cs.id(p.hex)); return; }
     if (st.adding === 'place') { if (p.unit != null) addPlace(st.level, p.unit); return; }
+    if (ctx.areas?.on(st) && !boothTarget(e.point, false)) {
+      const inPlace = !st.sel || idsOf(st.sel).includes(view.pick(e.point, st.sel.level).unit);
+      if (!ctx.areas.click(e.point, inPlace) && st.booth) S.set({ booth: null });
+      if (isMobile()) { tip.hidden = true; ctx.areas.noHover(); } // the card says it all; a finger does not hover
+      return;
+    }
     const inSel = p.hex != null && ctx.cs && (st.sel ? idsOf(st.sel).includes(ctx.cs[LEVEL_FIELD[st.sel.level]][p.hex]) : p.unit == null || hexFirst());
     // pick order: pin, filled catchment, hexagon, outlined catchment, unit
     const bt = boothTarget(e.point, p.hex != null && inSel);
@@ -1325,7 +1364,7 @@ function wireMap() {
     const st = S.get();
     updateCurState();
     updateAcDetailSoon();
-    if (st.res !== 'off' && (st.scope === 'view' || !st.sel || st.adding === 'hex')) updateCellsSoon(250, true);
+    if ((st.res !== 'off' || ctx.areas?.on(st)) && (st.scope === 'view' || !st.sel || st.adding === 'hex')) updateCellsSoon(250, true);
     if (!st.sel) S.set({ view: [+m.getZoom().toFixed(2), +m.getCenter().lat.toFixed(4), +m.getCenter().lng.toFixed(4)] });
   });
 
@@ -1458,10 +1497,7 @@ S.on(['overlays'], (st) => { view.setOverlays(effectiveOverlays(st, st.basemap))
 S.on(['level', 'stateLines', 'labels', 'lines'], async (st, prev, changed) => {
   if (st.level !== 'state') rt.drill = st.level;
   for (const l of st.lines) ensureGeo(l);
-  views().forEach((v) => {
-    v.setLevel(st.level, st.stateLines, st.lines);
-    v.setLabels(U[st.level], cfg.boundaries.levels[st.level].label_minzoom, st.labels);
-  });
+  borders(st);
   hexLabels?.paintAll();
   if (!ctx.geo[st.level]) { toast('Loading boundaries…', { spin: true }); await ensureGeo(st.level); toast(''); }
   if (changed.has('level')) { views().forEach((v) => v.setUnitColours(prev.level, null)); recolour(); }
@@ -1497,6 +1533,7 @@ S.on(['var', 'year', 'mode', 'from', 'density', 'scale', 'hexLines', 'threeD', '
   const lens = lensOf(st);
   const lens2 = twoMode(st) ? lens2Of(st) : null;
   if (st.res !== 'off' && !!rt.unitOnly !== unitOnly(lens)) updateCellsSoon(0); // to or from a unit-only series
+  else if (st.res === 'off' && !!ctx.cs !== !!ctx.areas?.on(st)) updateCellsSoon(0); // hexagons off: only Areas need their classes
   else if (ctx.cs && !lens.none && !resAvailable(lens, ctx.cs.res)) updateCellsSoon(0);
   else if (ctx.cs && (rt.forTwo || (lens2 && !resAvailable(lens2, ctx.cs.res)))) updateCellsSoon(0); // the size follows both variables, or the first alone again
   else recolour();
@@ -1518,7 +1555,7 @@ view.map.on('no3d', () => toast('3D could not be loaded. Check the connection an
 S.on(['compare'], (st, prev) => { if (st.compare && prev.compare) { mirror(); recolour(); } }); // on and off: map/two.js arrange
 S.on(['var2', 'view2'], () => { $('#tip').hidden = true; }); // its words and its place belong to the view before
 S.on(['comparePos'], positionSwipe);
-S.on(['sel', 'hex', 'hexes', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'level', 'bel', 'each', 'ref'], () => renderPanel());
+S.on(['sel', 'hex', 'hexes', 'area', 'adding', 'booth', 'panel', 'tab', 'filter', 'limit', 'level', 'bel', 'each', 'ref'], () => renderPanel());
 S.on(['measuring'], (st) => {
   if (!st.measuring) return;
   $('#tip').hidden = true;
@@ -1558,6 +1595,10 @@ initStatusBar(ctx);
 initMeasure(ctx);
 // the three-column layout: map bar, politics cards, topic cards, stories and seat hexagons (js/poc)
 if (SCOPE.columns) { ctx.repaint = recolour; ctx.fit = fit; import('./poc/index.js').then((m) => m.initPoc(ctx, { view: !!hash.view })).catch((e) => console.error(e)); }
+if (cfg.areas) {
+  ctx.areas = (await import('./areas.js')).initAreas(ctx, { recolour, fit, isMobile, changed: () => { $('#tip').hidden = true; updateCellsSoon(0); renderPanel(); } });
+  renderLens();
+}
 view.collapseAttribution();
 wireMap();
 wireMenu();

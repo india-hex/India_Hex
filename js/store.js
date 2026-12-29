@@ -54,6 +54,9 @@ const HASH_KEYS = {
   each: 'ea', var2: 'v2', year2: 'y2', view2: 'w2',
   // a third to fifth variable, only in the panel: 'id' or 'id:year' each, the first one colours the dots (ui/more.js)
   more: 'v3',
+  // results on the outlines of districts to villages in place of the hexagons (areas.js): 'auto' or a level; the chosen area, by
+  // its key: a letter (d district, t taluk, h hobli, p gram panchayat, n town, v village, w ward) and its official code
+  areas: 'ar', area: 'ax',
   // environment (data/env.js): '' = India, else a team environment's id (the page reloads to switch)
   env: 'e',
 };

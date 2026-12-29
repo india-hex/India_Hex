@@ -786,3 +786,35 @@ html.poc-ui .hl-seg button.on { font-weight: 600; }
   html.poc-ui .chk input { width: 20px; height: 20px; }
   html.poc-ui input[type=range] { height: 32px; }
 }
+
+/* ---- Areas (js/areas.js): results on the outlines of districts to villages in place of the hexagons ---- */
+html.poc-ui .ar-levels { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; }
+html.poc-ui .ar-levels button:nth-child(n + 5) { grid-column: span 2; } /* the two long names share the second line */
+html.poc-ui .ar-switch button { font-weight: 600; }
+html.poc-ui .ar-switch button.off { opacity: .45; }
+/* what does not go with Areas is not offered while they are on */
+html.areas-on :is([data-tool="3d"], [data-tool="compare"], #pocVar2Btn, .poc-shx, .cb-add, [data-act="geojson"], .tog:has([data-hxn]), .tog:has([data-tog="hexLines"])) { display: none; }
+/* the line about the source fits beside the years: the bar grows by one line, not by three */
+@media (min-width: 901px) {
+  html.poc-ui.areas-on .poc-bar .pb-mid > .legend { flex: 0 1 330px; width: 330px; }
+  html.poc-ui.areas-on .poc-bar.pb-stack .pb-mid > .legend { flex: none; width: min(330px, 100%); }
+}
+html.poc-ui.areas-on .poc-bar .legend .ticks span:nth-last-child(2):not(:first-child) { visibility: hidden; } /* the last two would touch */
+html.areas-on .ex-aud { display: none; } /* the data team's verdict on its own hexagons */
+.ar-card .title { overflow-wrap: anywhere; }
+.ar-card .ar-in { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; justify-items: start; }
+.ar-card .ar-el { margin-top: 18px; }
+.ar-card .rs-win { margin-top: 4px; }
+.ar-card .rs-win i.sw { width: 11px; height: 11px; border-radius: 2px; margin-right: 7px; }
+.ar-card .rs-bar { grid-template-columns: 58px minmax(40px, 1fr) 50px; font-size: 13.5px; }
+.ar-card .rs-bars { margin-top: 10px; }
+.ar-card .ar-care { color: var(--ink-2); padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--paper-3); }
+.ar-five { width: 100%; margin-top: 18px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ar-five caption { text-align: left; font-size: 12px; color: var(--ink-3); padding-bottom: 5px; }
+.ar-five :is(th, td) { padding: 5px 0 5px 8px; text-align: right; font-weight: 400; color: var(--ink-2); border-top: 1px solid var(--hair); white-space: nowrap; }
+.ar-five thead :is(th, td) { color: var(--ink-3); font-size: 12px; border-top: 0; }
+.ar-five tbody th { text-align: left; padding-left: 0; }
+.ar-five .top { color: var(--ink); font-weight: 700; }
+.ar-five tr.on > * { background: var(--paper-3); color: var(--ink); }
+.ar-five tr.on th { font-weight: 700; padding-left: 6px; }
+.ar-five .none { color: var(--ink-3); }

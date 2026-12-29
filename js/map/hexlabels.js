@@ -36,7 +36,7 @@ export class HexLabels {
     });
   }
 
-  on() { return !!this.ctx.S.get().hexNames; }
+  on() { return !!this.ctx.S.get().hexNames && !this.ctx.areas?.on(); }
 
   /** Why no name can be seen just now, in words for the switch ('' when they can). */
   hint() {

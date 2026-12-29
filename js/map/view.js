@@ -260,10 +260,10 @@ export class MapView {
     if (!sent) src.setData(JSON.parse(text)); // a MapLibre that works otherwise
   }
 
-  /** The active level fills and draws its lines; `lines` lists other levels whose lines show too. */
-  setLevel(level, stateLines, lines = []) {
+  /** The active level fills and draws its lines (own: false: not its lines, areas.js draws others); `lines` lists other levels whose lines show too. */
+  setLevel(level, stateLines, lines = [], own = true) {
     for (const l of LEVELS) {
-      const on = l === level || (l === 'state' && stateLines) || lines.includes(l) ? 'visible' : 'none';
+      const on = (l === level && own) || (l === 'state' && stateLines) || lines.includes(l) ? 'visible' : 'none';
       this.map.setLayoutProperty(`fill-${l}`, 'visibility', l === level ? 'visible' : 'none');
       this.map.setLayoutProperty(`line-${l}`, 'visibility', on);
       if (l === 'ac') this.map.setLayoutProperty('line-acd', 'visibility', on);

@@ -166,7 +166,7 @@ export function initControls(ctx) {
 
   S.on(null, (st, prev, changed) => {
     if (changed.has('res') && st.res !== 'off') ctx.rt.lastRes = st.res;
-    if (['level', 'res', 'scope', 'mask', 'labels', 'stateLines', 'hexLines', 'theme', 'sel', 'pins', 'catch', 'bel', 'lines', 'var', 'year', 'fp'].some((k) => changed.has(k))) renderLens();
+    if (['level', 'res', 'scope', 'mask', 'labels', 'stateLines', 'hexLines', 'theme', 'sel', 'pins', 'catch', 'bel', 'lines', 'var', 'year', 'fp', 'areas', 'mode', 'density'].some((k) => changed.has(k))) renderLens();
     if (['var', 'year', 'mode', 'from', 'density', 'scale'].some((k) => changed.has(k))) { renderBar(); renderTimeline(); }
     if (['basemap', 'overlays', 'hexNames', 'res'].some((k) => changed.has(k))) renderBases();
     if (['threeD', 'compare', 'measuring', 'var', 'var2', 'view2'].some((k) => changed.has(k))) renderTools();
@@ -208,12 +208,13 @@ export function renderLens() {
     ...cfg.hex.resolutions.map((r) => [r, `H${r}`, false, `H${r} cells, ${AREA[r] || ''} each`])];
   const L = cfg.boundaries.levels;
   const widthRow = (l) => `<div class="slider wl">${esc(L[l].label)}<input type="range" data-lw="${l}" min="0.5" max="4" step="0.1" value="${st.lw?.[l] ?? 1}" aria-label="${esc(L[l].label)} line width"><output>${(st.lw?.[l] ?? 1).toFixed(1)}×</output></div>`;
-  document.getElementById('lensBody').innerHTML = `
-    <div class="stack-row">
+  const hexagons = `<div class="stack-row">
       <div class="lab row">${tog('hexOn', 'Hexagons', hexOn)}<span id="hexHint">${esc(hexOn ? rt.hexHint || '' : '')}</span></div>
       ${hexOn ? `${seg('res', resItems, st.res)}
       <div style="margin-top:5px">${seg('scope', [['sel', 'Selected place', false, st.sel ? 'Only the cells of the selected place' : 'Nothing is selected yet: cells in view are shown'], ['view', 'Everything in view', false, 'All cells on screen; the selected place stays highlighted']], st.scope, 'sm')}</div>` : ''}
-    </div>
+    </div>`;
+  document.getElementById('lensBody').innerHTML = `
+    ${CTX.areas ? CTX.areas.rows(st, hexagons) : hexagons}
     ${boothRows(st)}${LAYERS ? LAYERS(st) : ''}
     <div class="stack-row">
       <div class="lab">Boundaries</div>${seg('level', Object.entries(L).map(([id, l]) => [id, l.label]), st.level)}
@@ -379,7 +380,7 @@ export function legendHTML() {
   const cov = lg.coverage;
   const { lens } = lg;
   // a marked year (config mark_by_year, e.g. 2013* in a team environment): its footnote, under the legend
-  const caveat = coverageNote(lens) + boothLegend(lens, lg.sc) + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
+  const caveat = (lg.area ? `<div class="lnote lar">${esc(CTX.areas.note())}</div>` : '') + coverageNote(lens) + boothLegend(lens, lg.sc) + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
   const why = emptyWhy(lg);
   if (why) return `<div class="lnote nodata">${esc(why)}</div>${caveat}`;
   if (!lg.sc) return '';

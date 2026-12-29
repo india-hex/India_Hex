@@ -16,6 +16,15 @@ export function addSearchItems(items, choose) {
   for (const x of items) index.push({ ...x, n: plain(x.name), aka: (x.aka || []).map((a) => plain(a)) });
   onExtra = choose;
 }
+let AREAS = null; // environments with areas (js/areas.js): {list() -> [{id, name, sub, tag, rank}], choose(id)}; the list is loaded with the first letters
+export function searchNames(h) { AREAS = h; }
+/** Taluks, hoblis, panchayats, towns and villages join the index; again(): the search runs once more with them. */
+function loadAreas(again) {
+  if (!AREAS || AREAS.asked) return;
+  AREAS.asked = true;
+  AREAS.list().then((xs) => { for (const x of xs) index.push({ ...x, kind: 'area', n: plain(x.name), aka: x.aka.map((a) => plain(a)) }); again(); })
+    .catch((e) => { console.warn(e); AREAS.asked = false; }); // tried again with the next letter
+}
 let BOOTHS = null; // team environments (js/poc/boothsearch.js): {parse(q), lookup(query), choose(id)} for booth numbers
 export function boothSearch(h) { BOOTHS = h; }
 let SEQ = 0;
@@ -72,6 +81,7 @@ export function initSearch(ctx) {
     else if (kind === 'name') NAMES.api.hexFor(id).then((h) => (h ? ctx.act.goToHex(h, NAMES.api.outside(id)) : ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }))).catch(() => ctx.act.toast('That hexagon could not be loaded', { ttl: 4000 }));
     else if (kind === 'story') onExtra?.(id);
     else if (kind === 'booth') BOOTHS?.choose(id);
+    else if (kind === 'area') AREAS.choose(id);
     else ctx.act.select(kind, +id);
   };
   const usual = () => [input.placeholder, input.title];
@@ -88,7 +98,10 @@ export function initSearch(ctx) {
   };
   ctx.rt.listed = (h) => ADD === h.kind && idsOf(ctx.S.get().sel).includes(h.id);
   CTX = ctx;
-  input.addEventListener('input', () => { run(input.value, box); names(); });
+  input.addEventListener('input', () => {
+    run(input.value, box); names();
+    if (!ADD && plain(input.value).length > 1) loadAreas(() => { if (document.activeElement === input && input.value) run(input.value, box); });
+  });
   input.addEventListener('focus', () => input.value && run(input.value, box));
   if (nameSets().length) {
     input.placeholder = 'Place, variable, hexagon name';
@@ -173,7 +186,7 @@ function run(q, box) {
       if (e.was) e.wasN.forEach((x, j) => { const f = find(x); if (f && (!best || f.w < best.w)) { best = { ...f, i: -1 }; was = e.was[j]; } }); // a place's former name
       if (!best && e.aka?.some((x) => findIn(x, ql))) best = { i: -1, len: 0, w: 2 }; // another name: ranked like a match inside the label, nothing to mark
       if (!best) continue;
-      hits.push({ ...e, i: best.i, len: best.len, score: best.w * 10 + rank[e.kind], ...(was ? { sub: formerly(e, was) } : {}) });
+      hits.push({ ...e, i: best.i, len: best.len, score: best.w * 10 + (rank[e.kind] ?? 4 + e.rank), ...(was ? { sub: formerly(e, was) } : {}) });
     }
     hits.sort((a, b) => a.score - b.score || a.name.length - b.name.length);
     hits = hits.slice(0, 30);

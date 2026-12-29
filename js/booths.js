@@ -33,11 +33,21 @@ class XSource {
   }
 }
 
+let PROTOCOL = null;
+/** Address of a .pmtiles file of the app or its environment for a map source; read through the session where there is one. */
+export function archiveUrl(path) {
+  const key = new URL(path, location.href).href;
+  if (!PROTOCOL) { PROTOCOL = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', PROTOCOL.tile); }
+  if (inSession()) PROTOCOL.add(new pmtiles.PMTiles(new XSource(key, path)));
+  return `pmtiles://${key}`;
+}
+
 export function initBooths(cfg) {
   CFG = cfg;
   BY_ID = new Map((cfg.booths?.elections || []).map((e) => [e.id, e]));
   if (cfg.booths && typeof pmtiles !== 'undefined') {
     const protocol = new pmtiles.Protocol();
+    PROTOCOL = protocol;
     const none = new Set(); // archives an election does not have (catchments: false): empty tiles, no request
     if (inSession()) {
       for (const el of cfg.booths.elections || []) {

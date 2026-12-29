@@ -701,6 +701,7 @@ function about() {
     </ol>
     <p class="note">Sources: ${esc(s.data_credit || '')}. A hexagon belongs to the unit that contains its centre. Unit values are aggregated from H8 cells.</p>
     ${aboutElections()}
+    ${CTX.areas ? `<p class="note">${esc(CTX.areas.about())}</p>` : ''}
     ${CTX.cfg.booths ? '<p class="note">Booths: from zoom 10, every polling booth with coordinates is a pin, and each polling location has a catchment: the area where the people it serves live. Booth results are EVM votes from Form 20 (no postal ballots). Booth counts are counted where the pins lie; an AC without complete booth data has no count.</p>' : ''}
     <p class="note">${(s.links || []).map((l) => `<a href="${esc(l.url)}">${esc(l.label)}</a> · `).join('')}${s.author ? `${esc(s.author)} · ` : ''}${s.github ? `<a href="${esc(s.github)}" target="_blank" rel="noopener">Source code</a> · ` : ''}Data version ${esc(CTX.cfg.version)}</p>
     <button class="textbtn" data-act="back" style="margin-top:16px">Back</button>`;
@@ -713,11 +714,12 @@ const TABS = 'indiahex.pltab';
 /** The tab the reader chose, kept for the visit: one for places, one for what was clicked on the map (hexagon, booth). */
 const chosen = { place: null, spot: null };
 try { Object.assign(chosen, JSON.parse(sessionStorage.getItem(TABS) || '{}')); } catch { /* storage off */ }
-const spotOf = (st) => (st.booth || st.hex ? 'spot' : 'place');
+const areaOf = (st) => CTX.areas?.areaShown(st) || ''; // the chosen area, with Areas on the map (areas.js)
+const spotOf = (st) => (st.booth || st.hex || areaOf(st) ? 'spot' : 'place');
 let lastKind = null;
 /** A first click on a hexagon or a booth shows its own tab; from one to the next the chosen tab stays. */
 function followSpot(st) {
-  const kind = st.booth ? 'booth' : st.hex ? 'hex' : '';
+  const kind = st.booth ? 'booth' : st.hex ? 'hex' : areaOf(st) ? 'area' : '';
   if (kind && lastKind !== null && kind !== lastKind) chosen.spot = null;
   lastKind = kind;
 }
@@ -729,7 +731,7 @@ function tabsOf(st, lens) {
   const several = isCombo(st.sel);
   const over = several ? 'Places' : { state: 'State', district: 'District', pc: 'Seat', ac: 'Seat' }[lvl] || SCOPE.name;
   const spot = spotOf(st) === 'spot';
-  return [...(spot ? [['spot', st.booth ? 'Booth' : st.hexes.length ? 'Hexagons' : 'Hexagon']] : []), ['over', spot ? over : 'Overview'], ['topics', 'Topics'], ...(several && lvl === 'ac' ? [] : [['list', list]])];
+  return [...(spot ? [['spot', st.booth ? 'Booth' : st.hexes.length ? 'Hexagons' : st.hex ? 'Hexagon' : 'Area']] : []), ['over', spot ? over : 'Overview'], ['topics', 'Topics'], ...(several && lvl === 'ac' ? [] : [['list', list]])];
 }
 /** The tab on show: the reader's, else what was clicked, else the topics for India or a state and the figures for a seat. */
 function tabNow(st) {
@@ -795,7 +797,7 @@ export async function renderPanel() {
   crumbs(st);
   const panel = document.getElementById('panel');
   if (st.panel === 'about') { panel.innerHTML = about(); lastPlace = null; return; }
-  const place = JSON.stringify([st.sel, st.hex, st.booth, st.hexes]);
+  const place = JSON.stringify([st.sel, st.hex, st.booth, st.hexes, areaOf(st)]);
   if (place !== lastPlace || !document.getElementById('sec-figs') || (HOOK && !document.getElementById('sec-topics'))) {
     lastPlace = place;
     followSpot(st);
@@ -832,7 +834,7 @@ export async function renderPanel() {
     if (id === 'sec-figs') { el.style.minHeight = ''; figsH = el.offsetHeight || figsH; }
     if (focused) { const f = document.getElementById('listFilter'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   }).catch((e) => console.error(e));
-  fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : Promise.resolve(''));
+  fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : areaOf(st) ? CTX.areas.card(st) : Promise.resolve(''));
   fill('sec-relation', relationBlock(st, lens)); // a second variable on the map: how the two go together
   fill('sec-results', resultsBlock(st, lens)); // AC/PC election results card
   fill('sec-block', lensBlock(st, lens));
