@@ -18,6 +18,7 @@ import { SCOPE, envName, envLinks, auditBadge, routeFor } from '../data/env.js';
 import { nameSets, namesOfState, nameOf } from '../data/hexnames.js';
 import { seatLine } from '../data/seatfill.js';
 import { infoFold } from './info.js';
+import { listingsBlock } from './listcounts.js';
 
 let tok = 0;
 let CTX = null;
@@ -584,6 +585,8 @@ function togetherHero(st, u) {
 async function hexesBand(st) {
   const adding = st.adding === 'hex';
   const ids = st.hexes.length ? st.hexes : [st.hex];
+  const each = comparingIn(st);
+  const lst = each ? '' : listingsOf(st, ids);
   const info = await CTX.act.hexesInfo(ids);
   if (!info) return '';
   const items = await Promise.all(info.cells.map(async (c, i) => {
@@ -600,14 +603,25 @@ async function hexesBand(st) {
     ${g.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in these hexagons for this election.</p>' : `<div class="figs" style="margin-top:8px">${g.figs.map(fig).join('')}</div>`}`
     : info.held ? `<p class="note">${esc(info.held)}</p>` : '';
   const one = info.n === 1;
-  const each = comparingIn(st);
   return `<section class="band"><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     <div class="kicker">${one ? '' : each ? 'Compared hexagon by hexagon · ' : 'Read together as one area · '}${info.area.toFixed(2)} km² · ${esc(info.states.map(stateName).join(', '))}</div>
     <div class="cb-t"><h2 class="title">${info.n} H${info.res} hexagon${one ? '' : 's'}</h2><button type="button" class="cb-add${adding ? ' on' : ''}" data-act="${adding ? 'adddone' : 'addhex'}">${adding ? 'Done' : `${PLUS}Add`}</button></div>
     ${adding ? `<div class="cb-hint" role="status">Click H${info.res} hexagons on the map.</div>` : ''}
     ${chips(items, 'drophex', 'closehex')}
     ${one ? '' : '<div class="acts"><button class="icon" data-act="copyhexes" title="Copy the hexagon IDs (H3 index)">' + ICON.link + '</button></div>'}${compareSwitch(st)}
-    ${each ? '' : `${grp}<div class="figs" style="margin-top:12px">${info.figs.map(fig).join('')}</div>`}</section>`;
+    ${each ? '' : `${grp}${await lst}<div class="figs" style="margin-top:12px">${info.figs.map(fig).join('')}</div>`}</section>`;
+}
+
+/** The property listings of the hexagons of a card (ui/listcounts.js); the card does not wait long for them: when their files come later, the
+ *  panel is drawn again. */
+function listingsOf(st, ids) {
+  let late = false;
+  const got = CTX.act.listingsIn(ids).catch((e) => { console.error(e); return null; });
+  const same = () => { const now = CTX.S.get(); return JSON.stringify([now.hex, now.hexes]) === JSON.stringify([st.hex, st.hexes]); };
+  return Promise.race([got, new Promise((r) => { setTimeout(() => { late = true; r(null); }, 700); })]).then((v) => {
+    if (late) got.then((x) => { if (x && same()) renderPanel(); });
+    return listingsBlock(v, st.var);
+  });
 }
 
 /** The hexagon's centre, or your position after Find me, in the status bar's format; click to copy. */
@@ -643,6 +657,7 @@ function hexName(h3id, state) {
 
 async function hexBand(st) {
   if (st.hexes.length || st.adding === 'hex') return hexesBand(st);
+  const lst = listingsOf(st, [st.hex]);
   const info = await CTX.act.hexInfo(st.hex);
   if (!info) return '';
   const name = await hexName(info.h, info.s);
@@ -678,7 +693,7 @@ async function hexBand(st) {
     ${infoFold([`Hexagon ID (H3 index)<b class="mono">${info.h}</b>`, gm ? esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`) : ''], 'Hexagon ID and notes', 'hex')}
     <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${name ? '<button class="textbtn" data-act="copyname" title="Copy the name and the hexagon ID, as two columns">Copy name and ID</button>' : ''}${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
     <button type="button" class="cb-add cb-hex" data-act="addhex" title="Add more hexagons of this size and read them together as one area">${PLUS}Add hexagons</button>
-    ${grp}${seat}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
+    ${grp}${seat}${await lst}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
 }
 
 /**

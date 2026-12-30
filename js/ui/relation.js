@@ -218,7 +218,7 @@ async function groups(a, lens, lens2, rest) {
 // ---- the block ------------------------------------------------------------------------------------------------------
 const plural = (n, one, many) => `${n0(n)} ${n === 1 ? one : many}`;
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const unitOf = (lens) => (lens.unitLabel && !['people', 'places', 'POIs', 'votes', 'booths', 'electors'].includes(lens.unitLabel) ? `, ${lens.unitLabel}` : '');
+const unitOf = (lens) => (lens.unitLabel && !['people', 'places', 'POIs', 'listings', 'votes', 'booths', 'electors'].includes(lens.unitLabel) ? `, ${lens.unitLabel}` : '');
 /** A value with its unit: "41%", "₹12,300/sqft", "18.2 nW/cm²/sr"; counted things need none. */
 const value = (v, lens) => {
   const t = fmtValue(v, lens); const u = unitOf(lens).slice(2);

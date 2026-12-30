@@ -149,6 +149,18 @@ html.adding .maplibregl-canvas-container.maplibregl-interactive { cursor: copy; 
 .inf-n .mono { display: block; font: 600 13px/1.5 ui-monospace, Consolas, monospace; color: var(--ink); user-select: all; }
 .note.inf-w { margin-top: 8px; color: var(--ink-2); }
 
+/* the property listings of a hexagon (ui/listcounts.js): the total, its four kinds, and the ones at an approximate place in one quiet line */
+.lst { margin-top: 14px; }
+html.poc-ui .panel .band .lst .lst-all .fl { font-size: 14px; font-weight: 600; }
+html.poc-ui .panel .band .lst .lst-all .fv { font-size: 22px; line-height: 1.2; }
+html.poc-ui .panel .lst > .note { margin: 0; padding: 6px 0; border-top: 1px solid var(--hair); }
+.lst-more { display: block; width: 100%; padding: 6px 0; border-top: 1px solid var(--hair); font-size: 12.5px; line-height: 1.4; text-align: left; color: var(--ink-3); }
+.lst-more:hover, .lst-more.on { color: var(--accent-ink); }
+/* the "i" at the end of that line; its text opens under both */
+.lst-more + .inf { margin-top: -25px; pointer-events: none; }
+.lst-more + .inf > * { pointer-events: auto; }
+.lst-more + .inf > .inf-i { display: grid; margin: 0 0 6px auto; }
+
 /* ---- less empty space in the two side panels: between blocks, not inside the rows ---- */
 html.poc-ui .panel .h2 { margin: 14px 0 6px; }
 html.poc-ui .pl-page > #sec-list > .h2:first-child { margin-top: 12px; }

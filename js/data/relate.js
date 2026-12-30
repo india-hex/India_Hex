@@ -734,7 +734,9 @@ export function linked(a, b) {
   const election = (x) => `${x.series.menu?.slice(1, 3).join('|')}|${x.year}`;
   const votes = election(a) === election(b) && a.mode === 'value' && b.mode === 'value' && isElection(s) && isElection(o);
   const whole = (x) => /^(Valid votes|Votes polled)$/.test(plain(x));
-  const contains = (x, y) => y.series.parent === x.series.id || (/^All /.test(x.label) && y.series.group === x.series.group && y.series.agg === 'sum' && x.series.agg === 'sum' && y.series.unit !== 'people' && !/^Kinds /.test(y.label))
+  // listings at an approximate place and plots are in no other count of listings
+  const apart = (y) => /^property_(listings_approx|plot_)/.test(y.series.id);
+  const contains = (x, y) => y.series.parent === x.series.id || (/^All /.test(x.label) && !apart(y) && y.series.group === x.series.group && y.series.agg === 'sum' && x.series.agg === 'sum' && y.series.unit !== 'people' && !/^Kinds /.test(y.label))
     || (votes && (whole(x) ? / votes$/.test(plain(y)) && !whole(y) : plain(x) === 'Electors' && y.series.unit === 'people' && /electors/i.test(plain(y)) && plain(y) !== 'Electors'));
   if (alike(a, b)) return `Both are the same measure${isElection(s) ? (votes ? '' : ' in two elections') : a.year !== b.year ? ' in two years' : ''}, so a relation is to be expected.`;
   if (s.id === o.id) return 'Both are worked out from the same measure, so a relation is to be expected.';

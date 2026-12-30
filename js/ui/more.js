@@ -135,7 +135,7 @@ export async function thirdFor(q, st) {
   return z;
 }
 
-const unitOf = (lens) => (lens.unitLabel && !['people', 'places', 'POIs', 'votes', 'booths', 'electors'].includes(lens.unitLabel) ? lens.unitLabel : '');
+const unitOf = (lens) => (lens.unitLabel && !['people', 'places', 'POIs', 'listings', 'votes', 'booths', 'electors'].includes(lens.unitLabel) ? lens.unitLabel : '');
 /** A value in a sentence, as ui/relation.js writes it: only ₹ and % are named. */
 const short = (v, lens) => { const u = unitOf(lens); return `${fmtValue(v, lens)}${u[0] === '₹' ? u.slice(1) : u[0] === '%' ? u : ''}`; };
 const name = (l) => called(l).name;

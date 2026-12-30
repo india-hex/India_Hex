@@ -13,6 +13,7 @@ import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv, routeFor, set
 import { initHexStore, cellSet, findCell, chunksFor, manifest, values as hexRaw } from './data/hexstore.js';
 import { loadUnits, unit, LEVEL_FIELD, placeOf, placeFromKey, isCombo, idsOf, stateOf, manyOf, childrenOf, watchSelection } from './data/units.js';
 import { initCombine, combinedCells } from './data/combine.js';
+import { listingSeries, inListings } from './ui/listcounts.js';
 import { initLens, lensOf, lens2Of, hexValues, unitValues, resAvailable, indiaBreaks, indiaRange, seriesById } from './lens.js';
 import { MapView } from './map/view.js';
 import { loadVectorStyle } from './map/overlays.js';
@@ -959,8 +960,16 @@ async function hexesInfo(ids) {
   }
   // the variable on the map first, when it is neither a key figure nor in the election's figures
   const shows = lens.none || lens.states || figs.some((f) => f.s.id === lens.id) || !at(lens.series).includes(lens.year) ? null : lens.series;
-  if (shows) figs.unshift({ s: shows, v: await combinedCells(shows, lens.year, cs), year: lens.year });
+  if (shows && !inListings(shows.id)) figs.unshift({ s: shows, v: await combinedCells(shows, lens.year, cs), year: lens.year });
   return { res, n: cells.length, cells, states, held, area: ids.reduce((t, id) => t + h3.cellArea(id, 'km2'), 0), figs, group };
+}
+/** The property listings in one or several hexagons, added up: a number for each line of their block (ui/listcounts.js); null where there are none. */
+async function listingsIn(ids) {
+  const ss = listingSeries();
+  const cells = ss ? (await Promise.all(ids.map((id) => findCell(id)))).filter(Boolean) : [];
+  if (!cells.length) return null;
+  const cs = cellsOf(cells);
+  return Promise.all(ss.map((s) => combinedCells(s, null, cs)));
 }
 /** The cells as a set (hexstore.js cellSet), one part each. */
 function cellsOf(cells) {
@@ -1071,7 +1080,7 @@ function effectiveOverlays(st, bmId) {
 // ---- actions used by UI modules ------------------------------------------------------------------
 ctx.actions = {}; // data-act name -> (data, button, state): what modules add to act.run below
 ctx.act = {
-  select, clearSelection, goToHex, hexInfo, hexesInfo, toast, acOf, addPlace, addHex, stopAdding,
+  select, clearSelection, goToHex, hexInfo, hexesInfo, listingsIn, toast, acOf, addPlace, addHex, stopAdding,
   // seats: for an AC's, PC's or district's own figures. An election on other seats (keyed false) has none, so unless
   // it is on the map or chosen, the state's latest election on the website's seats stands in for it
   electionHere: (stateId, seats = false) => {
