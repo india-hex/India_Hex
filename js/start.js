@@ -28,7 +28,7 @@
     'poc/varlist.js', 'ui/categories.js', 'elections/footprint.js', 'data/places.js', 'data/relate.js', 'data/wider.js', 'ui/compare.js',
     'ui/relation.js', 'ui/more.js', 'ui/info.js', 'ui/press.js', 'ui/listcounts.js', 'poc/seatbyseat.js', 'map/two.js'];
   // loaded when they are first used
-  const LATER = ['areas.js', 'map/hexlabels.js', 'poc/boothsearch.js', 'poc/register.js', 'ui/exporter.js', 'ui/namesearch.js'];
+  const LATER = ['areas.js', 'listings.js', 'map/hexlabels.js', 'poc/boothsearch.js', 'poc/register.js', 'ui/exporter.js', 'ui/namesearch.js'];
   const MARK = 'indiahex.code';
 
   window.indiaHexStart = true; // whole.js: this page asks for all modules of its version

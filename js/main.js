@@ -72,6 +72,7 @@ const DEFAULTS = {
   pins: '', catch: '', bel: '', booth: null, lines: [], lw: { ac: 1, pc: 1 }, fp: false, hexNames: false, env: '',
   each: false, ...NO_SECOND, // places compared one by one (ui/compare.js); a second variable, and more of them in the panel (map/two.js)
   areas: '', area: null, // results on the outlines of districts to villages in place of the hexagons (areas.js, only with config "areas")
+  lpins: true, // property pins in the chosen hexagon, while a property variable is on the map (listings.js, only with config "listings")
 };
 let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
 const hash = sanitize(knownLayers(readHash()));
@@ -131,6 +132,7 @@ function sanitize(h) {
     each: (v) => typeof v === 'boolean',
     areas: (v) => v === '' || (!!cfg.areas && (v === 'auto' || cfg.areas.levels.some((l) => l.id === v))),
     area: (v) => !!cfg.areas && /^[dthpnvw][\dA-Z/-]+$/.test(v),
+    lpins: (v) => typeof v === 'boolean',
     var2: (v) => v !== 'none' && v !== h.var && cfg.variables.some((s) => s.id === v),
     year2: (v) => Number.isFinite(v),
     view2: (v) => v === 'maps' || (v === 'height' && canSecond(seriesById(h.var2))),
@@ -586,6 +588,7 @@ async function coloursNow() {
   if (other && second) rt.legend2 = { sc: other.sc, lens: second, coverage: other.coverage, scopeName: second.states ? scopeName(second) : '' };
   rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '', area };
   applyBooths();
+  ctx.listings?.update();
   hexLabels?.update();
   updateLegend();
   ctx.two.drawn();
@@ -1141,7 +1144,7 @@ ctx.act = {
       const lens = lensOf(st);
       const place = st.sel ? unit(st.sel).full || unit(st.sel).name : SCOPE.name;
       const second = ctx.two.inPicture(place);
-      await (await EX()).png(ctx, { second, title: lens.none ? place : `${place}: ${lens.title}${second ? ` and ${second.title}` : ''}`, subtitle: [second ? '' : lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.areas?.levelLabel() || (ctx.cs ? `H${ctx.cs.res} hexagons` : ''), new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || ''].filter(Boolean).join(' · ') });
+      await (await EX()).png(ctx, { second, title: lens.none ? place : `${place}: ${lens.title}${second ? ` and ${second.title}` : ''}`, subtitle: [second ? '' : lens.none ? 'Boundaries' : lens.unitLabel || (lens.format === 'pct' ? '%' : ''), ctx.areas?.levelLabel() || (ctx.cs ? `H${ctx.cs.res} hexagons` : ''), new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }), lens.none ? '' : lens.markNote || '', ctx.listings?.inPicture() || ''].filter(Boolean).join(' · ') });
       toast('');
     } else if (id === 'locate') locate();
     else if (id === 'measure') S.set({ measuring: !st.measuring });
@@ -1293,6 +1296,7 @@ function wireMap() {
     const areas = !!ctx.areas?.on(st);
     const p = areas ? { hex: null, unit: null } : pickAt(e.point, st.level);
     const bt = boothTarget(e.point, p.hex != null);
+    const lp = ctx.listings?.over(over, bt ? null : e.point); // the text of a property pin
     const hl = bt ? bt.f.properties.loc : null;
     if (hl !== (rt.boothHover ?? null)) { rt.boothHover = hl; highlightBooths(); }
     if (hoverUnit !== p.unit) { view.setUnitHover(st.level, hoverUnit, false); hoverUnit = p.unit; view.setUnitHover(st.level, hoverUnit, true); }
@@ -1303,6 +1307,7 @@ function wireMap() {
       place(e.point);
       return;
     }
+    if (lp) { tip.innerHTML = lp; tip.hidden = false; place(e.point); return; }
     if (areas) { // an area's name and value
       tip.innerHTML = ctx.areas.tip(e.point);
       tip.hidden = !tip.innerHTML;
@@ -1342,7 +1347,7 @@ function wireMap() {
     place(e.point);
   });
   m.getCanvas().addEventListener('mouseleave', () => {
-    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1); ctx.areas?.noHover();
+    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1); ctx.areas?.noHover(); ctx.listings?.over(null);
     if (rt.boothHover != null) { rt.boothHover = null; highlightBooths(); }
   });
 
@@ -1368,6 +1373,7 @@ function wireMap() {
       ctx.act.selectBooth(rt.booth.el.id, bt.kind === 'pin' ? 'b' : 'c', bt.kind === 'pin' ? f.uid : f.loc, f.ac_no);
       return;
     }
+    if (ctx.listings?.holds(e.over || view, e.point, p.hex != null && ctx.cs ? ctx.cs.id(p.hex) : null)) return;
     if (p.hex != null && inSel) { S.set({ hex: ctx.cs.id(p.hex), hexes: [], booth: null }); if (isMobile()) $('#side').classList.remove('peek'); return; }
     if (st.booth) S.set({ booth: null });
     if (p.unit != null) {
@@ -1620,6 +1626,7 @@ if (cfg.areas) {
   ctx.areas = (await import('./areas.js')).initAreas(ctx, { recolour, fit, isMobile, changed: () => { $('#tip').hidden = true; updateCellsSoon(0); renderPanel(); } });
   renderLens();
 }
+if (cfg.listings) import('./listings.js').then((m) => m.initListings(ctx, views)).catch((e) => console.error(e));
 view.collapseAttribution();
 wireMap();
 wireMenu();

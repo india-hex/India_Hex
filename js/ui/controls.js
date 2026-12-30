@@ -216,7 +216,7 @@ export function renderLens() {
     </div>`;
   document.getElementById('lensBody').innerHTML = `
     ${CTX.areas ? CTX.areas.rows(st, hexagons) : hexagons}
-    ${boothRows(st)}${LAYERS ? LAYERS(st) : ''}
+    ${boothRows(st)}${CTX.listings?.row(st) || ''}${LAYERS ? LAYERS(st) : ''}
     <div class="stack-row">
       <div class="lab">Boundaries</div>${seg('level', Object.entries(L).map(([id, l]) => [id, l.label]), st.level)}
       <div class="also">${['ac', 'pc'].filter((l) => L[l]).map(widthRow).join('')}</div>
@@ -380,7 +380,7 @@ export function legendHTML() {
   const cov = lg.coverage;
   const { lens } = lg;
   // a marked year (config mark_by_year, e.g. 2013* in a team environment): its footnote, under the legend
-  const caveat = (lg.area ? `<div class="lnote lar">${esc(CTX.areas.note())}</div>` : '') + coverageNote(lens) + boothLegend(lens, lg.sc) + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
+  const caveat = (lg.area ? `<div class="lnote lar">${esc(CTX.areas.note())}</div>` : '') + coverageNote(lens) + boothLegend(lens, lg.sc) + (CTX.listings?.legend() || '') + (lens.markNote ? `<div class="lnote lmark">${esc(lens.markNote)}</div>` : '');
   const why = emptyWhy(lg);
   if (why) return `<div class="lnote nodata">${esc(why)}</div>${caveat}`;
   if (!lg.sc) return '';

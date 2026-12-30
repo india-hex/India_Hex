@@ -42,6 +42,9 @@ export function archiveUrl(path) {
   return `pmtiles://${key}`;
 }
 
+/** A .pmtiles file that a module reads itself, tile by tile (listings.js); its path carries ?v=. */
+export const openArchive = (path) => new pmtiles.PMTiles(new XSource(new URL(path, location.href).href, path));
+
 export function initBooths(cfg) {
   CFG = cfg;
   BY_ID = new Map((cfg.booths?.elections || []).map((e) => [e.id, e]));

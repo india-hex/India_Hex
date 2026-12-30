@@ -800,6 +800,18 @@ html.poc-ui .hl-seg button[aria-disabled="true"] { opacity: .45; cursor: not-all
   html.poc-ui input[type=range] { height: 32px; }
 }
 
+/* ---- Property pins (js/listings.js) ---- */
+.legend .lp-legend .cats { margin: 0 !important; font-size: 11.5px !important; }
+.lp-legend .cats i { border-radius: 50% !important; box-shadow: 0 0 0 1px rgba(22, 18, 12, .92), 0 0 0 1.5px rgba(255, 255, 255, .35); }
+.tip .lp-c { margin-top: 4px; }
+.tip .lp-m span { white-space: nowrap; } /* a long line breaks between size and price per sq ft */
+.tip .lp-c + .t3 { margin-top: 0; }
+@media (min-width: 821px) { /* the colours in one line under the scale */
+  html.poc-ui .poc-bar .pb-mid:has(.lp-legend) { flex-direction: column; row-gap: 6px; justify-self: stretch; }
+  html.poc-ui .poc-bar .pb-mid:has(.lp-legend) > .legend { flex: none; width: min(600px, 100%); }
+  .legend .lp-legend .cats { justify-content: center; }
+}
+
 /* ---- Areas (js/areas.js): results on the outlines of districts to villages in place of the hexagons ---- */
 html.poc-ui .ar-levels { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; }
 html.poc-ui .ar-levels button:nth-child(n + 5) { grid-column: span 2; } /* the two long names share the second line */
