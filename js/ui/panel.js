@@ -17,6 +17,7 @@ import { resultsBlock, resultFigs } from './results.js'; // AC/PC election resul
 import { SCOPE, envName, envLinks, auditBadge, routeFor } from '../data/env.js';
 import { nameSets, namesOfState, nameOf } from '../data/hexnames.js';
 import { seatLine } from '../data/seatfill.js';
+import { infoFold } from './info.js';
 
 let tok = 0;
 let CTX = null;
@@ -169,6 +170,9 @@ async function together(s, sel, last, first) {
 // key figures still on their way: blocks as large as the last figures (css .ph shows them after 0.2 s), so nothing below moves
 let figsH = 111;
 const PH_FIGS = '<span class="sr-only" role="status">Loading</span>' + '<div class="ph" aria-hidden="true"><i></i><i></i></div>'.repeat(2);
+
+/** What the booth figures say about how they were counted, behind one "i" under them. */
+const figNotes = (figs, key) => infoFold(figs.filter((f) => f.how).map((f) => `${escName(f.s.label)}: ${esc(f.how)}`), 'How these figures were counted', key);
 
 function figHTML(f, st, area) {
   if (f.res) return resultFigHTML(f);
@@ -494,13 +498,13 @@ function districtNote(u) {
   if (u.nod) t.push(`No district of today's list is drawn here${u.aka ? ` (before: ${u.aka.join(', ')})` : ''}.`);
   else if (u.aka) t.push(`Also known as ${u.aka.join(', ')}.`);
   if (u.approx) t.push('Its boundary line is approximate.');
-  return t.length ? `<p class="note">${esc(t.join(' '))}</p>` : '';
+  return `${u.approx ? '<p class="note inf-w">Approximate outline</p>' : ''}${infoFold(t.map(esc), 'About this district', 'district')}`;
 }
 
 /** Under an Assembly seat's name: what to know about its outline, when that is an estimate (config.json seats). */
 function seatNote(u) {
   const g = CTX.cfg.seats?.groups.find((x) => x.ac?.includes(u.id));
-  return g ? `<p class="note">${esc(g.note)}</p>` : '';
+  return g ? `<p class="note inf-w">Estimated outline</p>${infoFold(esc(g.note), 'About this outline', 'seat')}` : '';
 }
 
 function hero(st) {
@@ -547,7 +551,7 @@ function addHint(st) {
   if (st.adding !== 'place') return '';
   const m = manyOf(st.sel.level);
   const away = SCOPE.env?.state ? `<button type="button" class="textbtn" data-act="addindia">Add ${m} of other states</button>` : '';
-  return `<div class="cb-hint" role="status">Click ${m} on the map, or search for them above. They are ${st.each ? 'compared' : 'read together'} with ${idsOf(st.sel).length > 1 ? 'these' : esc(unit(st.sel).name)}.${away}</div>`;
+  return `<div class="cb-hint" role="status">Click ${m} on the map, or search above.${away}</div>`;
 }
 const CHIPS = 8; // places listed before "Show all"
 /** The added places, each with an x, and "Clear all". items: [[id, name, small text]] */
@@ -563,7 +567,7 @@ function togetherHero(st, u) {
   const items = ids.map((id) => { const x = U()[level][id]; return [id, x.name, [x.no != null ? x.no : '', states ? stateName(x.st) : ''].filter(Boolean).join(' · ')]; });
   // a state with a page of its own, read here with places of other states: from the data of all India
   const team = SCOPE.env ? null : (CTX.cfg.environments || []).find((e) => e.state && ids.some((id) => routeFor(U()[level][id].key, [e])));
-  const mixed = team && !routeFor(u.key, [team]) ? `<p class="note">${esc(team.label)} is read here from the same all-India data as the other places. Its own page, with the team's data, opens when only places of ${esc(team.label)} are in the list.</p>` : '';
+  const mixed = team && !routeFor(u.key, [team]) ? infoFold(`${esc(team.label)} is read here from the same all-India data as the other places. Its own page, with the team's data, opens when only places of ${esc(team.label)} are in the list.`, 'About these figures', 'mixed') : '';
   const view = placesView(st);
   return `<div class="kicker">${comparingIn(view) ? 'Compared place by place' : 'Read together as one place'} · ${Math.round(u.area).toLocaleString('en-IN')} km²</div>
     <div class="cb-t"><h1 class="title${u.name.length > 22 ? ' small' : ''}">${esc(u.name)}</h1>${addButton(st)}</div>${addHint(st)}
@@ -582,9 +586,9 @@ async function hexesBand(st) {
   const ids = st.hexes.length ? st.hexes : [st.hex];
   const info = await CTX.act.hexesInfo(ids);
   if (!info) return '';
-  const items = await Promise.all(info.cells.map(async (c) => {
+  const items = await Promise.all(info.cells.map(async (c, i) => {
     const name = await hexName(c.h, c.s);
-    return [c.h, name ? name.full : c.h, name ? '' : c.a >= 0 ? U().ac[c.a].name : stateName(c.s)];
+    return [c.h, name ? name.full : `Hexagon ${i + 1}`, name ? '' : c.a >= 0 ? U().ac[c.a].name : stateName(c.s)];
   }));
   const fig = ({ s, v, year }) => {
     const lens = lensOf({ ...st, var: s.id, mode: 'value', density: false, year });
@@ -600,7 +604,7 @@ async function hexesBand(st) {
   return `<section class="band"><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     <div class="kicker">${one ? '' : each ? 'Compared hexagon by hexagon · ' : 'Read together as one area · '}${info.area.toFixed(2)} km² · ${esc(info.states.map(stateName).join(', '))}</div>
     <div class="cb-t"><h2 class="title">${info.n} H${info.res} hexagon${one ? '' : 's'}</h2><button type="button" class="cb-add${adding ? ' on' : ''}" data-act="${adding ? 'adddone' : 'addhex'}">${adding ? 'Done' : `${PLUS}Add`}</button></div>
-    ${adding ? `<div class="cb-hint" role="status">Click H${info.res} hexagons on the map to add them. Hexagons of one size only, so none is counted twice.</div>` : ''}
+    ${adding ? `<div class="cb-hint" role="status">Click H${info.res} hexagons on the map.</div>` : ''}
     ${chips(items, 'drophex', 'closehex')}
     ${one ? '' : '<div class="acts"><button class="icon" data-act="copyhexes" title="Copy the hexagon IDs (H3 index)">' + ICON.link + '</button></div>'}${compareSwitch(st)}
     ${each ? '' : `${grp}<div class="figs" style="margin-top:12px">${info.figs.map(fig).join('')}</div>`}</section>`;
@@ -623,6 +627,9 @@ function namedStates() {
   const without = U().state.length - have.size;
   return have.size <= without ? `Hexagons in ${list(true)}` : `Hexagons${without ? ` (not in ${list(false)})` : ''}`;
 }
+
+/** A marked year (2013*) in two words; its whole note is behind the "i". */
+const markShort = (mark, note) => `${mark} ${/estimate/i.test(note || '') ? 'own estimate' : 'see the notes'}`;
 
 function hexName(h3id, state) {
   if (!namesOfState(state)) return null;
@@ -659,15 +666,16 @@ async function hexBand(st) {
   const gm = info.group ? info.group.figs.map((f) => f.s).find((s) => markOf(s, info.group.year)) : null;
   const grp = info.group && info.group.figs.length
     ? `<div class="kicker" style="margin-top:14px">${esc(info.group.name.replace(/ \([\d, *]+\)$/, ''))} · ${periodLabel(info.group.year)}${gm ? esc(markOf(gm, info.group.year)) : ''}</div>
-      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f, '', true)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`)}</p>` : ''}` : '';
+      ${info.group.figs.every((f) => !Number.isFinite(f.v)) ? '<p class="note">No modelled votes in this hexagon for this election.</p>' : `<div class="figs" style="margin-top:8px">${info.group.figs.map((f) => fig(f, '', true)).join('')}</div>`}${gm ? `<p class="note mark-note">${esc(markShort(markOf(gm, info.group.year), gm.mark_note))}</p>` : ''}` : '';
   // an all-India Lok Sabha layer coloured here by the official result of the hexagon's seat (data/seatfill.js)
   const seat = info.seat ? `<div class="kicker" style="margin-top:14px">${esc(stateName(info.s))} Lok Sabha · ${info.seat.el.year}</div>
       <p class="note">${escName(seatLine(info.seat))}.</p><div class="figs" style="margin-top:8px">${info.seat.figs.map((f) => fig(f)).join('')}</div>` : '';
   return `<section class="band"${namesOfState(info.s) ? ` data-hx="${info.h}"` : ''}><button class="icon close" data-act="closehex" title="Close">${ICON.x}</button>
     ${h3IsHere(st) ? `<div class="kicker"><b>You are here</b> · accurate to ${st.here.acc < 1000 ? `${Math.round(st.here.acc)} m` : `${(st.here.acc / 1000).toFixed(1)} km`}</div>` : ''}
     ${name ? `<h2 class="title hx-title">${esc(name.full)}</h2>` : ''}<div class="kicker">H${info.res} hexagon · ${info.area.toFixed(2)} km² · ${esc(stateName(info.s))}</div>
-    <h2 class="title mono">${info.h}</h2><div class="meta">${links.join('')}</div>
+    ${name ? '' : `<h2 class="title">${info.a >= 0 ? `Hexagon in ${esc(U().ac[info.a].name)}` : 'Hexagon'}</h2>`}<div class="meta">${links.join('')}</div>
     ${coordLine(st, info)}
+    ${infoFold([`Hexagon ID (H3 index)<b class="mono">${info.h}</b>`, gm ? esc(`${markOf(gm, info.group.year)} ${gm.mark_note || ''}`) : ''], 'Hexagon ID and notes', 'hex')}
     <div class="acts"><button class="icon" data-act="copyhex" title="Copy hexagon ID (H3 index)">${ICON.link}</button>${name ? '<button class="textbtn" data-act="copyname" title="Copy the name and the hexagon ID, as two columns">Copy name and ID</button>' : ''}${googleLinks(info.lng, info.lat, { 6: 11, 7: 13, 8: 15 }[info.res])}</div>
     <button type="button" class="cb-add cb-hex" data-act="addhex" title="Add more hexagons of this size and read them together as one area">${PLUS}Add hexagons</button>
     ${grp}${seat}<div class="figs" style="margin-top:12px">${figs}</div></section>`;
@@ -724,6 +732,9 @@ function followSpot(st) {
   lastKind = kind;
 }
 
+/** The card of an area ends with its source: behind the "i" as well; what says how far its result can be trusted stays. */
+const tuckSource = (html) => html.replace(/<p class="note">((?:(?!<\/p>).)*)<\/p>(\s*<\/section>)$/s, (_, t, end) => infoFold(t, 'Source and method', 'area') + end);
+
 function tabsOf(st, lens) {
   const lvl = st.sel?.level;
   const seats = { state: 'States', district: 'Districts' }[st.level] || 'Seats';
@@ -765,6 +776,10 @@ function drawTabs() {
     if (at) box.querySelector(`[data-pltab="${at}"]`)?.focus();
   }
   for (const x of document.querySelectorAll('#panel > .pl-page')) x.hidden = x.dataset.pg !== now;
+  // two variables: how they go together stands on the tab of a clicked hexagon, booth or area too, above its figures, not only on the tab of the place
+  const rel = document.getElementById('sec-relation');
+  const at = document.getElementById(now === 'spot' ? 'sec-band' : 'sec-compare');
+  if (rel && at && rel.nextElementSibling !== at) at.before(rel);
 }
 const page = (id, html) => (HOOK ? `<div class="pl-page" id="plPage-${id}" data-pg="${id}" role="tabpanel" aria-labelledby="plTab-${id}">${html}</div>` : html);
 
@@ -834,7 +849,7 @@ export async function renderPanel() {
     if (id === 'sec-figs') { el.style.minHeight = ''; figsH = el.offsetHeight || figsH; }
     if (focused) { const f = document.getElementById('listFilter'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
   }).catch((e) => console.error(e));
-  fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : areaOf(st) ? CTX.areas.card(st) : Promise.resolve(''));
+  fill('sec-band', st.booth ? boothBand(st) : st.hex ? hexBand(st) : areaOf(st) ? CTX.areas.card(st).then(tuckSource) : Promise.resolve(''));
   fill('sec-relation', relationBlock(st, lens)); // a second variable on the map: how the two go together
   fill('sec-results', resultsBlock(st, lens)); // AC/PC election results card
   fill('sec-block', lensBlock(st, lens));
@@ -850,7 +865,7 @@ export async function renderPanel() {
       const h = document.getElementById('sec-hero');
       if (h && t === tok) h.innerHTML = hero(st);
     }
-    return [...(elect ? ef : []), ...figs.filter((f) => up.has(f.s.id))].map((f) => figHTML(f, st, area)).join('');
+    return [...(elect ? ef : []), ...figs.filter((f) => up.has(f.s.id))].map((f) => figHTML(f, st, area)).join('') + figNotes(elect ? ef : [], 'figs');
   }));
   fill('sec-more-figs', figsP.then(([ef, figs]) => {
     const rest = [...(elect ? [] : ef), ...figs.filter((f) => !up.has(f.s.id))];
@@ -858,9 +873,9 @@ export async function renderPanel() {
       const more = document.getElementById('sec-more');
       const what = document.getElementById('sec-more-what');
       if (more) more.hidden = !rest.length && !LC.some(([id]) => seriesById(id));
-      if (what) what.textContent = [...rest.map((f) => (f.res ? f.label : f.tag ? f.tag : f.s.label)), 'land cover'].slice(0, 6).join(' · ');
+      if (what) what.textContent = [...new Set([...rest.map((f) => (f.res ? f.label : f.tag ? f.tag : f.s.label)), 'land cover'])].slice(0, 3).join(' · ');
     }
-    return rest.map((f) => figHTML(f, st, area)).join('');
+    return rest.map((f) => figHTML(f, st, area)).join('') + figNotes(elect ? [] : ef, 'figs-more');
   }));
   fill('sec-lc', landCover(st.sel));
   if (HOOK) fill('sec-topics', HOOK.topics(st, lens));

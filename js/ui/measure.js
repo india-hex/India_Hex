@@ -56,7 +56,7 @@ export function initMeasure(ctx) {
     let big; let hint;
     if (!n) {
       big = '0 m';
-      hint = `${t ? 'Tap' : 'Click'} the map to add the first point`;
+      hint = `${t ? 'Tap' : 'Click'} the map to start`;
     } else if (closed) {
       big = fmtArea(ringArea(pts));
       hint = `area · perimeter ${fmtLength(ringPerimeter(pts))}`;
@@ -65,7 +65,7 @@ export function initMeasure(ctx) {
       const extra = drawing() && cursor && !t ? distance(pts[n - 1], cursor) : 0;
       big = `${fmtLength(total)}${extra ? `<small>+${fmtLength(extra)} to the pointer</small>` : ''}`;
       hint = finished
-        ? `path of ${nPts} · ${t ? 'tap' : 'click'} the map to start a new one`
+        ? `${nPts} · ${t ? 'tap' : 'click'} the map for a new path`
         : `${nPts} · ${t ? 'double-tap' : 'double-click'} to finish${n >= 3 ? ` · ${t ? 'tap' : 'click'} the first point to close` : ''}`;
     }
     card.innerHTML = `<div class="mc-text"><div class="mc-num">${big}</div><div class="mc-hint">${hint}</div></div>

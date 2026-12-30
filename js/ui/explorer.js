@@ -503,7 +503,7 @@ function renderSearch() {
     ? `${noneHit ? `<section class="ex-sec ex-toprow">${noneRow(st)}</section>` : ''}
       ${nEl ? `<section class="ex-sec ex-lv-el"><h3 class="ex-h">Elections<small>${nEl}</small></h3>${el}</section>` : ''}
       ${nFt ? `<section class="ex-sec ex-lv-ft"><h3 class="ex-h">Featured<small>${nFt}</small></h3>${ft}</section>` : ''}`
-    : `<div class="ex-empty"><b>Nothing matches “${esc(ui.q.trim())}”.</b><span>Try one word: a theme (forest, price), a party or a state.</span></div>`;
+    : `<div class="ex-empty"><b>Nothing matches “${esc(ui.q.trim())}”.</b><span>Try one word: a theme, a party or a state.</span></div>`;
 }
 
 // ---- drill columns ------------------------------------------------------------------------------

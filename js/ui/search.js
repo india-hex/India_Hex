@@ -105,7 +105,7 @@ export function initSearch(ctx) {
   input.addEventListener('focus', () => input.value && run(input.value, box));
   if (nameSets().length) {
     input.placeholder = 'Place, variable, hexagon name';
-    input.title = 'Search a place, a hexagon by its name (H8-173-Jayanagar, or part of it) or its ID (H3 index: starts with 86, 87 or 88), or a variable';
+    input.title = 'Hexagons: by name (H8-173-Jayanagar, or part of it) or ID (H3 index: starts with 86, 87 or 88)';
     const again = () => { if (document.activeElement === input && input.value) run(input.value, box); };
     names = () => { if (!NAMES.loading || (NAMES.api && !NAMES.busy && NAMES.api.stale())) loadNames(ctx, again); };
     input.addEventListener('focus', names);
@@ -145,9 +145,9 @@ export function hexQuery(q) {
   const id = t.length >= 9 ? t.padEnd(15, 'f') : t;
   if (id.length === 15 && h3.isValidCell(id)) {
     const res = h3.getResolution(id);
-    return SIZES.includes(res) ? { id, res } : { hint: `This is an H${res} hexagon. The map has H6, H7 and H8.` };
+    return SIZES.includes(res) ? { id, res } : { hint: `H${res} hexagon: the map has only H6, H7 and H8.` };
   }
-  return /^8[678]/.test(t) ? { hint: 'Not a complete hexagon ID. An ID has 15 characters and starts with 86 (H6), 87 (H7) or 88 (H8).' } : null;
+  return /^8[678]/.test(t) ? { hint: 'Incomplete hexagon ID: it has 15 characters and starts with 86 (H6), 87 (H7) or 88 (H8).' } : null;
 }
 const SIZES = [6, 7, 8];
 
@@ -156,7 +156,7 @@ async function wide(q, seq, box, item) {
   const got = await NAMES.api.findAll(q).catch((e) => { console.warn(e); return null; });
   const slot = box.querySelector('.sr-wide');
   if (seq !== SEQ || !slot) return;
-  const line = got ? (got.short ? 'Type three letters or more of the name' : 'No hexagon of another state has this name') : 'The names of all of India could not be loaded. Try again';
+  const line = got ? (got.short ? 'Type at least three letters' : 'No match in other states') : 'Could not be loaded. Try again';
   slot.innerHTML = `<div class="sr-head">Hexagons by name · all of India</div>${got?.items.length ? got.items.map((h) => item(h, -1)).join('') : `<div class="sr-empty">${line}</div>`}`;
   if (got?.items.length) box.querySelector(':scope > .sr-empty')?.remove();
   if (!box.querySelector('.sr.on')) box.querySelector('.sr')?.classList.add('on');
@@ -213,14 +213,14 @@ function run(q, box) {
     return `<button class="sr${k === 0 ? ' on' : ''}" data-kind="${h.kind}" data-id="${h.id}"><span class="t">${CTX.rt.listed(h) ? 'Added' : h.tag}</span><span><div class="n">${nm}</div><div class="m">${esc(h.sub)}${h.badge ? ` ${h.badge}` : ''}</div></span></button>`;
   };
   let k = 0;
-  const none = `<div class="sr-empty">${esc(hq?.hint || only ? hq?.hint || `No ${CTX.cfg.boundaries.levels[ADD].one} matches` : `No place, variable or hexagon matches${NAMES.api?.where() ? `. Of the hexagons’ names, those of ${NAMES.api.where()} were searched` : ''}`)}</div>`;
+  const none = `<div class="sr-empty">${esc(hq?.hint || only ? hq?.hint || `No ${CTX.cfg.boundaries.levels[ADD].one} matches` : `No place, variable or hexagon matches${NAMES.api?.where() ? ` (hexagon names: only ${NAMES.api.where()} searched)` : ''}`)}</div>`;
   const all = !hq && !bq && !only && NAMES.api?.hasAll() && ql.replace(/[\s\d]/g, '').length > 2; // the last line: the names of all other states too
-  const wait = `<div class="sr-empty">${more ? 'Looking up hexagons…' : 'Loading the hexagons’ names…'}</div>`;
+  const wait = `<div class="sr-empty">${more ? 'Looking up hexagons…' : 'Loading hexagon names…'}</div>`;
   const named = () => (byName.length || more ? `<div class="sr-names"${byName.length ? '' : ' hidden'}><div class="sr-head">Hexagons by name${NAMES.api?.where() ? ` · ${esc(NAMES.api.where())}` : ''}</div>${byName.map((h) => item(h, k++)).join('')}</div>` : '');
   box.innerHTML = (bq ? '<div class="sr-head">Booths</div><div class="sr-booths"><div class="sr-empty">Looking up booths…</div></div>' : '')
     + (!hits.length ? (bq || byName.length ? '' : more || (NAMES.loading && !NAMES.api && !hq && !only) ? wait : none)
     : `${hexes.length ? `<div class="sr-head">Hexagons</div>${hexes.map((h) => item(h, k++)).join('')}` : ''}${places.length ? `<div class="sr-head">Places</div>${places.map((h) => item(h, k++)).join('')}` : ''}${vars.length ? `<div class="sr-head">Variables</div>${vars.map((h) => item(h, k++)).join('')}` : ''}${stories.length ? `<div class="sr-head">Stories</div>${stories.map((h) => item(h, k++)).join('')}` : ''}`) + named()
-    + (all ? `<div class="sr-wide">${WIDE.on ? '<div class="sr-head">Hexagons by name · all of India</div><div class="sr-empty">Searching all of India…</div>' : `<button class="sr${k === 0 ? ' on' : ''}" data-kind="wide" data-id=""><span class="t">All</span><span><div class="n">Search all of India</div><div class="m">The hexagons’ names in every other state</div></span></button>`}</div>` : '');
+    + (all ? `<div class="sr-wide">${WIDE.on ? '<div class="sr-head">Hexagons by name · all of India</div><div class="sr-empty">Searching all of India…</div>' : `<button class="sr${k === 0 ? ' on' : ''}" data-kind="wide" data-id=""><span class="t">All</span><span><div class="n">Search all of India</div><div class="m">Hexagon names in other states</div></span></button>`}</div>` : '');
   box.hidden = false;
   if (all && WIDE.on) wide(q, seq, box, item);
   more?.catch(() => ({ items: [] })).then(({ after, exact, items }) => {

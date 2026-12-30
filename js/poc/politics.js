@@ -23,6 +23,7 @@ import { esc, escName, compact } from '../scales.js';
 import { nationPart } from '../data/nation.js';
 import { readHash } from '../store.js';
 import { load } from '../ui/results.js';
+import { infoFold } from '../ui/info.js';
 import { renderPanel } from '../ui/panel.js';
 import { model, many, heldIn, homeState, partiesIn, shareOf, readLens, HOUSE_NAME } from './model.js';
 import { barPref, resetPref, render as renderBar } from './bar.js';
@@ -505,7 +506,7 @@ function hexCard(H, f, e) {
     return `<button class="pr-row" data-psel="ac:${u ? u.id : ''}"${u ? '' : ' disabled'}><span class="pr-nm">${u ? escName(u.name) : `AC ${no}`}</span><span class="pr-m">${share(pm)}</span></button>`;
   }).join('')}</div>` : '';
   return `<section class="pr-card pr-hexc" aria-label="Shares in this hexagon">${tbl}
-    ${gone.length ? `<p class="pr-absent">Did not contest: ${gone.map(esc).join(', ')} (contested ${esc(H.p0.label)})</p>` : ''}${ms ? `<p class="pr-absent pr-mark">${esc(`${mk(e.year) || mk(H.p0?.year)} ${ms.mark_note || ''}`)}</p>` : ''}${sp}</section>`;
+    ${gone.length ? `<p class="pr-absent">Did not contest: ${gone.map(esc).join(', ')} (contested ${esc(H.p0.label)})</p>` : ''}${ms ? `<p class="pr-absent pr-mark">${esc(`${mk(e.year) || mk(H.p0?.year)} ${/estimate/i.test(ms.mark_note || '') ? 'own estimate' : 'see the notes'}`)}</p>${infoFold(esc(ms.mark_note || ''), 'About this year', 'mark')}` : ''}${sp}</section>`;
 }
 
 function hexView(h3id, e, seat) {
@@ -763,7 +764,7 @@ function startPage() {
   if (across(sel)) { // places of several states: what they voted in together
     return `<section class="pr-card"><div class="pr-h"><span>${escName(unit(sel).name)}</span><small>${esc(statesOf(sel))}</small></div>
       <div class="pr-sub">${HOUSE_NAME.ge}</div><div class="pr-chips">${nat.map(({ y }) => `<button class="pr-chip" data-pnat="${y}" aria-label="Lok Sabha ${y}">${y}</button>`).join('')}</div>
-      <p class="pr-none">${HOUSE_NAME.ae} elections are held state by state, in different years, so places of several states have no ${HOUSE_NAME.ae} total. Choose places of one state to see them.</p></section>`;
+      <p class="pr-none">${HOUSE_NAME.ae} elections: choose places of one state.</p></section>`;
   }
   const india = nat.length ? `<section class="pr-card"><div class="pr-h"><span>Lok Sabha, all India</span><small>states on hexagons</small></div>
     <div class="pr-nats">${nat.map(({ y, k }) => `<button class="pr-nat" data-pnat="${y}" aria-label="Lok Sabha ${y}, all India: ${onStates(k)}"><b>${y}</b><small>${k}</small></button>`).join('')}</div></section>` : '';

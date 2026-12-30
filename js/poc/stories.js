@@ -316,10 +316,10 @@ function render(yearOnly = false) {
         <button data-ps="prev" aria-label="Previous step"${i === 0 ? ' disabled' : ''}>${I.prev}</button>
         <button class="ps-play" data-ps="play" aria-label="${playing ? 'Pause' : 'Play'}">${playing ? I.pause : I.play}</button>
         <button data-ps="next" aria-label="Next step"${i === n - 1 ? ' disabled' : ''}>${I.next}</button></div>
-      <button class="ps-x" data-ps="x" aria-label="Leave the story" title="Leave the story (Esc)">${I.x}</button></div>
+      <button class="ps-x" data-ps="x" aria-label="Leave the story" title="Close (Esc)">${I.x}</button></div>
     <h3 class="ps-title">${escName(story.title)}</h3>
     ${hero}
-    <p class="ps-text"><span class="ps-look">Look for</span>${esc(s.text)}</p>
+    <p class="ps-text">${esc(s.text)}</p>
     <div class="ps-prog"><i style="animation-duration:${dwell(s)}ms"></i></div>`;
   if (card.dataset.at !== `${story.id}:${i}`) { card.dataset.at = `${story.id}:${i}`; countUp(card.querySelector('.ps-num')); }
 }

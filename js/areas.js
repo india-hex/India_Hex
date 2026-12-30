@@ -303,11 +303,9 @@ export function tip(point) {
   hover(i);
   if (i == null) return '';
   const { level, v, r, lens } = shown;
-  const up = levels().slice(0, -1).every((l) => NAMES[l.id]) || level === 'district' ? whereText(level, i) : '';
-  if (!up && level !== 'district') namesUpTo(level).catch(() => {});
-  const val = Number.isFinite(v[i]) ? `<div class="t3"><b>${fmtValue(v[i], lens)}</b> ${esc(lens.unitLabel)}</div>${careShort(r, i) ? `<div class="t2">${esc(careShort(r, i))}</div>` : ''}`
+  const val = Number.isFinite(v[i]) ? `<div class="t3"><b>${fmtValue(v[i], lens)}</b> ${esc((lens.unitLabel || '').replace('percentage points', 'points'))}</div>${careShort(r, i) ? `<div class="t2">${esc(careShort(r, i))}</div>` : ''}`
     : `<div class="t3">${esc(WHY[r.f[i] >> 5] || NO_RESULT)}</div>`;
-  return `<div class="t1">${esc(nameOf(level, i))}</div><div class="t2">${esc(kindOf(level, i))}${up ? ` · ${esc(up)}` : ''}</div>${val}`;
+  return `<div class="t1">${esc(nameOf(level, i))}</div>${val}`;
 }
 export function noHover() { hover(null); }
 
@@ -377,16 +375,16 @@ function care(r, i) {
   const missing = r.m?.[i] || 0;
   const pts = far(r, i);
   if ((r.f[i] >> 4) & 1) return `Few votes here (${r.v[i].toLocaleString('en-IN')}): take with care.`;
-  if (missing >= 10) return `About ${missing}% of the votes here are missing in the booth results: take with care.`;
-  if (pts > 0) return `Estimate from the voters\u2019 polling areas; can be about ${pts} points off.`;
-  if (pts < 0) return 'A rough estimate: take with care.';
+  if (missing >= 10) return `About ${missing}% of the votes here are missing: take with care.`;
+  if (pts > 0) return `Estimate from polling areas: can be about ${pts} points off.`;
+  if (pts < 0) return 'Rough estimate: take with care.';
   return (r.f[i] & 3) === 2 ? 'Less exact here than elsewhere.' : '';
 }
 /** The same in the hover text, only where the map marks the area or few votes were cast. */
 function careShort(r, i) {
-  if ((r.f[i] >> 4) & 1) return 'Few votes here';
+  if ((r.f[i] >> 4) & 1) return 'Few votes';
   const pts = far(r, i);
-  return pts > 0 ? `Estimate, can be about ${pts} points off` : pts < 0 ? 'Rough estimate' : '';
+  return pts > 0 ? `± ${pts} points` : pts < 0 ? 'Rough estimate' : '';
 }
 
 export async function card(st) {
@@ -425,7 +423,7 @@ export async function card(st) {
     ${chain.length ? `<div class="meta ar-in">${chain.join('')}</div>` : ''}
     <div class="kicker ar-el">${esc(label(now))}</div>
     ${main}
-    <table class="ar-five"><caption>Five elections, vote share in %</caption><thead><tr><td></td>${P.map((p) => `<th scope="col">${esc(p.label)}</th>`).join('')}</tr></thead><tbody>${CFG.elections.map((e, k) => row(e, rs[k])).join('')}</tbody></table>
+    <table class="ar-five"><caption>Vote share, %</caption><thead><tr><td></td>${P.map((p) => `<th scope="col">${esc(p.label)}</th>`).join('')}</tr></thead><tbody>${CFG.elections.map((e, k) => row(e, rs[k])).join('')}</tbody></table>
     <p class="note">${esc(CFG.note)}. <button type="button" class="rs-link" data-act="about">More</button></p></section>`;
 }
 

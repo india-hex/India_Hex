@@ -23,9 +23,9 @@ export function initStatusBar(ctx) {
   if (!cfg.features.coordinates) { el.hidden = true; return; }
   el.hidden = false;
   el.innerHTML = `
-    <span class="sb-scale" title="Scale at the bottom of the view"><span class="sb-bar"></span><span class="sb-lbl"></span></span>
-    <span class="sb-cam" title="Approximate height of the viewpoint above the ground"></span>
-    <button class="sb-coord" type="button" title="Click to copy latitude, longitude"></button>`;
+    <span class="sb-scale" title="Scale at the bottom of the map"><span class="sb-bar"></span><span class="sb-lbl"></span></span>
+    <span class="sb-cam" title="Approximate viewing height"></span>
+    <button class="sb-coord" type="button" title="Copy latitude, longitude"></button>`;
   const bar = el.querySelector('.sb-bar');
   const lbl = el.querySelector('.sb-lbl');
   const cam = el.querySelector('.sb-cam');

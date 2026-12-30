@@ -110,13 +110,13 @@ function draw(r) {
   body.innerHTML = `<header class="rg-h"><div><h2>${esc(r.name)}</h2><p>${r.summary.variables} variables · built ${esc(r.built)}</p></div>
       <div class="rg-acts"><button data-rg="csv"></button><button class="rg-x" data-rg="x" aria-label="Close">×</button></div></header>
     <div class="rg-vtop"></div><div class="rg-f"></div>
-    <div class="rg-bar"><input class="rg-q" type="search" placeholder="Search every column: name, id, source, definition…" autocomplete="off" value="${esc(S.q)}">
+    <div class="rg-bar"><input class="rg-q" type="search" placeholder="Name, id, source, definition…" autocomplete="off" value="${esc(S.q)}">
       <span class="rg-n" aria-live="polite"></span><button class="rg-clear" data-rg="clear">Clear filters</button></div>
     <div class="rg-tw"><table class="rg-t rg-vars"><thead></thead><tbody></tbody></table></div>
-    <h3>Sources <small>pick one to show its variables</small></h3>
+    <h3>Sources <small>click to filter</small></h3>
     <div class="rg-tw"><table class="rg-t rg-src"><thead><tr><th>Source</th><th>Variables</th></tr></thead>
       <tbody>${r.summary.sources.map(([s, n]) => `<tr data-src="${esc(s)}"><td>${esc(s)}</td><td>${n}</td></tr>`).join('')}</tbody></table></div>
-    ${r.layers?.length ? `<h3>Other layers <small>names, counts and outlines: not variables</small></h3>${table(r.columns.layers, r.layers, 'rg-lay')}` : ''}
+    ${r.layers?.length ? `<h3>Other layers <small>names, counts, outlines</small></h3>${table(r.columns.layers, r.layers, 'rg-lay')}` : ''}
     ${r.booths.length ? `<h3>Booths</h3>${table(r.columns.booths, r.booths, 'rg-bt')}` : ''}
     ${r.left_out.length ? `<h3>Left out</h3>${table(r.columns.left_out, r.left_out)}` : ''}
     <h3>Releases</h3>${table(r.columns.releases, r.releases)}`;
@@ -184,14 +184,14 @@ function view() {
   box.querySelector('.rg-vars thead').innerHTML = `<tr>${cols.map((c) => `<th data-sort="${esc(c)}" title="Sort">${esc(c)}</th>`).join('')}</tr>`;
   box.querySelector('.rg-vars tbody').innerHTML = rows.length
     ? rows.map((r) => `<tr>${cols.map((c) => cell(r.v, c)).join('')}</tr>`).join('')
-    : `<tr><td colspan="${cols.length}" class="rg-none">No variable matches. Clear filters to see all.</td></tr>`;
+    : `<tr><td colspan="${cols.length}" class="rg-none">No variable matches.</td></tr>`;
   for (const th of box.querySelectorAll('.rg-vars th[data-sort]')) {
     th.setAttribute('aria-sort', th.dataset.sort === S.sort ? (S.dir === 1 ? 'ascending' : 'descending') : 'none');
   }
   const any = !!S.q || Object.values(S.sel).some((s) => s.size);
   box.querySelector('.rg-n').textContent = `${rows.length} of ${ROWS.length} variables`;
   box.querySelector('.rg-clear').hidden = !any;
-  box.querySelector('[data-rg="csv"]').textContent = any ? `Download these ${rows.length} (Excel)` : 'Download all variables (Excel)';
+  box.querySelector('[data-rg="csv"]').textContent = any ? `Download these ${rows.length} (Excel)` : 'Download all (Excel)';
   for (const tr of box.querySelectorAll('.rg-src tr[data-src]')) tr.classList.toggle('on', !!S.sel.Source?.has(tr.dataset.src));
 }
 

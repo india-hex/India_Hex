@@ -316,7 +316,7 @@ input[type=range] { accent-color: var(--sel); width: 100%; }
 .ov-btn { padding: 9px 12px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); background: var(--float); border: 1px solid var(--hair); border-radius: var(--r-card); box-shadow: var(--float-shadow); }
 .ov-btn:hover { color: var(--ink); }
 .ov-pop { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 190px; padding: 8px 12px; background: var(--paper); border: 1px solid var(--hair-2); border-radius: var(--r-card); box-shadow: var(--float-shadow); }
-.ov-pop .tog.dis { opacity: .4; cursor: default; }
+.ov-pop .tog.dis { cursor: not-allowed; } /* the text stays readable: a dashed switch says it (poc.css, Layers) */
 .bases:has(.ov-pop:not([hidden])) { z-index: 7; } /* open: above the bar in a narrow window */
 /* the switches of this menu take the keyboard's focus (Tab, Space) */
 .ov-pop .tog { position: relative; }

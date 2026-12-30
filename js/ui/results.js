@@ -5,6 +5,7 @@
 //                            house and year), or one line per house for the state's latest election
 //   initResults(ctx)         event wiring (top-N control, switching the map to an election)
 import { esc, compact } from '../scales.js';
+import { infoFold } from './info.js';
 import { xfetch } from '../data/shards.js';
 import { units, unit, isCombo, manyOf } from '../data/units.js';
 import { resultsOf } from '../data/combine.js';
@@ -219,12 +220,13 @@ async function card(el, level, id, pre = null) {
   }).join('')}</div>` : '';
   // notes: incomplete unit, the seat map's PC where India Hex's own PC layer differs, election gaps
   const notes = pre ? pre.notes : [];
-  if (u.x) notes.push(`<p class="note rs-warn">Incomplete${u.note ? `: ${esc(u.note)}` : ''}.</p>`);
+  const more = []; // behind the card's "i"
+  if (u.x) { notes.push('<p class="note rs-warn">Incomplete result</p>'); if (u.note) more.push(`Incomplete: ${esc(u.note)}.`); }
   if (level === 'ac' && u.pc != null) {
     const me = unit({ level: 'ac', id });
-    if (me && me.pc !== u.pc) notes.push(`<p class="note">On the seat map this AC is in <button class="rs-link" data-rsel="pc:${u.pc}">${esc(units().pc[u.pc]?.name || '')}</button> PC (the map's PC layer differs here).</p>`);
+    if (me && me.pc !== u.pc) more.push(`On the seat map this AC is in <button class="rs-link" data-rsel="pc:${u.pc}">${esc(units().pc[u.pc]?.name || '')}</button> PC (the map's PC layer differs here).`);
   }
-  return `<section class="rs">${head}${win}${cand}${kvs}${party}${ally}${notes.join('')}</section>`;
+  return `<section class="rs">${head}${win}${cand}${kvs}${party}${ally}${notes.join('')}${infoFold(more, 'Notes on this result', 'result')}</section>`;
 }
 
 // ---- several places read as one ----------------------------------------------------------------------------------
@@ -251,7 +253,7 @@ function without(sel, on) {
 /** Places whose official figures are incomplete: said by name; why, on the card of the place alone. */
 function partly(sel, R) {
   const xs = R.on.filter((id) => R.rows.some((r) => r.of === id && r.u.x)).map((id) => units()[sel.level][id].name);
-  return xs.length ? [`<p class="note rs-warn">The official figures of ${esc(xs.slice(0, 4).join(', '))}${xs.length > 4 ? ` and ${xs.length - 4} more` : ''} are incomplete for this election. Choose the place alone to read what is missing.</p>`] : [];
+  return xs.length ? [`<p class="note rs-warn">The official figures of ${esc(xs.slice(0, 4).join(', '))}${xs.length > 4 ? ` and ${xs.length - 4} more` : ''} are incomplete.</p>`] : [];
 }
 async function togetherCard(sel, { house, year }) {
   const R = await resultsOf(sel.level, sel.ids, house, year);

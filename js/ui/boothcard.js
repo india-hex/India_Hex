@@ -6,6 +6,7 @@ import { combined, gapText } from '../data/combine.js';
 import { homeState } from '../poc/model.js';
 import { seriesById } from '../lens.js';
 import { electionById, detailFor, resultOf } from '../booths.js';
+import { infoFold } from './info.js';
 
 let CTX = null;
 const U = () => units();
@@ -54,15 +55,17 @@ function resultHTML(el, row) {
 }
 
 function flagsHTML(el, d, b) {
+  const more = []; // how the place was found: behind the "i"
   const bits = Object.entries(el.flag_bits || {}).filter(([bit]) => (b.flags || 0) & +bit).map(([, name]) => name);
-  const chips = bits.map((f) => {
+  const chips = bits.map((f) => { // what is only confirmed ("… verified") is no warning: it goes behind the "i"
+    if (/verified/i.test(FLAG_TEXT[f] || f)) { more.push(esc(FLAG_TEXT[f] || f.replace(/_/g, ' '))); return ''; }
     let t = FLAG_TEXT[f] || f.replace(/_/g, ' ');
-    if (f === 'relocated' && d.relocated?.[b.uid]) { const [la, lo] = d.relocated[b.uid]; t += ` (originally ${la.toFixed(5)}, ${lo.toFixed(5)})`; }
+    if (f === 'relocated' && d.relocated?.[b.uid]) { const [la, lo] = d.relocated[b.uid]; more.push(`${esc(t)}: originally ${la.toFixed(5)}, ${lo.toFixed(5)}`); }
     return `<span class="flag">${esc(t)}</span>`;
-  });
+  }).filter(Boolean);
   const method = d.methods?.[b.method];
-  if (method) chips.push(`<span class="flag dim">Located by: ${esc(method.replace(/_/g, ' '))}</span>`);
-  return chips.length ? `<div class="flags">${chips.join('')}</div>` : '';
+  if (method) more.push(`Located by: ${esc(method.replace(/_/g, ' '))}`);
+  return `${chips.length ? `<div class="flags">${chips.join('')}</div>` : ''}${infoFold(more, 'How this booth was located', 'booth')}`;
 }
 
 /** The selected booth (k = 'b') or polling location (k = 'c'). */
@@ -129,19 +132,20 @@ export async function electionFigs(sel) {
     if (!s || !s.years.includes(el.year)) continue;
     const vals = await rawUnitValues(s.id, sel.level, el.year);
     const v = vals ? vals[sel.id] : null;
-    let note = '';
+    let note = ''; let how = ''; // note: what is missing, in a few words; how: the whole of it, behind the "i"
     if (b === 'booths') {
       const x = await unitExtras(s.id, sel.level, el.year);
       if (sel.level === 'ac') {
         const loc = x?.extra?.located?.[sel.id]; const unloc = x?.extra?.unlocated?.[sel.id];
         if (v == null) note = 'booth data incomplete';
-        else if (!unloc) note = `all ${n(loc)} located`;
+        else if (!unloc) how = `all ${n(loc)} located`;
         else {
           // booths without coordinates: their votes from the AC's detail file
           const d = await detailFor(el, u.no);
           const votes = d?.unlocated?.votes;
           const near = d?.placed_by_name?.n;   // booths placed at their village or school: on the hexagons, no pin
-          note = loc ? `located ${n(loc)}${near ? ` (${near >= loc ? 'all' : n(near)} only near their place: no pin)` : ''} · ${n(unloc)} without location${votes ? ` (${n(votes)} votes)` : ''}`
+          note = `${n(unloc)} without location${votes ? ` (${n(votes)} votes)` : ''}`;
+          how = loc ? `located ${n(loc)}${near ? ` (${near >= loc ? 'all' : n(near)} only near their place: no pin)` : ''} · ${n(unloc)} without location${votes ? ` (${n(votes)} votes)` : ''}`
             : `no booth has coordinates (${n(unloc)} booths${votes ? `, ${n(votes)} votes` : ''}): no pins or catchments`;
         }
       } else {
@@ -150,8 +154,8 @@ export async function electionFigs(sel) {
         else if (k) note = `excl. ${k} AC${k === 1 ? '' : 's'} without complete booth data`;
       }
     }
-    if (sel.level === 'district' && v != null) note = note ? `${note}; approximate` : 'approximate (ACs grouped by district)';
-    out.push({ s, v, v0: null, last: el.year, first: null, tag: `${el.label}`, note });
+    if (sel.level === 'district' && v != null) { note = note ? `${note}; approximate` : 'approximate'; how = 'approximate (ACs grouped by district)'; }
+    out.push({ s, v, v0: null, last: el.year, first: null, tag: `${el.label}`, note, how });
   }
   return out;
 }

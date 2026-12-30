@@ -170,6 +170,7 @@ function kindOf(f) {
  *  parties that are no alliance. */
 function isAlliances(s, year, f) {
   if (/(^|_)bloc(_|$)/.test(s.id)) return true;
+  if (!f.b || !f.p) return !f.p; // a list of one kind only (a team's Vidhan Sabha elections: parties)
   if (f.v > 1) return false;
   const only = (xs, ys) => xs.map(([id]) => id).filter((id) => !OTHERS.has(id) && !ys.some(([y]) => y === id));
   const own = only(f.b, f.p);
@@ -190,9 +191,11 @@ function toMap(q, { res = null, kind = null }) {
   const f = files.get(q.path);
   const s = f && layerOf(q, f, kind || kindOf(f));
   const st = CTX.S.get();
-  // seats have no hexagons: a hexagon size then brings the layer that is counted here
-  if (s && (kind || lensOf(st).series?.unit_levels) && (st.var !== s.id || st.mode !== 'value')) CTX.act.pickVar(s.id);
-  CTX.S.set({ ...(res ? { res } : {}), ...(s && CTX.S.get().var === s.id ? { year: q.year } : {}) });
+  const lens = lensOf(st);
+  // seats have no hexagons, and some variables none of this size: a hexagon size then brings the layer that is counted here
+  if (s && (kind || lens.series?.unit_levels || (res && !resAvailable(lens, res))) && (st.var !== s.id || st.mode !== 'value')) CTX.act.pickVar(s.id);
+  // a size asks for hexagons: they take the place of the areas (areas.js), which have no size
+  CTX.S.set({ ...(res ? { res, ...(st.areas ? { areas: '', area: null } : {}) } : {}), ...(s && CTX.S.get().var === s.id ? { year: q.year } : {}) });
 }
 
 // ---- drawing --------------------------------------------------------------------------------------------
@@ -221,17 +224,20 @@ function inner(q) {
   const row = rowOf(at(res), q);
   const D = row ? read(f, row, kind, q.level === 'india' || !!q.several) : null;
   const open = FOLD.open('hl-i', false);
-  const seg = (name, label, xs) => `<div class="seg hl-seg" role="group" aria-label="${label}">${xs.map(([v, t, on, tip]) => `<button type="button" data-${name}="${v}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(tip)}">${t}</button>`).join('')}</div>`;
-  const sizes = seg('hlr', 'Hexagon size, here and on the map', RES.map((r) => [r, `H${r}`, r === res, `H${r}: hexagons of about ${KM2[r]} sq km`]));
+  const seg = (name, label, xs) => `<div class="seg hl-seg" role="group" aria-label="${label}">${xs.map(([v, t, on, tip, no]) => `<button type="button" data-${name}="${v}" class="${on ? 'on' : ''}" aria-pressed="${on}"${no ? ' aria-disabled="true"' : ''} title="${esc(tip)}">${t}</button>`).join('')}</div>`;
+  const sizes = seg('hlr', 'Hexagon size, here and on the map', RES.map((r) => {
+    const no = !rowOf(at(r), q);
+    return [r, `H${r}`, r === res, no ? missing(q, f, r) : `H${r}: hexagons of about ${KM2[r]} sq km`, no];
+  }));
   const kinds = f.p && f.b
     ? seg('hlk', 'Parties or alliances, here and on the map', [['p', 'Parties', kind === 'p', 'Leading party in each hexagon'], ['b', 'Alliances', kind === 'b', 'Leading alliance in each hexagon']])
     : `<span class="hl-by">${kind === 'b' ? 'By alliance' : 'By party'}</span>`;
   const info = `<button type="button" class="hl-i" data-hli aria-expanded="${open}" aria-controls="hlNote" aria-label="What these counts mean" title="What these counts mean">i</button>`;
   const html = `<div class="pr-h hl-h"><span>Hexagons led${esc(q.mark)}${info}</span>${sizes}</div>
     <div class="hl-sub">${kinds}${D ? `<span class="hl-tot"><b>${n(D.total)}</b> H${res} hexagons</span>` : ''}</div>
-    <div class="hl-note" id="hlNote"${open ? '' : ' hidden'}>${note(q, f, D, res, kind)}</div>
+    <div class="hl-note" id="hlNote"${open ? '' : ' hidden'}>${q.mark ? `<p class="pr-mark">${esc(`${q.mark} ${q.markNote}`)}</p>` : ''}${note(q, f, D, res, kind)}</div>
     ${D ? list(D, res, kind, q) : line(missing(q, f, res))}
-    ${q.mark ? `<p class="pr-absent pr-mark">${esc(`${q.mark} ${q.markNote}`)}</p>` : ''}`;
+    ${q.mark ? `<p class="pr-absent pr-mark">${esc(`${q.mark} ${/estimate/i.test(q.markNote) ? 'own estimate' : 'see the notes'}`)}</p>` : ''}`;
   return [html, `${res}`, kind];
 }
 
@@ -305,7 +311,7 @@ function list(D, res, kind, q) {
   const split = nd ? `<span class="hl-x" role="cell">${[D.grey ? `${n(D.grey)} incomplete or booths not placed` : '', D.none ? `${n(D.none)} no votes on the map there` : ''].filter(Boolean).join(' · ')}</span>` : '';
   const end = [tr(' hl-q', '', 'Tied', D.tied, ''),
     tr(' hl-q hl-nd', '', 'No data', nd, '', split),
-    ...(D.noMap ? [tr(' hl-q hl-nd', '', 'States without a booth map', D.noMap, '', '<span class="hl-x" role="cell">coloured on the map by seat result, not counted here</span>')] : [])];
+    ...(D.noMap ? [tr(' hl-q hl-nd', '', 'States without a booth map', D.noMap, '', '<span class="hl-x" role="cell">not counted here</span>')] : [])];
   // Others stays in view when the smaller parties are folded: the button sits between them
   if (btn) rows.splice(all ? D.main.length : TOP, 0, btn);
   return `<div class="hl-list" role="table" aria-label="${esc(`Hexagons led by ${what}, H${res}${q.mark ? ` (${q.markNote})` : ''}`)}"><div class="hl-sr" role="row"><span role="columnheader">${kind === 'p' ? 'Party' : 'Alliance'}</span><span role="columnheader">Hexagons led, of all</span><span role="columnheader">Share</span></div>${rows.join('')}${end.join('')}</div>`;
@@ -375,6 +381,7 @@ function onClick(ev) {
   if (!b) return;
   const d = b.dataset;
   const q = asked.get(b.closest('#pocHexled')?.dataset.hl);
+  if (d.hlr && b.getAttribute('aria-disabled') === 'true') { CTX.act.toast(esc(b.title), { ttl: 4500 }); return; } // no counts at this size: say why
   if (q && d.hlr) { toMap(q, { res: +d.hlr }); return; }
   if (q && d.hlk) { toMap(q, { kind: d.hlk }); return; }
   FOLD.keep(d.hlo ? `hl-b-${d.hlo}` : d.hla != null ? 'hl-all' : 'hl-i', b.getAttribute('aria-expanded') !== 'true');

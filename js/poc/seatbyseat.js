@@ -81,8 +81,8 @@ function shares(f, u) {
 function seatRow(p, r, R, e, before) {
   const { u } = r;
   const { f } = R;
-  if (!u) return none(p, `No result here for ${esc(e.label)}`);
-  if (!u.tv || !u.w) return none(p, u.w ? 'Won unopposed: no votes were cast' : 'No votes recorded there in this election', { right: u.w ? `<span>${tag(f, u.w)}</span>` : '' });
+  if (!u) return none(p, `No result for ${esc(e.label)}`);
+  if (!u.tv || !u.w) return none(p, u.w ? 'Won unopposed, no votes cast' : 'No votes recorded', { right: u.w ? `<span>${tag(f, u.w)}</span>` : '' });
   const share = (100 * votesOf(u, u.w)) / u.tv;
   const mp = marginPP(u);
   const by = mp < 0.05 && u.m != null ? `${n(u.m)} vote${u.m === 1 ? '' : 's'}` : pts(mp);
@@ -100,10 +100,10 @@ function seatsRow(p, rows, R, e, seats) {
   const total = rows.find((r) => r.level === 'state' && r.u); // Jammu & Kashmir 2024: votes only (combine.js resultRows)
   if (total) {
     const T = sumUp([total]);
-    return { p, lead: -1, right: first(f, T.w, pct((100 * votesOf(T, T.w)) / T.tv)), parts: shares(f, T), bar: 'vote shares', text: `${joined([`ahead of ${second(T.r)} by ${pts(T.mp)}`, T.t != null && `turnout ${pct(T.t)}`])}<br>The state's total only: its seats were redrawn` };
+    return { p, lead: -1, right: first(f, T.w, pct((100 * votesOf(T, T.w)) / T.tv)), parts: shares(f, T), bar: 'vote shares', text: `${joined([`ahead of ${second(T.r)} by ${pts(T.mp)}`, T.t != null && `turnout ${pct(T.t)}`])}<br>State total only: seats were redrawn` };
   }
   const A = standing(e, null, count(f, rows.map((r) => r.u)), null);
-  if (!A) return none(p, rows.some((r) => r.u) ? 'No votes recorded there in this election' : `No result here for ${esc(e.label)}`);
+  if (!A) return none(p, rows.some((r) => r.u) ? 'No votes recorded' : `No result for ${esc(e.label)}`);
   const { t } = A;
   const won = wonBy(A);
   const [a, b] = won;
@@ -190,7 +190,7 @@ async function hexList(st, e, places) {
   });
   return list(rows, {
     what: `Leading party${mk ? esc(markOf(mk, e.year)) : ''}`, word: 'hexagons', swing: e.prev || null,
-    notes: ['Hexagon votes are modelled from booth results spread over where voters live. They are estimates, not counts.', ...(mk?.mark_note ? [esc(`${markOf(mk, e.year)} ${mk.mark_note}`)] : [])],
+    notes: ['Estimates, not counts: booth results spread over where voters live.', ...(mk?.mark_note ? [esc(`${markOf(mk, e.year)} ${mk.mark_note}`)] : [])],
   });
 }
 

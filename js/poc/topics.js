@@ -66,8 +66,8 @@ function storiesBlock() {
   const ss = CTX.cfg.guide?.stories || [];
   if (!ss.length) return '';
   const rest = MORE ? 0 : Math.max(0, ss.length - FIRST);
-  return `<h2 class="h2">Stories<small>what to look for</small></h2><div class="pt-stories">${ss.map((s, i) => `<button class="pt-story" data-pst="${esc(s.id)}"${!MORE && i >= FIRST ? ' hidden' : ''}>
-      <span class="pt-play">${PLAY}</span><span class="pt-st"><b>${escName(s.title)}</b>${s.sub ? `<span>${esc(s.sub)}</span>` : ''}</span><small>${s.steps.length} steps</small></button>`).join('')}${rest ? `<button class="pt-more" data-pst="+">Show more<small>${rest} more ${rest === 1 ? 'story' : 'stories'}</small></button>` : ''}</div>`;
+  return `<h2 class="h2">Stories</h2><div class="pt-stories">${ss.map((s, i) => `<button class="pt-story" data-pst="${esc(s.id)}"${!MORE && i >= FIRST ? ' hidden' : ''}>
+      <span class="pt-play">${PLAY}</span><span class="pt-st"><b>${escName(s.title)}</b>${s.sub ? `<span>${esc(s.sub)}</span>` : ''}</span><small>${s.steps.length} steps</small></button>`).join('')}${rest ? `<button class="pt-more" data-pst="+">Show more<small>${rest} ${rest === 1 ? 'story' : 'stories'}</small></button>` : ''}</div>`;
 }
 
 async function topics(st, lens) {

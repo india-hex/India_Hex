@@ -225,7 +225,7 @@ function searchHtml() {
       <div class="pp-gb" role="group"${on ? '' : ' hidden'}>${rows.map((x) => variable(x, 2, x.of ? `<i>${esc(x.of)} › </i>` : '')).join('')}</div></div>`;
   }).join('');
   P.querySelector('.pp-say').textContent = n ? `${n} variable${n === 1 ? '' : 's'} match` : 'No variable matches';
-  return n ? `${html}${n > MOST ? `<div class="pp-none">${n - MOST} more match: add a word to the search.</div>` : ''}` : '<div class="pp-none">No variable matches. Try one word: a theme, a party or a state.</div>';
+  return n ? `${html}${n > MOST ? `<div class="pp-none">${n - MOST} more match: add a word.</div>` : ''}` : '<div class="pp-none">No variable matches. Try one word: a theme, a party or a state.</div>';
 }
 
 function draw() {
@@ -368,7 +368,7 @@ function onKey(e) {
 function title() {
   const st = BAR.ctx.S.get();
   if (FOR === 'var') return 'Map shows';
-  if (FOR === 'var2') return `Second variable<small>Shown beside ${escName(called(lensOf(st)).name)}. Only variables with numbers on hexagons are listed.</small>`;
+  if (FOR === 'var2') return `Second variable<small>Shown beside ${escName(called(lensOf(st)).name)}. Only variables with hexagon numbers.</small>`;
   return `${st.more.length ? 'Another' : 'Third'} variable<small>${st.more.length ? 'It joins the table of pairs.' : 'Colours the dots in the chart.'} The map stays as it is.</small>`;
 }
 

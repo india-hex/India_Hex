@@ -294,7 +294,7 @@ function legend() {
   }
   if (!fp) { el.hidden = true; el.innerHTML = ''; return; }
   if (!fp.f) {
-    el.innerHTML = `<div class="fp-head"><b>Actual catchment</b> · ${esc(fp.label)}</div><div class="lcaveat">No split data for this location (no electors assigned to it in the model).</div>`;
+    el.innerHTML = `<div class="fp-head"><b>Actual catchment</b> · ${esc(fp.label)}</div><div class="lcaveat">The model assigns no electors to this location.</div>`;
     visible();
     return;
   }
@@ -317,7 +317,7 @@ function injectCard() {
   const div = document.createElement('div');
   div.className = 'fpblock';
   if (!fp.f) {
-    div.innerHTML = '<div class="lab">Actual catchment (model)</div><p class="note">No electors are assigned to this location in the model, so it has no footprint.</p>';
+    div.innerHTML = '<div class="lab">Actual catchment (model)</div><p class="note">The model assigns no electors to this location.</p>';
   } else {
     const f = fp.f;
     const inDrawn = f.exact > 0 ? f.drawn / f.exact : 1;
@@ -338,7 +338,7 @@ map.on('mousemove', (e) => {
   const c = map.queryRenderedFeatures(e.point, { layers: ['fp-fill'] })[0];
   if (!c) return;
   const { s, e: el, ce } = c.properties;
-  tip.innerHTML = `<div class="t1">${pct(s)} of this cell's electors</div><div class="t2">${num(el)} electors to ${esc(fp.label)} · the cell has ${num(ce)}</div><div class="t2">Click for how the cell is split</div>`;
+  tip.innerHTML = `<div class="t1">${pct(s)} of this cell's electors</div><div class="t2">${num(el)} electors to ${esc(fp.label)} · the cell has ${num(ce)}</div>`;
   tip.hidden = false;
   const r = map.getContainer().getBoundingClientRect();
   tip.style.left = `${Math.min(e.point.x + 14, r.width - tip.offsetWidth - 8)}px`;
@@ -365,7 +365,7 @@ async function openSplit(el, ac, lngLat) {
   let html;
   let locs = [];
   if (ix < 0) {
-    html = '<div class="fp-split"><div class="t1">This 100 m cell</div><p class="note">No electors of this AC live here in the model (empty land, or the cell lies in a neighbouring AC).</p></div>';
+    html = '<div class="fp-split"><div class="t1">This 100 m cell</div><p class="note">No electors of this AC here in the model: empty land or a neighbouring AC.</p></div>';
   } else {
     const bc = byCell(d);
     const rows = [];
@@ -379,9 +379,9 @@ async function openSplit(el, ac, lngLat) {
       <div class="t2">${num(ce)} electors, shared by ${rows.length} polling location${rows.length === 1 ? '' : 's'}${fp && fp.el.id === el.id ? '' : ` · ${esc(el.state_name)} ${esc(el.label)}`}</div>
       <div class="fp-rows">${rows.map((r) => {
     const loc = d.split.locs[r.i];
-    return `<button class="fp-row${fp && fp.loc === loc ? ' on' : ''}" data-loc="${loc}" title="Show this location's footprint"><span class="nm">${esc(name(loc))}</span><span class="br"><i style="width:${Math.max(2, r.s * 100)}%;background:${NEUTRAL}"></i></span><span class="pc">${pct(r.s)}</span></button>`;
+    return `<button class="fp-row${fp && fp.loc === loc ? ' on' : ''}" data-loc="${loc}" title="Show its footprint"><span class="nm">${esc(name(loc))}</span><span class="br"><i style="width:${Math.max(2, r.s * 100)}%;background:${NEUTRAL}"></i></span><span class="pc">${pct(r.s)}</span></button>`;
   }).join('')}</div>
-      <p class="note">${pct(kept)} of the cell's electors are in these rows.</p></div>`;
+      <p class="note">${pct(kept)} of the cell's electors shown.</p></div>`;
   }
   // open it where it fits: above the cell, else below, else beside it (clear of the lens bar on top)
   const make = (anchor) => new maplibregl.Popup({ closeButton: true, maxWidth: '320px', className: 'fp-popup', focusAfterOpen: false, anchor, offset: 10 })
@@ -447,7 +447,7 @@ function aboutNote() {
   if (!window.indiaHex.cfg.booths || !panel.querySelector('.steps') || panel.querySelector('.fp-about')) return; // no booths: no footprints
   const p = document.createElement('p');
   p.className = 'note fp-about';
-  p.textContent = 'Footprints (Layers → Booths → Footprint on click): click a booth pin or a catchment to see where its voters live in the model. Every 100 m cell is shaded by the share of its electors that the model assigns to that polling location; most cells are split between several locations, while the catchment outlines draw each cell with one location only (a simplification). From zoom 14, with catchments on, click any cell to see how its electors are split. Shares under 0.2% of a cell are not stored.';
+  p.textContent = 'Footprints (Layers → Booths → Footprint on click): click a booth pin or a catchment to see where its voters live in the model. Each 100 m cell is shaded by the share of its electors assigned to that polling location. Most cells are split between several locations; catchment outlines simplify this to one. From zoom 14, with catchments on, click a cell for its split. Shares under 0.2% of a cell are not stored.';
   const notes = panel.querySelectorAll('.note');
   (notes[notes.length - 2] || panel.lastElementChild).after(p);
 }

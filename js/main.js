@@ -31,7 +31,7 @@ import { initPanels } from './ui/panels.js';
 import { plainLatLng } from './ui/geo.js';
 import { expandSeries, initResults } from './ui/results.js';
 import { expandNation, nationPart } from './data/nation.js';
-import { seatBehind, seatLine, seatFigures } from './data/seatfill.js';
+import { seatBehind, seatFigures } from './data/seatfill.js';
 import { initHexNames, nameSets, namesOfState, loadNames, nameNow, nameAt } from './data/hexnames.js';
 const EX = () => import('./ui/exporter.js'); // loaded on first export only
 
@@ -703,15 +703,15 @@ function boothTip(kind, f) {
     val = `${esc(lens.label)}: <b>${col.field === 'margin_pm' ? `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(1)} pp` : `${(x * 100).toFixed(1)}%`}</b>`;
   } else if (col.kind === 'bloc') {
     const l = col.label(p);
-    val = l ? `Leading alliance: <b>${esc(l)}</b>` : 'No votes';
+    val = l ? `Leading: <b>${esc(l)}</b>` : 'No votes';
   } else {
     const c = leadAt(el, p);
     val = c ? `Leading: <b>${esc(c.label)}</b>` : 'No votes';
   }
   const head = kind === 'pin'
-    ? `<div class="t1">Booth ${esc(p.booth)}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`} · ${p.n_booths > 1 ? `${p.n_booths} booths here` : 'one booth here'}</div>`
-    : `<div class="t1">Polling location${p.pop === 0 ? ' · empty land' : ''}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`} · area its booths serve</div>`;
-  return `${head}<div class="t3">${val}</div><div class="t2">${esc(el.state_name)} ${esc(el.label)}</div>`;
+    ? `<div class="t1">Booth ${esc(p.booth)}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`}${p.n_booths > 1 ? ` · ${p.n_booths} booths` : ''}</div>`
+    : `<div class="t1">Booth area${p.pop === 0 ? ' · empty land' : ''}</div><div class="t2">${acName ? esc(acName) : `AC ${p.ac_no}`}</div>`;
+  return `${head}<div class="t3">${val}</div>`;
 }
 
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1298,23 +1298,23 @@ function wireMap() {
     let html = '';
     if (p.unit != null) {
       const u = U[st.level][p.unit];
-      html += `<div class="t1">${esc(u.name)}</div><div class="t2">${cfg.boundaries.levels[st.level].one}${u.no != null ? ` ${u.no}` : ''}${st.level !== 'state' ? ` · ${esc(U.state[u.st]?.name)}` : ''}</div>`;
+      html += `<div class="t1">${esc(u.name)}</div>`;
       if (st.adding === 'place') html += `<div class="t2 t-add">${idsOf(st.sel).includes(u.id) ? 'In the list' : 'Click to add'}</div>`;
     }
     if (p.hex != null && ctx.cs) {
-      if (st.adding === 'hex') html += `<div class="t2 t-add">${chosenHexes(st).includes(ctx.cs.id(p.hex)) ? 'In the list' : 'Click to add this hexagon'}</div>`;
-      html += `${hexTipName(p.hex)}<div class="t2" style="margin-top:3px" data-hx="${ctx.cs.id(p.hex)}">H${ctx.cs.res} · ${ctx.cs.id(p.hex)}</div>`;
+      if (st.adding === 'hex') html += `<div class="t2 t-add">${chosenHexes(st).includes(ctx.cs.id(p.hex)) ? 'In the list' : 'Click to add'}</div>`;
+      html += `${hexTipName(p.hex)}<i hidden data-hx="${ctx.cs.id(p.hex)}"></i>`; // which hexagon: for the chart of two variables, not shown
       if (lens2) html += tipTwo([[lens, hexTipValue(p.hex, lens)], [lens2, hexTipValue(p.hex, lens2)]]);
       else if (!lens.none) html += hexTipValue(p.hex, lens);
     } else if (p.unit != null && lens2) {
       Promise.all([lens, lens2].map((l) => unitValues(st.level, l, U))).then((vs) => {
-        if (hoverUnit === p.unit && !tip.innerHTML.includes('t3')) tip.innerHTML += tipTwo([lens, lens2].map((l, k) => [l, vs[k] ? `<div class="t3"><b>${fmtValue(vs[k][p.unit], l)}</b> ${l.unitLabel}</div>` : '']));
+        if (hoverUnit === p.unit && !tip.innerHTML.includes('t3')) tip.innerHTML += tipTwo([lens, lens2].map((l, k) => [l, vs[k] ? `<div class="t3"><b>${fmtValue(vs[k][p.unit], l)}</b> ${tipUnit(l)}</div>` : '']));
       });
     } else if (p.unit != null && !lens.none) {
       unitValues(st.level, lens, U).then((vals) => {
         if (hoverUnit === p.unit && vals) {
           const na = SCOPE.env && lens.states && !Number.isFinite(vals[p.unit]) && rt.legend?.sc?.na;
-          const extra = na ? `<div class="t3">${esc(na)}</div>` : `<div class="t3"><b>${fmtValue(vals[p.unit], lens)}</b> ${lens.unitLabel}</div>`;
+          const extra = na ? `<div class="t3">${esc(na)}</div>` : `<div class="t3"><b>${fmtValue(vals[p.unit], lens)}</b> ${tipUnit(lens)}</div>`;
           if (!tip.innerHTML.includes('t3')) tip.innerHTML += extra;
         }
       });
@@ -1408,6 +1408,8 @@ function hexFirst() {
 // value cache for hex tooltips (main lens values of the current cells)
 let tipCache = []; // of the last two variables asked for
 let lastMove = null; // where the pointer is
+/** The unit as short as the hover text needs it. */
+const tipUnit = (l) => esc((l.unitLabel || '').replace('percentage points', 'points'));
 /** Both variables of two, each with its name. */
 const tipTwo = (rows) => rows.map(([l, v]) => { const { name, when } = called(l); return `<div class="t-two"><span>${esc(name)}${when ? `, ${esc(when)}` : ''}</span>${/<b>–<\/b>/.test(v) ? '<div class="t3">No data</div>' : v.replace(/(₹[^<]*<\/b>) ₹\//, '$1/')}</div>`; }).join('');
 function hexTipValue(i, lens) {
@@ -1426,7 +1428,7 @@ function hexTipValue(i, lens) {
   // a hexagon coloured by its seat's official result (data/seatfill.js) says whose result it is
   const at = { s: ctx.cs.s[i], a: ctx.cs.a[i], p: ctx.cs.p[i] };
   const seat = Number.isFinite(v) && lens.series?.nation && (seatBehind(lens.series, lens.year, at) || (lens.mode === 'change' && seatBehind(lens.series, lens.from, at)));
-  return `<div class="t3"><b>${fmtValue(v, lens)}</b> ${lens.unitLabel}</div>${seat ? `<div class="t2">${esc(seatLine(seat))}</div>` : ''}`;
+  return `<div class="t3"><b>${fmtValue(v, lens)}</b> ${tipUnit(lens)}</div>${seat ? `<div class="t2">Whole seat: ${esc(U[seat.level][seat.id].name)}</div>` : ''}`;
 }
 
 // ---- menu ------------------------------------------------------------------------------------------

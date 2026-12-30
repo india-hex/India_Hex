@@ -12,7 +12,7 @@ import { lensOf, lens2Of, seriesById, familyOf, yearLabel, markOf } from '../len
 import { esc, escName } from '../scales.js';
 import { auditBadge } from '../data/env.js';
 import { togglePlay, isPlaying, coverageNote } from '../ui/controls.js';
-import { twoMode, whyFlat, heightWords, called, canSecond } from '../map/two.js';
+import { twoMode, whyFlat, heightWords, called, canSecond, NO_SECOND } from '../map/two.js';
 import { canMore } from '../ui/more.js';
 import { model, many, seriesFor, partiesIn, readLens, sameIn } from './model.js';
 import { initVarList, openVarList, followVarList, pick } from './varlist.js';
@@ -185,6 +185,14 @@ function peek(b) {
   return x && { var: x.id, year: x.year, mode: x.mode || 'value', from: x.from ?? null, density: false, level };
 }
 
+/** Nothing chosen: the first variable and all beside it leave the map in one step; place, zoom, level, hexagon size and base map stay. */
+function clearAll() {
+  if (POP && POP.dataset.kind !== 'var') closePop(); // the list of the first variable stays open and follows (followVarList)
+  if (isPlaying()) togglePlay();
+  CTX.S.set({ var: 'none', year: null, mode: 'value', from: null, density: false, compare: null, ...NO_SECOND });
+  requestAnimationFrame(() => el.querySelector('#pocVarBtn')?.focus({ preventScroll: true }));
+}
+
 function onClick(e) {
   const note = e.target.closest('.lcov');   // the data note shows its first sentence until it is opened
   if (note) { const on = note.classList.toggle('open'), m = note.querySelector('.lcov-m'); if (m) { m.textContent = on ? 'Less' : 'More'; m.setAttribute('aria-expanded', on); } }
@@ -195,6 +203,7 @@ function onClick(e) {
   const lens = lensOf(CTX.S.get());
   if (k === 'var2') { if (POP?.dataset.kind === 'var2') closePop(); else openVarList(b, 'var2'); } else if (k === 'var3') CTX.poc.bar.third(b); else if (k === 'view2') CTX.S.set({ view2: b.dataset.v });
   else if (k === 'off2') { CTX.two.remove(); requestAnimationFrame(() => el.querySelector('#pocVar2Btn')?.focus({ preventScroll: true })); }
+  else if (k === 'clear') clearAll();
   else if (k === 'var') { if (POP?.dataset.kind === 'var') closePop(); else openVarList(b); } else if (k === 'party') { if (POP?.dataset.kind === 'party') closePop(); else partyList(b); } else if (k === 'eprev' || k === 'enext') {
     const i = pref.e ? pref.e.i : M.list.length - 1;
     setElection(M.list[Math.max(0, Math.min(M.list.length - 1, i + (k === 'enext' ? 1 : -1)))]);
@@ -331,11 +340,18 @@ function partyList(anchor) {
 // ---- the bar ------------------------------------------------------------------------------------------------
 const CARET = '<svg class="pb-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
 
+/** Takes every chosen variable off the map (clearAll); there only while one is chosen. */
+const CLEAR = '<button type="button" class="pb-opt pb-clear" id="pocClear" data-pb="clear" title="Clear: show the map without any variable" aria-label="Clear all chosen variables from the map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg><span class="pb-w">Clear</span></button>';
+
+/** How room is made for it, from the least change to the most (css: pb-tight, pb-tighter labels; pb-xx "variable"; pb-x the word "Clear"). */
+const WAYS = ['pb-tight', 'pb-tighter', 'pb-xx', 'pb-x'];
+const CLEAR_WAYS = [[], ['pb-tight'], ['pb-tight', 'pb-xx'], ['pb-tight', 'pb-tighter'], ['pb-tight', 'pb-tighter', 'pb-xx'], ['pb-tight', 'pb-x'], WAYS];
+
 /** Keep the bar short: name and view switch on one line, the year steps on one row (when they and the legend do not fit
  *  side by side, the legend goes under them). */
 function fit() {
   if (!el) return;
-  el.classList.remove('pb-stack', 'pb-tight', 'pb-tighter', 'pb-raise');
+  el.classList.remove('pb-stack', 'pb-tight', 'pb-tighter', 'pb-raise', 'pb-x', 'pb-xx');
   const two = el.querySelector('.pb-two');
   two.classList.remove('is-short', 'is-shorter');
   if (window.innerWidth <= 820) return;
@@ -344,8 +360,21 @@ function fit() {
   const top = el.querySelector('.pb-var');
   const view = el.querySelector('.pb-view');
   const under = () => top && view?.childElementCount && view.offsetTop > top.offsetTop + 4;
+  // "Clear" never makes the bar higher than it is without it: the labels and "variable" of "+ Second variable" give way first, then its word
+  const clear = el.querySelector('.pb-clear');
+  if (clear) clear.style.display = 'none';
   if (under()) el.classList.add('pb-tight');
   if (under()) el.classList.add('pb-tighter');
+  if (clear) {
+    const most = el.offsetHeight;
+    clear.style.display = '';
+    const had = ['pb-tight', 'pb-tighter'].filter((c) => el.classList.contains(c));
+    for (const way of CLEAR_WAYS) {
+      el.classList.remove(...WAYS);
+      el.classList.add(...had, ...way);
+      if (el.offsetHeight <= most) break;
+    }
+  }
   // the second variable's line stays one line, so that the bar is as high as without "+ Third variable": first the words "With" and
   // "Remove" give way (its cross stays), then "variable"
   const [name2, view2] = ['.pb-var', '.pb-view'].map((x) => two.querySelector(x));
@@ -369,7 +398,18 @@ function raise() {
   const l = document.getElementById('pocBm')?.getBoundingClientRect();
   const sb = document.getElementById('statusbar');
   const r = sb && !sb.hidden ? sb.getBoundingClientRect() : null;
-  el.classList.toggle('pb-raise', !!((l && l.width && b.left < l.right + 8) || (r && r.width && b.right > r.left - 8)));
+  const meets = (b) => !!((l && l.width && b.left < l.right + 8) || (r && r.width && b.right > r.left - 8));
+  let up = meets(b);
+  if (up && el.querySelector('.pb-clear')) { // "Clear" alone is no reason to sit higher: the label, then its word give way where that is enough
+    const was = el.className;
+    for (const way of [['pb-tighter'], ['pb-tighter', 'pb-x']]) {
+      el.classList.add(...way);
+      up = meets(el.getBoundingClientRect());
+      if (!up) break;
+    }
+    if (up) el.className = was;
+  }
+  el.classList.toggle('pb-raise', up);
 }
 
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
@@ -452,8 +492,8 @@ export function render() {
   if (r?.view === 'swing') swingSeats(r);
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
-  el.classList.toggle('is-none', lens.none);
-  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}${s && !twoMode(st) ? `<button type="button" class="pb-opt pb-add" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Show a second variable with this one: two maps side by side, or as height">+ Second variable</button>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
+  el.classList.toggle('is-none', !!lens.none);
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? CLEAR : ''}${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}${s && !twoMode(st) ? `<button type="button" class="pb-opt pb-add" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Show a second variable with this one: two maps side by side, or as height">+ Second<span class="pb-w"> variable</span></button>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
   let views = '';
   let years = '';
   if (elections) {
