@@ -1,6 +1,7 @@
 /* global maplibregl, h3 */
-// Two variables on show: how they go together, in the left panel: a heading with the number, a small scale, a sentence, a few facts in plain
-// words (the gap, how often it holds, the wider area, the exceptions), one dot per hexagon or seat, and a third variable (ui/more.js).
+// Two variables on show: how they go together, in the left panel. In view: a heading with the number, a small scale, a sentence, a warning in
+// a few words where the number needs one, one dot per hexagon or seat. In one fold under it (moreInfo): the facts in plain words (the gap, how
+// often it holds, the wider area, the exceptions), how it is measured, all remarks. Then a third variable (ui/more.js).
 //
 // relationBlock() returns an empty frame; what goes into it (NODE) is built once per question and put into the new frame each
 // time the panel is drawn, so nothing flickers and a dot pointed at stays marked. The numbers and the words: data/relate.js.
@@ -18,7 +19,7 @@ import { namesOfState, nameNow, loadNames } from '../data/hexnames.js';
 import { FEW, relation, spread, byCategory, alike, tagOf, sentence, remarks, expected, level, num, shown, wordsOf, HEADS, axisOf, dotColour,
   facts, gapWords, pairWords, chanceWords, widerWords, resting } from '../data/relate.js';
 import { wider } from '../data/wider.js';
-import { thirdFor, drawMore, stopMore } from './more.js';
+import { thirdFor, drawMore, stopMore, THIRD } from './more.js';
 
 let CTX = null;
 const DOTS = 1500;    // up to this many every dot is drawn
@@ -45,6 +46,7 @@ let LATEST = Promise.resolve('');
 let ANSWER = null;    // {key, cs, a: the answer, f: the facts, z: the third variable, wide: the wider area}: kept while nothing it depends on changes
 let ASKED = null;     // {key, cs, p}: the one being worked out: a panel drawn again meanwhile waits for the same one
 let NODE = null;      // what stands in the panel: {el, key, paint(), mark(dot), ...}
+let tall = 180;       // of the last chart: a new one has its height at once, else the panel would move by it
 let height = 420;     // of the last one: the frame of the next is as high while it is worked out
 let opened = null;    // the tab that was open before a second variable opened this one
 
@@ -251,18 +253,27 @@ function build(q, st, lens, lens2, places) {
     made = expected(lens, lens2, q.many);   // that the relation was to be expected stands right under the sentence; the other remarks are small print
     small.push(...remarks(lens, lens2, a.rho, [a.sx, a.sy].map((x) => x.zeros / a.n)).filter((r) => r !== made).map(esc));
   }
+  // a warning that changes how the number is read, in a few words; the whole of it is in the fold
+  const warn = [made.split(', so ')[0], number && q.f?.chance ? 'Few places: this can be chance' : ''].filter(Boolean);
   el.innerHTML = `<p class="rel-of"><b>${escName(name[0])}</b> and <b>${escName(name[1])}</b></p>
     <div class="rel-top"><h2 class="rel-h">${esc(head)}</h2>${number ? `<b class="rel-n">${num(a.rho)}</b>` : ''}</div>
-    ${number ? scale(q, lens, lens2) : ''}<p class="rel-p">${escName(text)}</p>${made ? `<p class="rel-ex">${esc(made)}</p>` : ''}`;
-  if (!twice && a.n && cat) el.insertAdjacentHTML('beforeend', bars(q, lens, lens2));
-  const node = { el, q, paint() {}, mark() {}, show() {}, away() {} };
-  if (number && q.f) factList(node, st, lens, lens2);
+    ${number ? scale(q) : ''}<p class="rel-p">${escName(text)}</p>${warn.map((t) => `<p class="rel-w">${esc(t)}</p>`).join('')}`;
+  const fold = moreInfo();
+  const node = { el, q, fold: fold.lastChild, paint() {}, mark() {}, show() {}, away() {} };
+  const tuck = (html) => node.fold.insertAdjacentHTML('beforeend', html);
+  if (made) tuck(`<p class="rel-ex">${esc(made)}</p>`);
+  if (number) tuck(scaleWords(q, lens, lens2));
+  if (!twice && a.n && cat) { const [list, how] = bars(q, lens, lens2); el.insertAdjacentHTML('beforeend', list); if (how) tuck(`<p class="rel-s">${how}</p>`); }
   if (chart) plot(node, st, lens, lens2, places, dots);
-  if (number && q.f?.odd.length) exceptions(node, st, lens, lens2); // under the chart, so that the chart is on the screen without scrolling
+  if (number && q.f) factList(node, st, lens, lens2);
+  if (number && q.f?.odd.length) exceptions(node, st, lens, lens2);
+  if (node.about) tuck(`<p class="rel-s rel-about">${esc(node.about)}</p>`);
   if (cat && a.n && !twice) small.push(...(a.by ? ['This shows a pattern, not a cause.'] : []), esc(have));
   const drawn = (node.note || []).map(esc);
   if (chart && a.both0 > a.n / 10) drawn.unshift(esc(`In ${n0((100 * a.both0) / a.n)}% of the ${q.many} both are 0 (the dot at the bottom left).`));
-  for (const x of [small, drawn]) if (x.length) el.insertAdjacentHTML('beforeend', `<p class="rel-s">${x.join(' ')}</p>`);
+  for (const x of [small, drawn]) if (x.length) tuck(`<p class="rel-s">${x.join(' ')}</p>`);
+  if (number && !st.more?.length) tuck(`<p class="rel-s">Third variable: ${esc(THIRD)}</p>`);
+  if (node.fold.childElementCount) el.append(fold);
   if (!twice) {
     const more = document.createElement('div');
     more.className = 'rel-more';
@@ -272,12 +283,31 @@ function build(q, st, lens, lens2, places) {
   return node;
 }
 
+/** The one fold under the chart, closed until asked for; once opened it stays open for the next year or variable. */
+let unfolded = false;
+function moreInfo() {
+  const d = document.createElement('details');
+  d.className = 'rel-i';
+  d.open = unfolded;
+  d.innerHTML = '<summary>More about this relation</summary><div class="rel-in"></div>';
+  d.addEventListener('toggle', () => {
+    if (!d.isConnected) return;
+    unfolded = d.open;
+    if (NODE?.el.offsetHeight) height = NODE.el.offsetHeight;
+  });
+  return d;
+}
+
 /** The number as a mark between −1 and +1; for the eye only, the number stands beside the heading. */
-function scale({ a, many }, lens, lens2) {
+function scale({ a }) {
   const at = 50 + 50 * shown(a.rho);
-  const of = a.by ? `, ${esc(many)} with ${escName(wordsOf(a.by === 'x' ? lens : lens2).s)} against those without` : '';
-  return `<div class="rel-scale" aria-hidden="true"><div class="rel-t"><i class="f" style="left:${Math.min(50, at)}%;width:${Math.abs(at - 50)}%"></i><i class="o"></i><i class="m" style="left:${at}%"></i></div><span>−1</span><span>0</span><span>+1</span></div>
-    <p class="rel-sc">scale −1 to +1${of} · a pattern, not a cause</p>`;
+  return `<div class="rel-scale" aria-hidden="true"><div class="rel-t"><i class="f" style="left:${Math.min(50, at)}%;width:${Math.abs(at - 50)}%"></i><i class="o"></i><i class="m" style="left:${at}%"></i></div><span>−1</span><span>0</span><span>+1</span></div>`;
+}
+const withThose = (r, many, lens, lens2) => `${esc(many)} with ${escName(wordsOf(r.by === 'x' ? lens : lens2).s.replace(/ vote share\b/, ' votes'))} against those without`;
+/** What the scale measures, in the fold. */
+function scaleWords({ a, many }, lens, lens2) {
+  const of = a.by ? `, ${withThose(a, many, lens, lens2)}` : '';
+  return `<p class="rel-sc">Scale −1 to +1${of} · a pattern, not a cause</p>`;
 }
 
 // ---- a few facts in plain words -----------------------------------------------------------------------------------
@@ -285,7 +315,9 @@ const FACTS = { chance: 'Few places', gap: 'Size of the gap', pairs: 'How often 
 
 /** A fact's sentence as html, with the number it is about in bold (which: what to look for). */
 const bold = (t, which) => escName(t).replace(which, '<b>$&</b>');
-const ofWider = (w, a, many) => bold(widerWords(a, w.r, w.name, many), /−?\d\.\d\d/);
+/** With and without in the wider area only (a party that stood in a part of it): the number says something else there than here, so it is said. */
+const ofWider = (w, a, many, lens, lens2) => bold(widerWords(a, w.r, w.name, many), /−?\d\.\d\d/)
+  .replace(/\.$/, w.r?.by && w.r.by !== a.by ? `, ${withThose(w.r, many, lens, lens2)}.` : '.');
 
 function factList(node, st, lens, lens2) {
   const { q } = node; const { a, f, many } = q;
@@ -293,20 +325,20 @@ function factList(node, st, lens, lens2) {
     chance: f.chance && escName(chanceWords(a, many)),
     gap: f.gap && escName(gapWords(lens, lens2, f.gap, (v, l) => `\u0001${short(v, l)}\u0002`, many)).replace(/\u0001(.*?)\u0002/g, '<b>$1</b>'),
     pairs: f.pairs && bold(pairWords(lens, lens2, a, f.pairs, q.what, many), /(more than )?\d+ of 100\b/),
-    wider: q.wide === undefined ? st.sel && 'Looking at the wider area…' : q.wide && ofWider(q.wide, a, many),
+    wider: q.wide === undefined ? st.sel && 'Looking at the wider area…' : q.wide && ofWider(q.wide, a, many, lens, lens2),
   };
   const ul = document.createElement('ul');
   ul.className = 'rel-f';
   ul.innerHTML = Object.keys(FACTS).filter((k) => say[k]).map((k) => `<li data-f="${k}"><b>${FACTS[k]}</b> <span>${say[k]}</span></li>`).join('');
   if (!ul.childElementCount) return;
-  node.el.append(ul);
+  node.fold.append(ul);
   const line = (k) => ul.querySelector(`[data-f="${k}"]`);
   if (q.wide !== undefined || !line('wider')) return;
   line('wider').classList.add('wait');
   node.later = async () => { // once the block stands in the panel
     node.later = null;
     const w = q.wide = await wider(q, st, lens, lens2, CTX).catch(() => null); // of this question only: another one has its own q and its own line
-    const li = line('wider'); const text = w && ofWider(w, a, many);
+    const li = line('wider'); const text = w && ofWider(w, a, many, lens, lens2);
     if (text) { li.querySelector('span').innerHTML = text; li.classList.remove('wait'); } else (ul.childElementCount > 1 ? li : ul).remove();
     if (NODE === node && node.el.offsetHeight) height = node.el.offsetHeight;
   };
@@ -323,7 +355,7 @@ function exceptions(node, st, lens, lens2) {
   ul.className = 'rel-f';
   ul.innerHTML = '<li data-f="odd"><b>Exceptions</b> <span>Furthest from the pattern:</span></li>';
   ul.firstChild.append(box);
-  node.el.append(ul);
+  node.fold.append(ul);
   let was = '';
   const draw = () => {
     const xs = []; const seen = new Set();
@@ -376,19 +408,20 @@ function inCategories({ a, many, where }, lens, lens2) {
   return { head, text: `Where ${whereCat(c, gs[0].c)}, the ${w} is ${say(gs[0])}${gs.length === 1 ? `. There is no second category with enough ${many} to compare.` : `; where ${whereCat(c, gs[1].c)}, it is ${say(gs[1])}.`}` };
 }
 
+/** [the bars with their numbers, what they are and what is left out (for the fold)] */
 function bars({ a, what, many }, lens, lens2) {
-  if (lens.categorical === lens2.categorical) return '';
+  if (lens.categorical === lens2.categorical) return ['', ''];
   const [c, v] = lens.categorical ? [lens, lens2] : [lens2, lens];
   const gs = enough(a);
-  if (!gs.length) return '';
+  if (!gs.length) return ['', ''];
   const lo = Math.min(0, ...gs.map((g) => g.v)); const hi = Math.max(0, ...gs.map((g) => g.v));
   const at = (x) => (100 * (x - lo)) / ((hi - lo) || 1);
   const left = a.n - gs.reduce((t, g) => t + g.n, 0);
-  return `<ul class="rel-bars">${gs.map((g) => {
+  return [`<ul class="rel-bars">${gs.map((g) => {
     const k = c.series.categories[g.c];
     return `<li><span class="rel-c"><i style="background:${k?.color || 'var(--ink-3)'}"></i>${escName(k?.label ?? '–')} <small>${plural(g.n, what, many).replace(/H\d /, '')}</small></span><b>${esc(value(g.v, v))}</b>
       <span class="rel-b"><i style="left:${Math.min(at(0), at(g.v)).toFixed(1)}%;width:${Math.max(0.6, Math.abs(at(g.v) - at(0))).toFixed(1)}%;background:${k?.color || 'var(--ink-3)'}"></i></span></li>`;
-  }).join('')}</ul><p class="rel-r">${a.mean ? `Each bar is the average per ${esc(what)}.` : `Each bar is the middle value: half of the ${esc(many)} lie above it, half below.`}${left ? ` Not shown: ${plural(left, what, many)} of other categories.` : ''}</p>`;
+  }).join('')}</ul>`, `${a.mean ? `Each bar is the average per ${esc(what)}.` : `Each bar is the middle value: half of the ${esc(many)} lie above it, half below.`}${left ? ` Not shown: ${plural(left, what, many)} of other categories.` : ''}`];
 }
 
 // ---- the dots -------------------------------------------------------------------------------------------------------
@@ -419,17 +452,18 @@ function plot(node, st, lens, lens2, places, about) {
   const box = document.createElement('div');
   box.className = 'rel-chart';
   box.innerHTML = `<div class="rel-y"><span aria-hidden="true">↑</span> ${escName(name[1])}${esc(unitOf(lens2))}</div>
-    <div class="rel-plot" role="group" tabindex="0" data-dots="${dots.length}"><svg aria-hidden="true"></svg><canvas aria-hidden="true"></canvas><i class="rel-on" hidden></i></div>
+    <div class="rel-plot" style="height:${tall}px" role="group" tabindex="0" data-dots="${dots.length}"><svg aria-hidden="true"></svg><canvas aria-hidden="true"></canvas><i class="rel-on" hidden></i></div>
     <div class="rel-x">${escName(name[0])}${esc(unitOf(lens))} <span aria-hidden="true">→</span></div>
     ${z ? `<div class="rel-z">${z.legend}</div>` : ''}
     ${coloured ? `<div class="rel-key${z ? ' ink' : ''}">${places.map((p, k) => `<span data-k="${k}">${shapeOf(k)}${escName(p.name)} <small>${per[k] ? n0(per[k]) : 'no dots'}</small></span>`).join('')}</div>` : ''}
-    <p class="rel-r"></p>`;
+    <div class="rel-rr"><p class="rel-r"></p></div>`;
   node.el.append(box);
   const pl = box.querySelector('.rel-plot'); const svg = pl.querySelector('svg'); const cv = pl.querySelector('canvas'); const on = pl.querySelector('.rel-on'); const read = box.querySelector('.rel-r');
   const range = (l, s) => `${value(s.lo, l)} to ${value(s.hi, l)}`;
   pl.setAttribute('aria-label', `Chart with one dot per ${q.what}. Left to right: ${name[0]}, ${range(lens, a.sx)}. Bottom to top: ${name[1]}, ${range(lens2, a.sy)}. ${a.rho != null ? `${HEADS[level(a)]}, ${num(a.rho)}: ${sentence(lens, lens2, a, short, q.many)}` : ''}${z ? ` The colour of a dot: ${z.lens.title}.` : ''} The arrow keys go from dot to dot.`);
   const fine = window.matchMedia('(hover: hover)').matches;
-  const hint = `${about} ${chosen.length ? `The chosen ${chosen.length > 1 ? 'ones are' : 'one is'} ringed. ` : ''}${fine ? 'Point at' : 'Tap'} a dot to see it on the map.`;
+  node.about = `${about} ${chosen.length ? `The chosen ${chosen.length > 1 ? 'ones are' : 'one is'} ringed. ` : ''}${fine ? 'Point at' : 'Tap'} a dot to see it on the map.`;
+  const hint = `Each dot is one ${q.what}.`;
   read.textContent = hint;
 
   // where things are, in pixels of the plot
@@ -444,9 +478,9 @@ function plot(node, st, lens, lens2, places, about) {
   node.paint = () => {
     const w = pl.clientWidth;
     if (!w) return;
-    W = w; H = Math.round(Math.min(280, Math.max(200, w * 0.72)));
+    W = w; H = Math.round(Math.min(200, Math.max(180, w * 0.55)));
     L = Math.ceil(Math.max(...yt.map(wide))) + 9;
-    pl.style.height = `${H}px`;
+    pl.style.height = `${tall = H}px`;
     svg.setAttribute('width', W); svg.setAttribute('height', H);
     svg.innerHTML = Y.ticks.map((v, i) => `<line x1="${L}" x2="${W - R}" y1="${yOf(v).toFixed(1)}" y2="${yOf(v).toFixed(1)}"/><text x="${L - 7}" y="${(yOf(v) + 4).toFixed(1)}" text-anchor="end">${esc(yt[i])}</text>`).join('')
       + X.ticks.map((v, i) => `<line class="t" x1="${xOf(v).toFixed(1)}" x2="${xOf(v).toFixed(1)}" y1="${H - B}" y2="${H - B + 4}"/><text x="${Math.min(W - wide(xt[i]) / 2 - 1, Math.max(wide(xt[i]) / 2, xOf(v))).toFixed(1)}" y="${H - 4}" text-anchor="middle">${esc(xt[i])}</text>`).join('');
@@ -496,6 +530,7 @@ function plot(node, st, lens, lens2, places, about) {
     const k = i >= 0 && groupOf && !coloured ? groupOf(i) : -1;    // many places: the one pointed at comes forward
     if (k !== bright) { bright = k; node.paint(); }
     pl.classList.toggle('on', i >= 0);
+    read.classList.toggle('on', i >= 0);
     if (i < 0) { read.textContent = hint; return; }
     read.innerHTML = `<b>${escName(nameOfDot(q, i, () => { if (at === i) { at = -2; node.mark(i, touch); } }))}</b> ${escName(aboutDot(q, i))}<br>${escName(alike(lens, lens2) ? cap(tagOf(lens)) : lens.label)}: <b>${esc(value(a.x[i], lens))}</b><br>${escName(alike(lens, lens2) ? cap(tagOf(lens2)) : lens2.label)}: <b>${esc(value(a.y[i], lens2))}</b>${z ? `<br>${escName(z.lens.label)}: <b>${z.v[i] - z.v[i] === 0 ? esc(value(z.v[i], z.lens)) : 'no value'}</b>` : ''}${inChart(i) ? '' : '<br>Outside the chart: an extreme value.'}${touch ? '<br>Tap it again to open it.' : ''}`;
   };

@@ -20,6 +20,9 @@ let KEYS = '';        // the button here that has the keyboard: drawn again, it 
 
 let SHOW = 0;         // one was chosen in the bar: until this moment its answer is brought into view and kept there
 
+/** What a third variable is for: said in the fold of ui/relation.js until one is chosen. */
+export const THIRD = 'does this hold where a third one is low, and where it is high? It colours the dots; the map stays.';
+
 const X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
 const n0 = (x) => Math.round(x).toLocaleString('en-IN');
 
@@ -171,7 +174,7 @@ export function drawMore(box, q, st, lens, lens2) {
   const open = pop?.kind === 'var3' && !pop.by;
   box.innerHTML = `${xs.length ? `<ul class="more-l">${xs.map((l, i) => rowHtml(l, !i, xs.length > 1)).join('')}</ul>` : ''}
     ${!can ? `<p class="more-say">${escName(whyNot(q, lens, lens2))}</p>` : xs.length < MOST_MORE ? `<button type="button" class="more-add" data-more="add" data-pp-open aria-haspopup="dialog" aria-expanded="${open}">+ ${xs.length ? 'Another' : 'Third'} variable</button>` : ''}
-    ${!can ? '' : xs.length ? `<div class="more-by"></div>${tableHtml(ls)}` : '<p class="more-hint">Does this hold where a third one is low, and where it is high? It colours the dots; the map stays.</p>'}`;
+    ${!can ? '' : xs.length ? `<div class="more-by"></div>${tableHtml(ls)}` : ''}`;
   if (xs.length && performance.now() < SHOW) intoView(box, live);
   const S = () => CTX.S.get();
   const put = (more) => CTX.S.set({ more });

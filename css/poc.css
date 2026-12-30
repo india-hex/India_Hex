@@ -803,7 +803,6 @@ html.poc-ui .hl-seg button[aria-disabled="true"] { opacity: .45; cursor: not-all
 /* ---- Areas (js/areas.js): results on the outlines of districts to villages in place of the hexagons ---- */
 html.poc-ui .ar-levels { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 8px; }
 html.poc-ui .ar-levels button:nth-child(n + 5) { grid-column: span 2; } /* the two long names share the second line */
-html.poc-ui .ar-switch button { font-weight: 600; }
 html.poc-ui .ar-switch button.off { border-style: dashed; cursor: not-allowed; }
 /* what does not go with Areas is not offered while they are on */
 html.areas-on :is([data-tool="3d"], [data-tool="compare"], #pocVar2Btn, .poc-shx, .cb-add, [data-act="geojson"], .tog:has([data-hxn]), .tog:has([data-tog="hexLines"])) { display: none; }
@@ -846,3 +845,50 @@ html.poc-ui .poc-pop-bm { animation-name: bm-in; }
 /* the map styles as buttons on the map (narrow screens): the same */
 html.poc-ui .bases :is(.tabs-bm button, .ov-btn) { color: var(--ink); transition: none; }
 html.poc-ui .bases .tabs-bm button.on { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ---- Layers panel: one heading style, one left edge, 28 px buttons, 14 px between groups and 6 px inside one ---- */
+html #lens { --lay-in: 6px; }
+html #lens .lens-body { padding: 2px 12px 12px; gap: 14px; }
+html #lens .stack-row:not(details) { gap: var(--lay-in); }
+html #lens .bgroup[open] > summary ~ * { margin-top: var(--lay-in); }
+html #lens :is(.lab, .seg, .also, .echips, .shx-read) { margin: 0; }
+html #lens :is(.lab, .lab.row .tog, summary) { font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+html #lens :is(.lab, summary) { min-height: 18px; align-items: center; }
+html #lens .lab span, html #lens summary .hint2 { font-size: 11.5px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+html #lens .bgroup > summary > span:first-of-type { font-size: inherit; font-weight: inherit; letter-spacing: inherit; text-transform: inherit; }
+/* a switch: its name on the left edge, the switch on the right one, a hint between them */
+html #lens .lab.row { display: grid; grid-template-columns: 1fr; gap: 0; width: auto; padding: 0; border: 0; background: none; }
+html #lens .lab.row > * { grid-area: 1 / 1; }
+html #lens .lab.row .tog { flex-direction: row; justify-content: space-between; }
+html #lens .lab.row > span { justify-self: end; max-width: calc(100% - 136px); margin-right: 38px; text-align: right; pointer-events: none; }
+/* rows inside a group are not headings */
+html #lens .bgroup > .lab, html #lens .bgroup > .lab.row .tog { font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+/* what opens has its arrow at the right */
+html #lens .bgroup > summary::before { content: none; }
+html #lens summary::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 5px 3px auto; border: solid var(--ink); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+html #lens details[open] > summary::after { margin-bottom: -3px; transform: rotate(225deg); }
+html #lens .bgroup > summary::after { margin-left: 8px; }
+html #lens .drawer { border: 0; padding: 0; gap: 0; }
+html #lens .drawer[open] > summary { margin-bottom: var(--lay-in); }
+html #lens .drawer .tog { font-size: 12px; }
+html #lens .seg button { flex: 1 1 0; min-height: 28px; padding: 0 7px; font-size: 12px; line-height: 16px; }
+html #lens .seg [data-k="level"] { flex: 1 1 auto; letter-spacing: -.01em; } /* the names differ in length */
+html #lens .erow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+html #lens .erow span { color: var(--ink); grid-column: 1 / -1; width: auto; font-size: 12px; line-height: 16px; }
+html #lens .erow button { min-height: 26px; padding: 0 7px; font-size: 11.5px; line-height: 16px; white-space: nowrap; }
+html #lens .also { display: grid; gap: 2px; }
+html #lens .slider { display: grid; margin: 0; grid-template-columns: 128px 1fr 30px; gap: 8px; min-height: 24px; font-size: 12px; white-space: nowrap; }
+html #lens .slider:not(.wl) input { grid-column: 2 / -1; }
+html #lens .slider input[type="range"] { width: 100%; min-width: 0; margin: 0; }
+html #lens .slider .chk input { flex: none; }
+html #lens .slider output { color: var(--ink); }
+@media (min-width: 821px) {
+  html #lens { width: 328px; }
+  html #lens.closed { width: auto; }
+  html #lens .lens-head { padding: 6px 8px 6px 12px; }
+}
+@media (max-width: 820px) { /* never higher than the place above the bar: its first rows stay in reach */
+  html.poc-ui #lens { bottom: calc(var(--pb-bottom) + var(--pb-h, 112px) + 8px); max-height: min(46%, calc(100% - var(--pb-bottom) - var(--pb-h, 112px) - 18px)); }
+  html #lens .lens-body { padding-top: 12px; }
+}
+@media (pointer: coarse) { html #lens .slider { grid-template-columns: 136px 1fr 30px; } }

@@ -442,9 +442,25 @@ async function searchList() {
       alike.set(same, [...(alike.get(same) || []), [out.at(-1), what, level, i]]);
     });
   }
-  // namesakes in one taluk: the panchayat (of a panchayat: the hobli) tells them apart
-  for (const xs of alike.values()) if (xs.length > 1) for (const [x, what, level, i] of xs) x.sub = `${what} · ${nameOf(...within(level, i)[0])}, ${whereText(level, i)}`;
-  return out;
+  const twice = new Set();
+  for (const xs of alike.values()) if (xs.length > 1) tellApart(xs, twice);
+  return out.filter((x) => !twice.has(x));
+}
+/** Namesakes in one taluk, told apart in the second line of the search results only: by the panchayat (of a panchayat, or of land without
+ *  one: the hobli), else by the hobli too, else by the number in the official list. xs: [entry, what it is, level, number]. A village
+ *  that the list holds in several parts, all under one key, is one result: `twice` takes the others, which would open the same area. */
+function tellApart(xs, twice) {
+  const larger = ([, , level, i], n) => within(level, i).filter(([l]) => l === 'panchayat' || l === 'hobli').slice(0, n).map(([l, k]) => nameOf(l, k)).join(', ');
+  const ways = [(x) => larger(x, 1), (x) => larger(x, 2), (x) => [`no. ${x[0].id.slice(1)}`, larger(x, 1)].filter(Boolean).join(', ')];
+  let left = xs;
+  for (const way of ways) {
+    const lines = left.map(way);
+    left.forEach((x, k) => { x[0].sub = `${x[1]} · ${[lines[k], whereText(x[2], x[3])].filter(Boolean).join(', ')}`; });
+    const same = (x, y) => x !== y && x[0].sub === y[0].sub;
+    left = left.filter((x, k) => { const again = left.some((y, j) => j > k && same(x, y) && x[0].id === y[0].id); if (again) twice.add(x[0]); return !again; });
+    left = left.filter((x) => left.some((y) => same(x, y)));
+    if (!left.length) return;
+  }
 }
 
 export function initAreas(ctx, main) {
@@ -472,6 +488,6 @@ export function initAreas(ctx, main) {
     else if (!other(prev)) S.set({ areas: '', area: null }); // asked for while a variable without Areas is on the map: the hexagons it is, also for the next variable
   });
   if (on() && other(S.get())) S.set(ALONE); // a link that names both
-  return { on, values, draw, clear, tip, noHover, click, rows, card, areaShown, levelNow, levelLabel: () => (shown ? levelOf(shown.level).label : ''), note: () => CFG.note, about: () => CFG.about, choose, get shown() { return shown; } };
+  return { on, values, draw, clear, tip, noHover, click, rows, card, areaShown, levelNow, levelLabel: () => (shown ? levelOf(shown.level).label : ''), note: () => CFG.note, about: () => CFG.about, choose, searchList, get shown() { return shown; } };
 }
 

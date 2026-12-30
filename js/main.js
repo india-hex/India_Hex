@@ -5,7 +5,8 @@
 //   chrome  (sidebar, controls) re-render from state.
 // Adding a feature = add state + a subscriber; nothing else needs to know.
 import './whole.js';
-import { createStore, readHash, writeHash } from './store.js';
+import { createStore, readHash, writeHash, onStep } from './store.js';
+import { keepPresses } from './ui/press.js';
 import { initShards, xfetch } from './data/shards.js';
 import * as ENV from './data/env.js';
 import { openEnv, SCOPE, switchEnv, lockEnv, envName, decorateEnv, routeFor, setViewSource } from './data/env.js';
@@ -156,6 +157,14 @@ const S = createStore({
   ref: null, // the place the others are measured from while comparing (its key, data/places.js)
 });
 watchSelection(() => S.get().sel);
+// back and forward over "Clear" (poc/bar.js): the variables of that address, on the place and the map as they are now
+onStep(() => {
+  const h = sanitize(knownLayers(readHash()));
+  if ((h.env || '') !== (S.get().env || '')) { location.reload(); return; } // the other page: India, or a team environment
+  const patch = { nav: (S.get().nav || 0) + 1 }; // the address is written again, also when nothing else changed
+  for (const k of ['var', 'year', 'mode', 'from', 'density', 'compare', 'areas', ...Object.keys(NO_SECOND)]) patch[k] = h[k] ?? DEFAULTS[k];
+  S.set(patch);
+});
 
 const isMobile = () => window.matchMedia('(max-width: 820px)').matches;
 const HOME = SCOPE.bbox; // all of India, or the environment's area
@@ -1527,6 +1536,7 @@ S.on(['adding', 'sel', 'level', 'hex', 'booth'], (st) => {
   document.documentElement.classList.toggle('adding', !!st.adding);
   ctx.act.searchFor?.(st.adding === 'place' ? st.sel.level : st.adding);
 });
+keepPresses();
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.get().adding && (!e.target.closest?.('input, select, [role="dialog"]') || (e.target.id === 'search' && !e.target.value))) stopAdding(); });
 S.on(['here'], (st) => views().forEach((v) => v.setHere(st.here)));
 S.on(['res', 'scope', 'sel'], () => updateCellsSoon(st0Ready ? 50 : 0));

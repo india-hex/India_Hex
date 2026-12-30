@@ -106,6 +106,28 @@ export function writeHash(state, defaults) {
     p.set(short, s);
   }
   const str = p.toString().replace(/%7C/gi, '|').replace(/%3A/gi, ':').replace(/%2C/gi, ',').replace(/%2F/gi, '/').replace(/%3B/gi, ';');
-  // the entry keeps its mark (poc/politics.js: the page an election was opened from)
+  // the entry keeps its mark (addStep below; poc/politics.js: the page an election was opened from)
   history.replaceState(history.state, '', str ? `#${str}` : location.pathname + location.search);
 }
+
+// ----------------------------------------------------------------------------------------------
+// Browser history: changes replace the address, except where a step is added (the button "Clear", poc/bar.js)
+// ----------------------------------------------------------------------------------------------
+const STEP = 'step'; // the mark of the entries on both sides of a step; with a mark, start.js does not load the page again
+let marked = history.state?.ihx === STEP;
+let follow = null;
+
+/** Call before a change that the browser's back button is to undo: the address as it is now stays behind as an entry of its own. */
+export function addStep() {
+  history.replaceState({ ihx: STEP }, '', location.href);
+  history.pushState({ ihx: STEP }, '', location.href);
+  marked = true;
+}
+/** fn: takes over what the address says, after back or forward to or from such an entry. */
+export function onStep(fn) { follow = fn; }
+window.addEventListener('popstate', (e) => {
+  const from = marked;
+  marked = e.state?.ihx === STEP;
+  if (!marked && !(from && e.state?.ihx)) return; // a new link, or a page of the politics panel
+  if (follow) follow(); else location.reload(); // a passphrase is still asked for: the address may not need it
+});

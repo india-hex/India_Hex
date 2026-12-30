@@ -14,6 +14,7 @@ import { auditBadge } from '../data/env.js';
 import { togglePlay, isPlaying, coverageNote } from '../ui/controls.js';
 import { twoMode, whyFlat, heightWords, called, canSecond, NO_SECOND } from '../map/two.js';
 import { canMore } from '../ui/more.js';
+import { addStep } from '../store.js';
 import { model, many, seriesFor, partiesIn, readLens, sameIn } from './model.js';
 import { initVarList, openVarList, followVarList, pick } from './varlist.js';
 
@@ -189,6 +190,7 @@ function peek(b) {
 function clearAll() {
   if (POP && POP.dataset.kind !== 'var') closePop(); // the list of the first variable stays open and follows (followVarList)
   if (isPlaying()) togglePlay();
+  addStep(); // the browser's back button brings them back
   CTX.S.set({ var: 'none', year: null, mode: 'value', from: null, density: false, compare: null, ...NO_SECOND });
   requestAnimationFrame(() => el.querySelector('#pocVarBtn')?.focus({ preventScroll: true }));
 }
