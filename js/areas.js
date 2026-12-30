@@ -134,9 +134,23 @@ function source(level) {
   }
   return id;
 }
+/**
+ * A level's layers are hidden, never taken off: when they were put back under the same name while an outline file was still on its
+ * way, the file met a layer that the map library had not worked out yet, and the library threw.
+ */
+const PARTS = ['fill', 'rough', 'none', 'line', 'hover'];
+const FILLS = ['fill', 'rough', 'none'];
+const isUp = (level) => !!map().getLayer(`ar-fill-${level}`) && map().getLayoutProperty(`ar-fill-${level}`, 'visibility') !== 'none';
+function each(level, parts, f) { for (const k of parts) if (map().getLayer(`ar-${k}-${level}`)) f(`ar-${k}-${level}`); }
+function dropLevel(level) { if (isUp(level)) each(level, PARTS, (id) => map().setLayoutProperty(id, 'visibility', 'none')); }
 function addLevel(level) {
   const m = map();
-  if (m.getLayer(`ar-fill-${level}`)) return;
+  if (isUp(level)) return;
+  if (m.getLayer(`ar-fill-${level}`)) { // seen before: back as a new one, not visible until change() says so
+    each(level, FILLS, (id) => m.setPaintProperty(id, 'fill-opacity', 0));
+    each(level, PARTS, (id) => m.setLayoutProperty(id, 'visibility', 'visible'));
+    return;
+  }
   const src = { source: source(level), 'source-layer': 'a' };
   m.addLayer({ id: `ar-fill-${level}`, type: 'fill', ...src, paint: { 'fill-color': ['coalesce', ['feature-state', 'c'], NONE], 'fill-opacity': 0, 'fill-opacity-transition': { duration: 0 }, 'fill-antialias': false } }, 'z-hex');
   m.addLayer({ id: `ar-line-${level}`, type: 'line', ...src, minzoom: LINES_FROM[level], layout: { 'line-join': 'round' } }, 'z-hex');
@@ -163,15 +177,14 @@ function mark(level, kind, ids) {
   if (m.getLayer(id)) m.setFilter(id, filter);
   else m.addLayer({ id, type: 'fill', source: source(level), 'source-layer': 'a', minzoom: LINES_FROM[level], filter, paint: { 'fill-pattern': `ar-${kind}`, 'fill-opacity': 0, 'fill-opacity-transition': { duration: 0 } } }, `ar-line-${level}`);
 }
-function dropLevel(level) { for (const k of ['fill', 'rough', 'none', 'line', 'hover']) if (map().getLayer(`ar-${k}-${level}`)) map().removeLayer(`ar-${k}-${level}`); }
 
 /** Fill strength and border colour of the levels on the map (Layers panel's Fill, map style). */
 function style() {
   const st = CTX.S.get();
   const ink = CTX.view.dark ? '255,255,255' : '38,34,28';
   for (const { id } of levels()) {
-    if (!map().getLayer(`ar-fill-${id}`)) continue;
-    if (id !== waiting) for (const k of ['fill', 'rough', 'none']) if (map().getLayer(`ar-${k}-${id}`)) map().setPaintProperty(`ar-${k}-${id}`, 'fill-opacity', st.opacity);
+    if (!isUp(id)) continue;
+    if (id !== waiting) each(id, FILLS, (x) => map().setPaintProperty(x, 'fill-opacity', st.opacity));
     map().setPaintProperty(`ar-line-${id}`, 'line-color', `rgba(${ink},${id === waiting ? 0 : 0.42})`);
     const z0 = Math.max(4, LINES_FROM[id]);
     map().setPaintProperty(`ar-line-${id}`, 'line-width', ['interpolate', ['linear'], ['zoom'], z0, 0.35, z0 + 2, 0.7, z0 + 5, 1.1]);
@@ -180,23 +193,24 @@ function style() {
 
 /** A new level is drawn once its outlines are here; until then the one before stays. */
 let waiting = '';
-let swap = null;
+let swap = null; // ends the change under way at once; the level named stays
 function change(level) {
   const m = map();
-  swap?.();
-  const old = levels().map((l) => l.id).filter((l) => l !== level && m.getLayer(`ar-fill-${l}`));
+  swap?.(level);
+  const old = levels().map((l) => l.id).filter((l) => l !== level && isUp(l));
+  if (isUp(level)) { old.forEach(dropLevel); style(); return; } // back to the one that was still there
   addLevel(level);
   waiting = old.length ? level : '';
   if (!old.length) { style(); return; }
-  const done = () => {
+  const done = (keep = '') => {
     m.off('sourcedata', look); m.off('idle', idle); clearTimeout(late);
     swap = null; waiting = '';
-    old.forEach(dropLevel);
+    old.filter((l) => l !== keep).forEach(dropLevel);
     style();
   };
   const look = (e) => { if (e.sourceId === SRC(level) && e.isSourceLoaded && e.tile) done(); };
   const idle = () => done();
-  const late = setTimeout(done, 5000);
+  const late = setTimeout(() => done(), 5000);
   swap = done;
   m.on('sourcedata', look);
   m.once('idle', idle);
