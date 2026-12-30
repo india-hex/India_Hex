@@ -374,7 +374,7 @@ html.poc-ui .tgroup button.on { background: var(--sel); color: var(--on-sel); }
 }
 
 /* ---- "Map shows": the one control, bottom centre ---- */
-html.poc-ui .poc-bar { display: grid; position: absolute; left: 50%; bottom: var(--pb-bottom); transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100% - 2 * var(--gut)); grid-template-columns: auto; justify-items: center; align-items: center; gap: 6px; padding: 7px 12px 8px; background: var(--float); border: 1px solid var(--hair-2); border-radius: var(--r-card); box-shadow: var(--float-shadow); }
+html.poc-ui .poc-bar { display: grid; position: absolute; left: calc(50% + var(--pb-dx, 0px)); bottom: var(--pb-bottom); transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100% - 2 * var(--gut)); grid-template-columns: auto; justify-items: center; align-items: center; gap: 6px; padding: 7px 12px 8px; background: var(--float); border: 1px solid var(--hair-2); border-radius: var(--r-card); box-shadow: var(--float-shadow); }
 /* every row centred under the widest: the name, badge and view switch; the year steps with the legend beside them
    (under them, centred, when both do not fit on one line) */
 .pb-top { justify-self: stretch; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
@@ -701,12 +701,18 @@ html.poc-india .pr-party i.sw { flex: none; }
 .pb-opt { font: inherit; font-size: 13.5px; color: var(--ink); padding: 7px 11px; border: 1px solid var(--hair-2); border-radius: var(--r-ctl); background: var(--paper); white-space: nowrap; max-width: 190px; cursor: pointer; }
 .pb-opt:hover, .pb-opt:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
 .pb-opt.on { background: var(--sel); border-color: var(--sel); color: var(--on-sel); }
-/* "Clear": every chosen variable off the map; the cross alone where the word would make the bar higher, and on phones */
-.pb-clear { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px 7px 8px; border-color: var(--ink-3); font-weight: 600; }
-.pb-clear svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
-.poc-bar.pb-x .pb-clear { padding: 7px 8px; } .poc-bar.pb-x .pb-clear .pb-w, .poc-bar.pb-xx .pb-add .pb-w { display: none; }
-.poc-bar.pb-xx .pb-clear { padding: 7px 8px 7px 6px; gap: 3px; } .poc-bar.pb-xx .pb-add { padding-left: 7px; padding-right: 7px; } .poc-bar.pb-xx .pb-view button { padding-left: 9px; padding-right: 9px; }
-@media (max-width: 820px) { html.poc-ui .pb-clear { position: relative; padding: 7px 8px; min-height: 32px; } .pb-clear .pb-w, .pb-add .pb-w { display: none; } .pb-clear::before { content: ''; position: absolute; inset: -6px -4px; } }
+/* "Clear": every chosen variable off the map. One piece with the variable's own button, in its colours and height; the cross alone
+   where the word would make the bar higher, and on phones */
+.pb-pair { display: inline-flex; align-items: stretch; min-width: 0; max-width: 100%; }
+.pb-pair.has-x .pb-vbtn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pb-clear { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 34px; margin-left: -1px; padding: 0 12px 0 9px; border: 1px solid var(--hair-2); border-radius: 0 var(--r-card) var(--r-card) 0; background: var(--paper-2); color: var(--ink-2); font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color var(--t-fast), border-color var(--t-fast); }
+.pb-clear svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.pb-clear:hover, .pb-clear:focus-visible { position: relative; z-index: 1; border-color: var(--accent); color: var(--accent-ink); }
+.pb-pair .pb-vbtn:is(:hover, :focus-visible, [aria-expanded="true"]) { position: relative; z-index: 1; }
+@media (min-width: 821px) { .pb-top :is(.pb-vbtn, .pb-clear, .pb-opt, .pb-party, .pb-views button) { box-sizing: border-box; height: 34px; padding-top: 0; padding-bottom: 0; } .pb-top .pb-opt:not(.pb-play) { display: inline-flex; align-items: center; white-space: pre; } }
+.poc-bar.pb-x .pb-clear { padding: 0; } .poc-bar.pb-x .pb-clear .pb-w, .poc-bar.pb-xx .pb-add .pb-w { display: none; }
+.poc-bar.pb-xx .pb-clear { padding: 0 9px 0 7px; gap: 3px; } .poc-bar.pb-xx.pb-x .pb-clear { padding: 0; } .poc-bar.pb-xx .pb-add { padding-left: 8px; padding-right: 8px; } .poc-bar.pb-xx .pb-view button { padding-left: 8px; padding-right: 8px; } html.poc-ui .poc-bar.pb-xx .pb-top { column-gap: 8px; }
+@media (max-width: 820px) { .pb-clear { position: relative; min-height: 32px; padding: 0 8px; } .pb-clear .pb-w, .pb-add .pb-w { display: none; } .pb-clear::before { content: ''; position: absolute; inset: -6px -4px -6px 0; } }
 .pb-play { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; }
 .pb-play svg { width: 16px; height: 16px; fill: currentColor; }
 .pb-since select { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--hair-2); border-radius: var(--r-ctl); padding: 4px 6px; }

@@ -341,7 +341,7 @@ function partyList(anchor) {
 const CARET = '<svg class="pb-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
 
 /** Takes every chosen variable off the map (clearAll); there only while one is chosen. */
-const CLEAR = '<button type="button" class="pb-opt pb-clear" id="pocClear" data-pb="clear" title="Clear: show the map without any variable" aria-label="Clear all chosen variables from the map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg><span class="pb-w">Clear</span></button>';
+const CLEAR = '<button type="button" class="pb-clear" id="pocClear" data-pb="clear" title="Clear: show the map without any variable" aria-label="Clear all chosen variables from the map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg><span class="pb-w">Clear</span></button>';
 
 /** How room is made for it, from the least change to the most (css: pb-tight, pb-tighter labels; pb-xx "variable"; pb-x the word "Clear"). */
 const WAYS = ['pb-tight', 'pb-tighter', 'pb-xx', 'pb-x'];
@@ -390,26 +390,33 @@ function fit() {
   if (wrapped()) el.classList.remove('pb-stack'); // too narrow even alone: the legend stays beside them
 }
 
-/** The bar shares the bottom line with the map style chooser (left) and the scale (right); where they would meet,
- *  it sits just above them. */
+/** The bar shares the bottom line with the map style chooser (left) and the scale (right). Where it would meet one of them it moves
+ *  aside; with too little room between them its small words give way, "Clear" last; else it sits just above them. The scale's width
+ *  follows the zoom: its largest is reserved, so that the bar never moves while zooming. */
+const SCALE_MOST = 164;
 function raise() {
   if (!el || window.innerWidth <= 820) return;
-  const b = el.getBoundingClientRect();
   const l = document.getElementById('pocBm')?.getBoundingClientRect();
   const sb = document.getElementById('statusbar');
   const r = sb && !sb.hidden ? sb.getBoundingClientRect() : null;
-  const meets = (b) => !!((l && l.width && b.left < l.right + 8) || (r && r.width && b.right > r.left - 8));
-  let up = meets(b);
-  if (up && el.querySelector('.pb-clear')) { // "Clear" alone is no reason to sit higher: the label, then its word give way where that is enough
-    const was = el.className;
-    for (const way of [['pb-tighter'], ['pb-tighter', 'pb-x']]) {
-      el.classList.add(...way);
-      up = meets(el.getBoundingClientRect());
-      if (!up) break;
-    }
-    if (up) el.className = was;
+  const from = l?.width ? l.right + 8 : -Infinity;
+  const to = r?.width ? r.right - Math.max(SCALE_MOST, r.width) - 8 : Infinity;
+  const stage = el.offsetParent?.getBoundingClientRect();
+  const middle = stage ? stage.left + stage.width / 2 : 0;
+  const aside = () => { // how far from the middle it has to stand; null: too wide for the line
+    const w = el.offsetWidth;
+    return w > to - from ? null : Math.min(0, to - (middle + w / 2)) || Math.max(0, from - (middle - w / 2));
+  };
+  const was = el.className;
+  let dx = aside();
+  for (const way of el.querySelector('.pb-clear') ? [['pb-tight', 'pb-tighter', 'pb-xx'], ['pb-x']] : []) {
+    if (dx != null) break;
+    el.classList.add(...way);
+    dx = aside();
   }
-  el.classList.toggle('pb-raise', up);
+  if (dx == null) el.className = was;
+  el.classList.toggle('pb-raise', dx == null);
+  el.style.setProperty('--pb-dx', `${Math.round(dx || 0)}px`);
 }
 
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
@@ -493,7 +500,7 @@ export function render() {
   const s = lens.none ? null : lens.series;
   const elections = (lens.none && M.list.length > 0) || !!r;
   el.classList.toggle('is-none', !!lens.none);
-  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? CLEAR : ''}${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}${s && !twoMode(st) ? `<button type="button" class="pb-opt pb-add" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Show a second variable with this one: two maps side by side, or as height">+ Second<span class="pb-w"> variable</span></button>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
+  const chooser = `<div class="pb-var"><span class="pb-k">Map shows</span><span class="pb-pair${s ? ' has-x' : ''}"><button class="pb-vbtn" id="pocVarBtn" data-pb="var" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var'}" title="Choose what the map shows"><span class="pb-vn">${escName(s ? s.label : 'Choose a variable')}</span>${CARET}</button>${s ? CLEAR : ''}</span>${s ? auditBadge(s, lens.year) : ''}${s && lens.year != null ? `<span class="pb-when">${esc(r ? `${HOUSE[r.e.house].code} ${yearLabel(s, lens.year)}` : yearLabel(s, lens.year))}</span>` : ''}${s && !twoMode(st) ? `<button type="button" class="pb-opt pb-add" id="pocVar2Btn" data-pb="var2" data-pp-open aria-haspopup="dialog" aria-expanded="${POP?.dataset.kind === 'var2'}" title="Show a second variable with this one: two maps side by side, or as height">+ Second<span class="pb-w"> variable</span></button>` : ''}</div>${lens.markNote ? `<div class="pb-mark" role="note">${esc(lens.markNote)}</div>` : ''}`;
   let views = '';
   let years = '';
   if (elections) {

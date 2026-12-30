@@ -60,7 +60,6 @@ export function initPoc(ctx, { view = false } = {}) {
   // guide content arriving after the boot (tests): topics and stories again
   ctx.poc.setGuide = (g) => { ctx.cfg.guide = g; buildModel(ctx.cfg); initStories(ctx); renderPanel(); renderBar(); };
   window.indiaHex.poc = ctx.poc; // for the browser console and outside test scripts (no script in tools/ reads it)
-  zoomTip();
   const home = () => ctx.fit(SCOPE.bbox, { duration: 0, maxZoom: SCOPE.env ? 7 : 5 });
   if (!ctx.S.get().sel && !view) {
     home();
@@ -422,34 +421,4 @@ function edges(ctx, app, right) {
   grip.addEventListener('dblclick', () => { setW(null, true); resize(); });
   const w = +kept('indiahex.pocrw');
   if (w) setW(w);
-}
-
-/** Laptop screens at 100% browser zoom: the three columns fit best at about 80%. A website cannot set the browser's
- *  zoom, so a one-line tip says how, once per device; it leaves by itself when the reader zooms out (the page then
- *  has the room), on "OK", or after 25 s. Not on phones or touch screens. */
-function zoomTip() {
-  const KEY = 'indiahex.ztip';
-  const roomy = () => window.innerWidth >= 1600;
-  try { if (localStorage.getItem(KEY)) return; } catch { return; }
-  if (roomy() || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-  const stage = document.getElementById('stage');
-  if (!stage) return;
-  try { localStorage.setItem(KEY, '1'); } catch { /* storage off */ }
-  const mac = /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || ''); // Chrome says "macOS", Safari "MacIntel"
-  const k = mac ? '⌘' : 'Ctrl';
-  const tip = document.createElement('div');
-  tip.className = 'poc-ztip';
-  tip.setAttribute('role', 'status');
-  tip.innerHTML = `<span>This screen fits best at <b>80%</b> browser zoom: press <kbd>${k}</kbd> and <kbd>−</kbd> twice (<kbd>${k}</kbd> and <kbd>0</kbd> goes back).</span><button type="button">OK</button>`;
-  const bye = () => { tip.remove(); window.removeEventListener('resize', onSize); clearTimeout(t); };
-  const onSize = () => { if (roomy()) bye(); };
-  const t = setTimeout(bye, 25000);
-  tip.querySelector('button').addEventListener('click', bye);
-  window.addEventListener('resize', onSize);
-  stage.appendChild(tip);
-  // between the Layers panel and the tools, so that it covers neither; where that is too narrow, above the map's bar
-  const lens = document.getElementById('lens');
-  const from = lens?.offsetParent ? lens.offsetLeft + lens.offsetWidth + 10 : 54;
-  if (stage.clientWidth - from - 64 < 270) tip.classList.add('low');
-  else { tip.style.left = `${from}px`; tip.style.right = '64px'; }
 }
