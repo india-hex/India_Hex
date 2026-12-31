@@ -268,6 +268,7 @@ function boothRows(st) {
   return `<details class="stack-row bgroup" id="boothGroup"${open ? ' open' : ''}>
       <summary class="lab"><span>Booths</span><span class="hint2">${on && bv?.el ? esc(`${bv.el.state_name} ${bv.el.label}`) : ''}</span></summary>
       <div class="lab row">${tog('pins', 'Booth pins', pinsOn)}</div>
+      ${CTX.pollareas?.row(st) || ''}
       ${anyCatch ? `<div class="lab">Booth catchments</div>
       ${seg('catch', [['off', 'Off'], ['line', 'Outline'], ['fill', 'Fill']], mode, 'sm')}` : ''}
       ${anySplit ? `<div class="lab row">${tog('fp', 'Footprint on click', !!st.fp)}</div>` : ''}

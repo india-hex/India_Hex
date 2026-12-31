@@ -73,6 +73,7 @@ const DEFAULTS = {
   each: false, ...NO_SECOND, // places compared one by one (ui/compare.js); a second variable, and more of them in the panel (map/two.js)
   areas: '', area: null, // results on the outlines of districts to villages in place of the hexagons (areas.js, only with config "areas")
   lpins: true, // property pins in the chosen hexagon, while a property variable is on the map (listings.js, only with config "listings")
+  pareas: false, // the official outlines of the polling stations (pollareas.js, only with config "pollareas")
 };
 let linkNote = ''; // about a layer the link names and this build does not have: said once the map is up
 const hash = sanitize(knownLayers(readHash()));
@@ -133,6 +134,7 @@ function sanitize(h) {
     areas: (v) => v === '' || (!!cfg.areas && (v === 'auto' || cfg.areas.levels.some((l) => l.id === v))),
     area: (v) => !!cfg.areas && /^[dthpnvw][\dA-Z/-]+$/.test(v),
     lpins: (v) => typeof v === 'boolean',
+    pareas: (v) => typeof v === 'boolean' && !!cfg.pollareas,
     var2: (v) => v !== 'none' && v !== h.var && cfg.variables.some((s) => s.id === v),
     year2: (v) => Number.isFinite(v),
     view2: (v) => v === 'maps' || (v === 'height' && canSecond(seriesById(h.var2))),
@@ -589,6 +591,7 @@ async function coloursNow() {
   rt.legend = { sc, lens, scopeLabel, coverage, scopeName: !lens.none && lens.states ? scopeName(lens) : '', area };
   applyBooths();
   ctx.listings?.update();
+  ctx.pollareas?.update();
   hexLabels?.update();
   updateLegend();
   ctx.two.drawn();
@@ -1286,6 +1289,8 @@ function wireMap() {
     tip.style.left = `${from.offsetLeft + Math.min(at.x + 14, box.clientWidth - w - 8)}px`;
     tip.style.top = `${from.offsetTop + Math.min(at.y + 14, box.clientHeight - h - 8)}px`;
   };
+  /** A value that arrives after the text: at its end, above the lines about a polling station area. */
+  const tipAdd = (html) => { const pa = tip.querySelector('.pa-tip'); if (pa) pa.insertAdjacentHTML('beforebegin', html); else tip.insertAdjacentHTML('beforeend', html); };
   let over = view;
   m.on('mousemove', (e) => {
     const st = S.get();
@@ -1297,6 +1302,7 @@ function wireMap() {
     const p = areas ? { hex: null, unit: null } : pickAt(e.point, st.level);
     const bt = boothTarget(e.point, p.hex != null);
     const lp = ctx.listings?.over(over, bt ? null : e.point); // the text of a property pin
+    const pa = ctx.pollareas?.over(over, bt || lp ? null : e.point) || ''; // the lines about an official polling station area, below those of a hexagon or place
     const hl = bt ? bt.f.properties.loc : null;
     if (hl !== (rt.boothHover ?? null)) { rt.boothHover = hl; highlightBooths(); }
     if (hoverUnit !== p.unit) { view.setUnitHover(st.level, hoverUnit, false); hoverUnit = p.unit; view.setUnitHover(st.level, hoverUnit, true); }
@@ -1309,13 +1315,14 @@ function wireMap() {
     }
     if (lp) { tip.innerHTML = lp; tip.hidden = false; place(e.point); return; }
     if (areas) { // an area's name and value
-      tip.innerHTML = ctx.areas.tip(e.point);
+      const text = ctx.areas.tip(e.point);
+      tip.innerHTML = text + pa;
       tip.hidden = !tip.innerHTML;
-      over.map.getCanvas().style.cursor = tip.hidden ? '' : 'pointer';
+      over.map.getCanvas().style.cursor = text ? 'pointer' : '';
       if (!tip.hidden) place(e.point);
       return;
     }
-    if (p.hex == null && p.unit == null) { tip.hidden = true; return; }
+    if (p.hex == null && p.unit == null) { tip.innerHTML = pa; tip.hidden = !pa; if (pa) place(e.point); return; }
     const lens = lensOf(st);
     const lens2 = twoMode(st) ? lens2Of(st) : null;
     let html = '';
@@ -1331,23 +1338,23 @@ function wireMap() {
       else if (!lens.none) html += hexTipValue(p.hex, lens);
     } else if (p.unit != null && lens2) {
       Promise.all([lens, lens2].map((l) => unitValues(st.level, l, U))).then((vs) => {
-        if (hoverUnit === p.unit && !tip.innerHTML.includes('t3')) tip.innerHTML += tipTwo([lens, lens2].map((l, k) => [l, vs[k] ? `<div class="t3"><b>${fmtValue(vs[k][p.unit], l)}</b> ${tipUnit(l)}</div>` : '']));
+        if (hoverUnit === p.unit && !tip.querySelector('.t3')) tipAdd(tipTwo([lens, lens2].map((l, k) => [l, vs[k] ? `<div class="t3"><b>${fmtValue(vs[k][p.unit], l)}</b> ${tipUnit(l)}</div>` : ''])));
       });
     } else if (p.unit != null && !lens.none) {
       unitValues(st.level, lens, U).then((vals) => {
         if (hoverUnit === p.unit && vals) {
           const na = SCOPE.env && lens.states && !Number.isFinite(vals[p.unit]) && rt.legend?.sc?.na;
           const extra = na ? `<div class="t3">${esc(na)}</div>` : `<div class="t3"><b>${fmtValue(vals[p.unit], lens)}</b> ${tipUnit(lens)}</div>`;
-          if (!tip.innerHTML.includes('t3')) tip.innerHTML += extra;
+          if (!tip.querySelector('.t3')) tipAdd(extra);
         }
       });
     }
-    tip.innerHTML = html;
+    tip.innerHTML = html + pa;
     tip.hidden = false;
     place(e.point);
   });
   m.getCanvas().addEventListener('mouseleave', () => {
-    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1); ctx.areas?.noHover(); ctx.listings?.over(null);
+    tip.hidden = true; view.setUnitHover(S.get().level, hoverUnit, false); hoverUnit = null; view.setHexHover(-1); ctx.areas?.noHover(); ctx.listings?.over(null); ctx.pollareas?.over(null);
     if (rt.boothHover != null) { rt.boothHover = null; highlightBooths(); }
   });
 
@@ -1627,6 +1634,7 @@ if (cfg.areas) {
   renderLens();
 }
 if (cfg.listings) import('./listings.js').then((m) => m.initListings(ctx, views)).catch((e) => console.error(e));
+if (cfg.pollareas) import('./pollareas.js').then((m) => m.initPollAreas(ctx, views)).catch((e) => console.error(e));
 view.collapseAttribution();
 wireMap();
 wireMenu();
